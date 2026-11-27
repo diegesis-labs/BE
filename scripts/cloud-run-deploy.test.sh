@@ -13,7 +13,7 @@ set -u
 # 변수를 쓰지 않지만, 다른 셸 테스트와 같이 물려받은 것을 지우고 시작한다.
 unset HARNESS_RUN HARNESS_REVIEW HARNESS_FIX HARNESS_MODEL HARNESS_MAX_REVIEW_ROUNDS HARNESS_CHECK_CMD
 # 가짜 명령을 조종하는 변수다. 바깥에서 흘러든 값이 경우를 바꾸지 않게 지운다.
-unset EXECUTE_FAIL MAIN_AFTER_EXECUTE DESCRIBED_IMAGE CURL_FAIL CURL_BODY
+unset JOB_UPDATE_FAIL EXECUTE_FAIL MAIN_AFTER_EXECUTE DESCRIBED_IMAGE CURL_FAIL CURL_BODY
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="$SCRIPT_DIR/cloud-run-deploy.sh"
@@ -65,6 +65,7 @@ MAIN_HEAD_FILE="$STATE/main-head"
 SERVICE_IMAGE_FILE="$STATE/service-image"
 
 # 가짜 gcloud. 받은 인자를 호출마다 한 줄로 기록한다.
+#   run jobs update      — JOB_UPDATE_FAIL=1이면 실패한다.
 #   run jobs execute     — MAIN_AFTER_EXECUTE가 있으면 main의 최신을 그 값으로 바꾼다(실행을 기다리는
 #                          사이에 새 커밋이 합쳐진 경우). EXECUTE_FAIL=1이면 실패한다.
 #   run services update  — --image의 값을 서비스가 쓰는 이미지로 기억한다.
@@ -74,6 +75,12 @@ cat >"$STUB_BIN/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GCLOUD_LOG"
 case "${1:-} ${2:-} ${3:-}" in
+  "run jobs update")
+    if [ "${JOB_UPDATE_FAIL:-}" = "1" ]; then
+      echo "ERROR: (gcloud.run.jobs.update) PERMISSION_DENIED" >&2
+      exit 1
+    fi
+    ;;
   "run jobs execute")
     [ -n "${MAIN_AFTER_EXECUTE:-}" ] && printf '%s\n' "$MAIN_AFTER_EXECUTE" >"$MAIN_HEAD_FILE"
     if [ "${EXECUTE_FAIL:-}" = "1" ]; then
@@ -203,6 +210,16 @@ contains "헬스체크에 시간 제한이 있다" "--max-time" "$(curl_calls)"
 contains "헬스체크를 다시 시도한다" "--retry" "$(curl_calls)"
 contains "반영한 이미지를 출력한다" "$IMAGE" "$OUT"
 contains "서비스의 주소를 출력한다" "$URL" "$OUT"
+
+echo "TC-2.3.2 Job의 이미지를 바꾸지 못한다"
+JOB_UPDATE_FAIL=1 run "$IMAGE"
+check "종료 코드 1" 1 "$RC"
+check "Job의 갱신까지만 부른다" "run jobs update diegesis-be-migrate " \
+  "$(cut -d' ' -f1-4 "$GCLOUD_LOG" 2>/dev/null | tr '\n' ' ')"
+lacks "옛 이미지로 Job을 실행하지 않는다" "run jobs execute" "$(gcloud_calls)"
+lacks "서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
+check "헬스체크를 부르지 않는다" "" "$(curl_calls)"
+contains "Job을 바꾸지 못했다고 알린다" "diegesis-be-migrate" "$ERR"
 
 echo "TC-2.3.2 Job의 실행이 실패한다"
 EXECUTE_FAIL=1 run "$IMAGE"

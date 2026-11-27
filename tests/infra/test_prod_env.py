@@ -108,10 +108,13 @@ class FakeGcloud:
     """받은 명령을 기록하고, 들고 있는 상태대로 응답하는 가짜 gcloud.
 
     `secrets`는 시크릿의 이름에서 버전마다의 값(버전 1부터 차례로)으로 가는 사전이다.
+    `disabled`는 비활성(DISABLED)인 버전의 (시크릿의 이름, 번호)다. gcloud처럼 `versions list`는
+    `--filter=state=ENABLED`가 있을 때만 그 버전을 빼고, `versions access`는 그 버전을 읽지 못한다.
     `fail_when`이 참을 돌려주는 명령은 상태를 바꾸지 않고 실패한다.
     """
 
     secrets: dict[str, list[str]] = field(default_factory=dict)
+    disabled: set[tuple[str, int]] = field(default_factory=set)
     service_exists: bool = False
     job_exists: bool = False
     fail_when: Callable[[tuple[str, ...]], bool] | None = None
@@ -134,11 +137,18 @@ class FakeGcloud:
             case ["secrets", "list"]:
                 return _ok("".join(f"{name}\n" for name in self.secrets))
             case ["secrets", "versions", "list", name]:
-                count = len(self.secrets[name])
-                return _ok("".join(f"{number}\n" for number in range(count, 0, -1)))
+                numbers = list(range(len(self.secrets[name]), 0, -1))
+                filters = [arg for arg in args if arg.startswith("--filter=")]
+                if filters == ["--filter=state=ENABLED"]:
+                    numbers = [number for number in numbers if (name, number) not in self.disabled]
+                elif filters:
+                    raise AssertionError(f"가짜 gcloud가 모르는 필터: {filters}")
+                return _ok("".join(f"{number}\n" for number in numbers))
             case ["secrets", "versions", "access", version]:
                 name = flag(args, "secret")
                 assert name is not None
+                if (name, int(version)) in self.disabled:
+                    return _error(f"ERROR: version {version} of {name} is in DISABLED state")
                 return _ok(self.secrets[name][int(version) - 1])
             case ["secrets", "create", name]:
                 if name in self.secrets:
@@ -444,6 +454,45 @@ def test_값이_다른_시크릿에만_새_버전을_올리고_모두에_읽기_
     lines = output_of(capsys).splitlines()
     assert any("GOOGLE_CLIENT_SECRET" in line and "새 버전 2" in line for line in lines)
     assert any("DATABASE_URL" in line and "그대로 버전 2" in line for line in lines)
+
+
+def test_끝의_개행만_다른_값도_다른_값으로_보고_새_버전을_올린다(tmp_path: Path) -> None:
+    # 값을 다듬어(strip) 비교하면 끝에 개행이 붙은 옛 값을 그대로 써서, 서버가 그 개행까지 받는다.
+    env_file = write_env(tmp_path, VALID)
+    secrets = existing_secrets(VALID)
+    secrets[secret_name("GOOGLE_CLIENT_ID")] = [VALID["GOOGLE_CLIENT_ID"] + "\n"]
+    fake = FakeGcloud(secrets=secrets, service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    add = only(fake.calls_of("secrets", "versions", "add"))
+    assert words(add.args)[3] == secret_name("GOOGLE_CLIENT_ID")
+    assert add.stdin == VALID["GOOGLE_CLIENT_ID"]
+    refs = secret_refs(only(fake.calls_of("run", "services", "update")))
+    assert refs["GOOGLE_CLIENT_ID"] == f"{secret_name('GOOGLE_CLIENT_ID')}:2"
+
+
+def test_비활성인_최신_버전은_보지_않고_활성인_최신_버전을_건다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 비활성인 버전을 참조로 걸면 Cloud Run이 값을 읽지 못한다.
+    env_file = write_env(tmp_path, VALID)
+    secrets = existing_secrets(VALID)
+    secrets[secret_name("DATABASE_URL")] = [DATABASE_URL, DATABASE_URL]
+    fake = FakeGcloud(
+        secrets=secrets,
+        disabled={(secret_name("DATABASE_URL"), 2)},
+        service_exists=True,
+        job_exists=True,
+    )
+
+    assert run(env_file, fake) == 0
+
+    assert fake.calls_of("secrets", "versions", "add") == []
+    refs = secret_refs(only(fake.calls_of("run", "services", "update")))
+    assert refs["DATABASE_URL"] == f"{secret_name('DATABASE_URL')}:1"
+    lines = output_of(capsys).splitlines()
+    assert any("DATABASE_URL" in line and "그대로 버전 1" in line for line in lines)
 
 
 def test_시크릿은_있는데_버전이_없으면_새로_만들지_않고_버전을_올린다(tmp_path: Path) -> None:

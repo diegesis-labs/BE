@@ -1066,6 +1066,11 @@ class TestHowToRunTheProdMode:
 # --- TC-2.4.4: 운영 모드의 출력 --------------------------------------------------------------
 
 
+# 로그인을 시작할 때 서버가 만드는 임의의 값. 출력에 나오면 찾을 수 있도록 표지값으로 둔다.
+OAUTH_STATE = "oauth-state-marker-7f3a"
+OAUTH_NONCE = "oauth-nonce-marker-2c9d"
+
+
 def google_location(**params: str) -> str:
     """`GET /api/auth/google/login`이 돌려주는 Location. 기본값은 확인을 모두 통과하는 꼴이다."""
     query = {
@@ -1073,8 +1078,8 @@ def google_location(**params: str) -> str:
         "redirect_uri": PROD_FRONTEND + CALLBACK_PATH,
         "response_type": "code",
         "scope": "openid email profile",
-        "state": "s",
-        "nonce": "n",
+        "state": OAUTH_STATE,
+        "nonce": OAUTH_NONCE,
         "code_challenge": "c",
         "code_challenge_method": "S256",
         **params,
@@ -1173,8 +1178,13 @@ def prod_argv(env_file: Path, certs: Certs) -> list[str]:
 
 
 def assert_no_credentials(*outputs: str) -> None:
+    """출력에 데이터베이스의 자격 증명, Google의 비밀값, 로그인을 시작할 때 만든 값이 없다.
+
+    state와 nonce는 `diegesis_oauth_state` 쿠키의 값의 일부다(`app/auth/service.py`). 그래서
+    Location을 그대로 출력하면 TC-2.4.4가 막는 쿠키의 값이 터미널에 남는다.
+    """
     for output in outputs:
-        for secret in SECRETS:
+        for secret in (*SECRETS, OAUTH_STATE, OAUTH_NONCE):
             assert secret not in output, f"출력에 자격 증명({secret})이 나왔다:\n{output}"
         assert PROD_DATABASE not in output
 
