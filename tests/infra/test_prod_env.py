@@ -15,7 +15,8 @@
 다시 돌리면 이어서 끝까지 반영되는 것도 확인한다. 1차 리뷰에서 더한 것: 갱신한 서비스의 새 리비전이
 트래픽을 받지 않으면 알리고 1로 끝나는 것(COR-1), 서비스를 인증 없이 부를 수 있는 권한을 언제나 거는
 것(COR-3), 있는 서비스와 Job에도 정해진 설정을 다시 거는 것(BEH-1), 비밀번호의 인코딩하지 않은 `/`와
-`@`를 거절하는 것(SEC-4).
+`@`를 거절하는 것(SEC-4). 2차 리뷰에서 더한 것: 새 리비전이 트래픽을 나눠 받거나 서비스의 상태를
+읽거나 조회하지 못하면 반영했다고 하지 않는 것(TST-1).
 
 실제 gcloud는 부르지 않는다. `FakeGcloud`가 받은 명령의 인자와 표준 입력을 순서대로 기록하고,
 들고 있는 상태(시크릿마다 버전의 값, 서비스와 Job이 있는지)대로 응답한다. 바꾸는 명령은 gcloud의
@@ -31,6 +32,7 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -116,8 +118,10 @@ class FakeGcloud:
     `--filter=state=ENABLED`가 있을 때만 그 버전을 빼고, `versions access`는 그 버전을 읽지 못한다.
     서비스는 만들거나 갱신할 때마다 새 리비전이 생기며, `revision`이 준비된 최신 리비전의 번호다.
     트래픽은 최신 리비전으로 가고, `pinned_revision`이 있으면 그 리비전으로 간다(사람이 이전
-    리비전으로 트래픽을 옮겨 둔 경우). `services describe`는 `--format=json`에 서비스의 상태를
-    gcloud처럼 JSON으로 답한다.
+    리비전으로 트래픽을 옮겨 둔 경우). `split_revision`이 있으면 최신 리비전과 그 리비전이 반씩
+    받는다. `services describe`는 `--format=json`에 서비스의 상태를 gcloud처럼 JSON으로 답한다.
+    `no_ready_revision`이면 그 상태에 준비된 최신 리비전이 없고, `describe_stdout`이 있으면 상태
+    대신 그 출력을 그대로 답한다.
     `fail_when`이 참을 돌려주는 명령은 상태를 바꾸지 않고 실패한다.
     """
 
@@ -127,6 +131,9 @@ class FakeGcloud:
     job_exists: bool = False
     revision: int = 1
     pinned_revision: str | None = None
+    split_revision: str | None = None
+    no_ready_revision: bool = False
+    describe_stdout: str | None = None
     fail_when: Callable[[tuple[str, ...]], bool] | None = None
     calls: list[Call] = field(default_factory=list)
 
@@ -204,17 +211,27 @@ class FakeGcloud:
 
     def _describe(self, args: tuple[str, ...]) -> str:
         assert flag(args, "format") == "json", args
-        target: dict[str, object] = (
-            {"revisionName": self.pinned_revision, "percent": 100}
-            if self.pinned_revision
-            else {"revisionName": self.ready_revision(), "percent": 100, "latestRevision": True}
-        )
-        status = {
+        if self.describe_stdout is not None:
+            return self.describe_stdout
+        latest = {"revisionName": self.ready_revision(), "latestRevision": True}
+        traffic: list[dict[str, object]]
+        if self.pinned_revision:
+            traffic = [{"revisionName": self.pinned_revision, "percent": 100}]
+        elif self.split_revision:
+            traffic = [
+                {**latest, "percent": 50},
+                {"revisionName": self.split_revision, "percent": 50},
+            ]
+        else:
+            traffic = [{**latest, "percent": 100}]
+        status: dict[str, object] = {
             "latestCreatedRevisionName": self.ready_revision(),
             "latestReadyRevisionName": self.ready_revision(),
-            "traffic": [target],
+            "traffic": traffic,
             "url": "https://diegesis-be-abc123-as.a.run.app",
         }
+        if self.no_ready_revision:
+            del status["latestReadyRevisionName"]
         return json.dumps({"metadata": {"name": SERVICE}, "status": status}, indent=2) + "\n"
 
     def calls_of(self, *prefix: str) -> list[Call]:
@@ -764,6 +781,63 @@ def test_트래픽이_이전_리비전에_고정되어_있으면_새_값이_서�
     assert only(fake.calls_of("secrets", "versions", "add")).stdin == GOOGLE_SECRET
     only(fake.calls_of("run", "jobs", "update", JOB))
     assert fake.calls_of("run", "services", "update-traffic") == []
+
+
+# 갱신한 서비스의 새 리비전이 트래픽을 모두 받는지 알 수 없거나, 모두 받지 않는 상태(2차 리뷰
+# TST-1). 셸 쪽(`cloud-run-deploy.test.sh`)의 TRAFFIC_PERCENT=50, TRAFFIC_PERCENT="",
+# TRAFFIC_REVISION=""에 해당한다.
+TRAFFIC_NOT_CONFIRMED = [
+    pytest.param(
+        {"split_revision": f"{SERVICE}-00001"},
+        f"{SERVICE}-00001 50%",
+        id="이전 리비전과 반씩 받는다",
+    ),
+    pytest.param({"no_ready_revision": True}, "읽지 못함", id="준비된 최신 리비전이 없다"),
+    pytest.param(
+        {"describe_stdout": "{not json\n"}, "읽지 못했다", id="상태를 JSON으로 읽지 못한다"
+    ),
+    pytest.param({"describe_stdout": "[]\n"}, "읽지 못했다", id="상태가 객체가 아니다"),
+]
+
+
+@pytest.mark.parametrize(("state", "reported"), TRAFFIC_NOT_CONFIRMED)
+def test_새_리비전이_트래픽을_모두_받는지_확인하지_못하면_반영했다고_하지_않고_1로_끝난다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], state: dict[str, Any], reported: str
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(
+        secrets=existing_secrets(VALID), service_exists=True, job_exists=True, **state
+    )
+
+    assert run(env_file, fake) == 1
+
+    captured = capsys.readouterr()
+    assert reported in captured.err
+    assert f"update-traffic {SERVICE} --to-latest" in captured.err
+    assert "반영했다." not in captured.out
+    assert fake.calls_of("run", "services", "update-traffic") == []
+
+
+def test_서비스의_상태를_조회하지_못하면_반영했다고_하지_않고_1로_끝난다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 바꾸는 명령이 이미 돈 뒤의 조회라 QUERY_FAILURES(바꾸는 명령이 없음을 본다)에 넣지 않는다.
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(
+        secrets=existing_secrets(VALID),
+        service_exists=True,
+        job_exists=True,
+        fail_when=failing_on("run", "services", "describe"),
+    )
+
+    assert run(env_file, fake) == 1
+
+    captured = capsys.readouterr()
+    only(fake.calls_of("run", "services", "update", SERVICE))
+    assert "describe" in captured.err
+    assert FAILED_STDERR in captured.err
+    assert FAILED_STDOUT not in captured.out + captured.err
+    assert "반영했다" not in captured.out
 
 
 def test_갱신한_서비스의_새_리비전이_트래픽을_받으면_그대로_끝난다(tmp_path: Path) -> None:

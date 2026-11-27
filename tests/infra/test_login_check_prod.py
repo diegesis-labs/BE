@@ -22,6 +22,7 @@
 - 1차 리뷰: 비밀번호에 인코딩하지 않은 `/`가 든 주소로 접속하려 할 때 asyncpg의 `ValueError`가
   비밀번호의 조각을 담은 채로 새지 않는다(SEC-4). 운영 모드의 점검 전 헬스체크는 콜드 스타트를
   기다리며 몇 번 다시 묻는다(COR-4).
+- 2차 리뷰: 다시 묻기 전에는 시도 사이마다 정해진 시간만큼 쉰다(TST-2).
 
 Epic 1의 테스트 파일(`test_login_check*.py`)은 단언을 바꾸지 않고 그대로 통과해야 하므로(S2.4의
 "못 박을 것"), 운영 모드의 테스트는 이 파일에만 둔다. 네트워크, 데이터베이스, 대역 서버에 닿는
@@ -1124,6 +1125,8 @@ class Fakes:
     precheck_calls: list[tuple[str, str, str]] = field(default_factory=list)
     port_calls: list[tuple[str, int]] = field(default_factory=list)
     run_calls: list[tuple[CheckSettings, Args]] = field(default_factory=list)
+    # asyncio.sleep이 받은 초. 가짜는 기다리지 않고 기록만 한다.
+    sleeps: list[float] = field(default_factory=list)
 
 
 @pytest.fixture
@@ -1174,9 +1177,16 @@ def fakes(monkeypatch: pytest.MonkeyPatch, env_prod: Path) -> Fakes:
     async def no_database(database_url: str) -> asyncpg.Connection:
         raise AssertionError("가짜를 거치지 않고 데이터베이스에 연결하려 했다")
 
+    real_sleep = asyncio.sleep
+
+    async def recording_sleep(seconds: float) -> None:
+        # 운영 모드는 헬스체크를 쉬었다가 다시 묻는다. 테스트는 그 사이를 기다리지 않고, 쉰 시간만
+        # 기록해 단언한다(2차 리뷰 TST-2). 이벤트 루프에 차례는 넘긴다.
+        fakes.sleeps.append(seconds)
+        await real_sleep(0)
+
     monkeypatch.setattr(login_check, "_http_get", fake_http_get)
-    # 운영 모드는 헬스체크를 몇 번 다시 묻는다. 테스트가 그 사이를 기다리지 않게 한다.
-    monkeypatch.setattr(login_check, "PROD_HEALTH_RETRY_SECONDS", 0, raising=False)
+    monkeypatch.setattr(asyncio, "sleep", recording_sleep)
     monkeypatch.setattr(login_check, "precheck", fake_precheck)
     monkeypatch.setattr(login_check, "port_in_use", fake_port_in_use)
     monkeypatch.setattr(login_check, "run_checks", fake_run_checks)
@@ -1484,6 +1494,10 @@ class TestProdPreflightWaitsForColdStart:
         assert code == 0, err
         assert paths == [HEALTH_PATH, HEALTH_PATH, HEALTH_PATH, LOGIN_PATH]
         assert len(fakes.run_calls) == 1
+        # 닿지 못한 두 번 뒤에 각각 정해진 시간만큼 쉰다. 쉬지 않고 곧바로 다시 물으면 콜드 스타트를
+        # 기다리지 못한다.
+        assert login_check.PROD_HEALTH_RETRY_SECONDS > 0
+        assert fakes.sleeps == [login_check.PROD_HEALTH_RETRY_SECONDS] * 2
 
     def test_backend_that_never_answers_is_reported_after_a_few_tries(
         self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
@@ -1496,6 +1510,8 @@ class TestProdPreflightWaitsForColdStart:
         assert code == 3
         tries = [call for call in fakes.http_calls if call[1] == HEALTH_PATH]
         assert 2 <= len(tries) <= 5, tries
+        # 시도와 시도 사이에만 쉬고, 마지막 시도 뒤에는 쉬지 않는다.
+        assert fakes.sleeps == [login_check.PROD_HEALTH_RETRY_SECONDS] * (len(tries) - 1)
         assert f"백엔드({PROD_BACKEND})의 GET {HEALTH_PATH}가 200이 아니다(닿지 못함)." in err
         assert fakes.run_calls == []
 
