@@ -1483,16 +1483,15 @@ async def connect_read_only(database_url: str) -> asyncpg.Connection:
     dsn, tls = asyncpg_target(database_url)
     try:
         # ssl=None(로컬)이면 asyncpg는 주소의 sslmode를, 없으면 자기 기본값을 따른다.
-        return await asyncpg.connect(
-            dsn,
-            timeout=10,
-            ssl=tls,
-            server_settings={"default_transaction_read_only": "on"},
-        )
+        conn = await asyncpg.connect(dsn, timeout=10, ssl=tls)
     except asyncpg.InterfaceError, OSError:
         raise
     except ValueError:
         raise DatabaseUrlError("데이터베이스의 주소를 읽지 못했다") from None
+    # 읽기 전용은 접속한 뒤의 문장으로 건다. 시작 파라미터(server_settings)로 넘기면 Neon의 프록시가
+    # 그 값을 서버에 넘기지 않아, 운영에서는 쓰기가 되는 연결이 나온다.
+    await conn.execute("SET default_transaction_read_only = on")
+    return conn
 
 
 async def read_db_state(conn: asyncpg.Connection, *, emails: Sequence[str]) -> DbState:
