@@ -1,0 +1,14 @@
+{
+  "project": "Diegesis BE",
+  "phase": "2-deploy",
+  "steps": [
+    { "step": 0, "name": "settings-env-file", "status": "pending" },
+    { "step": 1, "name": "env-local-tooling", "status": "pending" },
+    { "step": 2, "name": "prod-env-sync", "status": "pending" },
+    { "step": 3, "name": "deploy-script", "status": "pending" },
+    { "step": 4, "name": "deploy-workflow", "status": "pending" },
+    { "step": 5, "name": "login-check-prod-settings", "status": "pending" },
+    { "step": 6, "name": "login-check-prod-tls", "status": "pending" },
+    { "step": 7, "name": "deploy-docs", "status": "pending" }
+  ]
+}
