@@ -12,6 +12,10 @@
 - TC-2.4.2: 로그인 후의 판정은 모드에 따라 `diegesis_session`과, 로그인 시작이 심은
   `diegesis_oauth_state`의 `Secure`를 본다. 점검을 진행하는 층은 설정의 모드와 수명, 대역 서버가 본
   로그인 시작의 `Set-Cookie`를 판정에 넘긴다.
+- TC-2.4.3: 운영 모드의 대역 서버는 HTTPS로 받고, `/api` 요청을 백엔드로 HTTPS로 넘기며 백엔드의
+  인증서와 호스트 이름을 확인한다. 믿을 수 없는 인증서의 백엔드로는 넘기지 않고 502를 돌려준다. TLS
+  핸드셰이크는 연결마다의 스레드에서 하므로, 아무것도 보내지 않는 연결 하나가 대역 서버를 멈추지
+  않는다. 점검 전 확인(`_http_get`)도 https의 주소에는 인증서를 확인하며 HTTPS로 보낸다.
 - TC-2.4.4: 운영 모드의 설정 줄, 점검 전 확인의 출력, 데이터베이스에 닿지 못했을 때의 출력에
   `DATABASE_URL`의 사용자 이름과 비밀번호가 없다. 고치는 방법은 compose가 아니라 운영의 방법을
   안내한다.
@@ -19,13 +23,27 @@
 Epic 1의 테스트 파일(`test_login_check*.py`)은 단언을 바꾸지 않고 그대로 통과해야 하므로(S2.4의
 "못 박을 것"), 운영 모드의 테스트는 이 파일에만 둔다. 네트워크, 데이터베이스, 대역 서버에 닿는
 함수는 monkeypatch로 가짜로 바꾸며, 이 파일의 어떤 테스트도 운영의 백엔드나 Neon에 닿지 않는다.
+HTTPS의 테스트는 이 컴퓨터 안(`127.0.0.1`)에 띄운 가짜 백엔드만 쓴다.
+
+TLS의 인증서는 테스트가 돌 때 `openssl` 명령으로 임시 폴더에 만든다(임시 CA, 그 CA가 서명한
+인증서, CA와 무관한 자체 서명 인증서). 레포에는 인증서와 개인 키를 두지 않는다. `openssl`을 찾지
+못하면 건너뛰지 않고 실패한다. 건너뛴 테스트는 초록으로 보이기 때문이다.
 """
 
 import asyncio
+import contextlib
 import hashlib
+import http.client
+import shutil
+import socket
+import ssl
+import subprocess
+import threading
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -56,6 +74,7 @@ from scripts.login_check import (
     CookieState,
     DbState,
     Exchange,
+    FrontendStandIn,
     PrecheckProblem,
     ProdArgs,
     SessionRow,
@@ -70,6 +89,7 @@ from scripts.login_check import (
     parse_set_cookie,
     resolve_prod_settings,
     resolve_settings,
+    run_checks,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -125,6 +145,133 @@ def dotenv_with(**changes: str | None) -> dict[str, str]:
 
 def sha(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+# --- 임시 인증서 -----------------------------------------------------------------------------
+#
+# mkcert가 하는 일(이 컴퓨터만 믿는 CA를 만들고, 그 CA로 localhost와 127.0.0.1의 인증서를
+# 서명한다)을 openssl로 흉내 낸다. 점검 스크립트의 클라이언트 쪽 기본 컨텍스트
+# (ssl.create_default_context)는 X.509를 엄격하게 확인하므로, mkcert의 인증서처럼 CA에는
+# basicConstraints와 keyUsage와 SKI를, 서명한 인증서에는 SAN과 AKI를 넣는다.
+
+CA_EXTENSIONS = """[ext]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+"""
+
+LOCALHOST_NAMES = "DNS:localhost, IP:127.0.0.1"
+
+
+def leaf_extensions(names: str, *, signed_by_ca: bool) -> str:
+    authority = "authorityKeyIdentifier = keyid\n" if signed_by_ca else ""
+    return (
+        "[ext]\n"
+        "basicConstraints = critical, CA:FALSE\n"
+        "keyUsage = critical, digitalSignature, keyEncipherment\n"
+        "extendedKeyUsage = serverAuth\n"
+        f"subjectAltName = {names}\n"
+        "subjectKeyIdentifier = hash\n"
+        f"{authority}"
+    )
+
+
+def openssl(folder: Path, *args: str) -> None:
+    """openssl 명령 하나를 실행한다. 찾지 못하거나 실패하면 테스트를 실패시킨다(건너뛰지 않는다)."""
+    executable = shutil.which("openssl")
+    if executable is None:
+        pytest.fail(
+            "openssl을 찾지 못했다. TLS의 테스트는 openssl로 임시 인증서를 만든다. "
+            "건너뛰면 초록으로 보이므로 실패로 둔다.",
+            pytrace=False,
+        )
+    result = subprocess.run(
+        [executable, *args], cwd=folder, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, f"openssl {' '.join(args)}이 실패했다:\n{result.stderr}"
+
+
+def new_key_and_request(folder: Path, name: str, common_name: str) -> None:
+    openssl(
+        folder,
+        "req", "-new", "-newkey", "rsa:2048", "-nodes",
+        "-keyout", f"{name}-key.pem", "-out", f"{name}.csr", "-subj", f"/CN={common_name}",
+    )  # fmt: skip
+
+
+def write_extensions(folder: Path, name: str, text: str) -> str:
+    path = folder / f"{name}.ext"
+    path.write_text(text, encoding="utf-8")
+    return path.name
+
+
+@dataclass(frozen=True)
+class Certs:
+    """테스트가 만든 임시 인증서와 개인 키의 경로."""
+
+    folder: Path
+    # 임시 CA의 인증서. 이 CA를 믿는 컨텍스트는 trusting()이 만든다.
+    ca: Path
+    # 그 CA가 서명한 localhost와 127.0.0.1의 인증서. mkcert localhost 127.0.0.1이 만드는 것과 같다.
+    cert: Path
+    key: Path
+    # CA와 무관한 자체 서명 인증서. 이름(SAN)은 위와 같으므로, 믿을 수 없는 까닭은 서명뿐이다.
+    self_signed: Path
+    self_signed_key: Path
+    # CA가 서명했지만 다른 이름(wrong.invalid)의 인증서. 호스트 이름의 확인만 이것을 거른다.
+    wrong_name: Path
+    wrong_name_key: Path
+
+    def trusting(self) -> ssl.SSLContext:
+        """임시 CA를 믿는 클라이언트 쪽 컨텍스트. 인증서와 호스트 이름을 확인한다."""
+        return ssl.create_default_context(cafile=self.ca)
+
+
+@pytest.fixture(scope="module")
+def certs(tmp_path_factory: pytest.TempPathFactory) -> Certs:
+    folder = tmp_path_factory.mktemp("tls")
+
+    new_key_and_request(folder, "ca", "login_check test CA")
+    openssl(
+        folder,
+        "x509", "-req", "-in", "ca.csr", "-signkey", "ca-key.pem", "-days", "2",
+        "-extfile", write_extensions(folder, "ca", CA_EXTENSIONS), "-extensions", "ext",
+        "-out", "ca.pem",
+    )  # fmt: skip
+
+    signed = (
+        ("localhost", "localhost", LOCALHOST_NAMES, 2),
+        ("wrong-name", "wrong.invalid", "DNS:wrong.invalid", 3),
+    )
+    for name, common_name, names, serial in signed:
+        new_key_and_request(folder, name, common_name)
+        extensions = write_extensions(folder, name, leaf_extensions(names, signed_by_ca=True))
+        openssl(
+            folder,
+            "x509", "-req", "-in", f"{name}.csr", "-CA", "ca.pem", "-CAkey", "ca-key.pem",
+            "-set_serial", str(serial), "-days", "2",
+            "-extfile", extensions, "-extensions", "ext", "-out", f"{name}.pem",
+        )  # fmt: skip
+
+    new_key_and_request(folder, "self-signed", "localhost")
+    extensions = leaf_extensions(LOCALHOST_NAMES, signed_by_ca=False)
+    openssl(
+        folder,
+        "x509", "-req", "-in", "self-signed.csr", "-signkey", "self-signed-key.pem",
+        "-days", "2", "-extfile", write_extensions(folder, "self-signed", extensions),
+        "-extensions", "ext", "-out", "self-signed.pem",
+    )  # fmt: skip
+
+    return Certs(
+        folder=folder,
+        ca=folder / "ca.pem",
+        cert=folder / "localhost.pem",
+        key=folder / "localhost-key.pem",
+        self_signed=folder / "self-signed.pem",
+        self_signed_key=folder / "self-signed-key.pem",
+        wrong_name=folder / "wrong-name.pem",
+        wrong_name_key=folder / "wrong-name-key.pem",
+    )
 
 
 # --- TC-2.4.1: 운영 모드의 설정 ----------------------------------------------------------------
@@ -632,6 +779,8 @@ class ProdServer:
     users: tuple[UserRow, ...] = ()
     sessions: tuple[SessionRow, ...] = ()
     reads: list[str] = field(default_factory=list)
+    # 사람이 받은 안내. 화면을 열라는 안내의 주소를 본다.
+    messages: list[tuple[str, str]] = field(default_factory=list)
 
     def _put(
         self,
@@ -660,6 +809,7 @@ class ProdServer:
         )
 
     def ask(self, step: str, message: str) -> None:
+        self.messages.append((step, message))
         self.now += timedelta(minutes=3)
         session = f"{SESSION_COOKIE}={TOKEN}"
         if step == STEP_OPEN:
@@ -768,27 +918,48 @@ class TestCheckAllowedPassesModeAndTtlToTheJudge:
             for word in words:
                 assert word in found[0], found
 
+    async def test_open_guidance_shows_the_https_address(self, prod_server: ProdServer) -> None:
+        await login_check._check_allowed(
+            prod_server.exchanges, PROD_SETTINGS, Args(allowed_email=A, denied_email=B), []
+        )
+
+        (open_message,) = [message for step, message in prod_server.messages if step == STEP_OPEN]
+        assert f"{PROD_FRONTEND}/ 를 연" in open_message
+
 
 # --- 명령의 인자 -------------------------------------------------------------------------------
+
+TLS_CERT = Path("localhost+1.pem")
+TLS_KEY = Path("localhost+1-key.pem")
+TLS_ARGV = ["--tls-cert", str(TLS_CERT), "--tls-key", str(TLS_KEY)]
 
 
 class TestArguments:
     def test_prod_reads_env_prod_at_repo_root_by_default(self) -> None:
-        args = parse_args([*ARGV, "--prod", "--backend-url", PROD_BACKEND])
+        args = parse_args([*ARGV, "--prod", "--backend-url", PROD_BACKEND, *TLS_ARGV])
 
         assert login_check.PROD_DOTENV_PATH == REPO_ROOT / ".env.prod"
         assert args == Args(
             allowed_email=A,
             denied_email=B,
-            prod=ProdArgs(env_file=REPO_ROOT / ".env.prod", backend_url=PROD_BACKEND),
+            prod=ProdArgs(
+                env_file=REPO_ROOT / ".env.prod",
+                backend_url=PROD_BACKEND,
+                tls_cert=TLS_CERT,
+                tls_key=TLS_KEY,
+            ),
         )
 
     def test_prod_with_env_file(self, tmp_path: Path) -> None:
         path = tmp_path / "prod.env"
 
-        args = parse_args([*ARGV, "--prod", "--env-file", str(path), "--backend-url", PROD_BACKEND])
+        args = parse_args(
+            [*ARGV, "--prod", "--env-file", str(path), "--backend-url", PROD_BACKEND, *TLS_ARGV]
+        )
 
-        assert args.prod == ProdArgs(env_file=path, backend_url=PROD_BACKEND)
+        assert args.prod == ProdArgs(
+            env_file=path, backend_url=PROD_BACKEND, tls_cert=TLS_CERT, tls_key=TLS_KEY
+        )
 
     def test_local_mode_has_no_prod_values(self) -> None:
         assert parse_args(ARGV) == Args(allowed_email=A, denied_email=B)
@@ -800,13 +971,41 @@ class TestArguments:
             ["--backend-url", PROD_BACKEND],
             ["--env-file", ".env.prod", "--backend-url", PROD_BACKEND],
             # 운영 모드에는 백엔드의 주소가 반드시 필요하다.
-            ["--prod"],
-            ["--prod", "--env-file", ".env.prod"],
+            ["--prod", *TLS_ARGV],
+            ["--prod", "--env-file", ".env.prod", *TLS_ARGV],
+            # 운영 모드에는 대역 서버의 인증서와 개인 키가 반드시 필요하다.
+            ["--prod", "--backend-url", PROD_BACKEND],
+            ["--prod", "--backend-url", PROD_BACKEND, "--tls-cert", str(TLS_CERT)],
+            ["--prod", "--backend-url", PROD_BACKEND, "--tls-key", str(TLS_KEY)],
+            # 로컬 모드의 대역 서버는 HTTP로 받으므로 인증서를 받지 않는다.
+            TLS_ARGV,
+            ["--tls-cert", str(TLS_CERT)],
+            ["--tls-key", str(TLS_KEY)],
         ],
     )
     def test_rejects(self, extra: list[str]) -> None:
         with pytest.raises(SystemExit) as excinfo:
             parse_args([*ARGV, *extra])
+
+        assert excinfo.value.code == 2
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            ["--prod", "--backend-url", PROD_BACKEND],
+            TLS_ARGV,
+        ],
+    )
+    def test_main_exits_2_on_wrong_tls_arguments(
+        self, extra: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def no_settings(args: Args) -> CheckSettings:
+            raise AssertionError("인자가 틀렸는데 설정을 읽으려 했다")
+
+        monkeypatch.setattr(login_check, "_settings", no_settings)
+
+        with pytest.raises(SystemExit) as excinfo:
+            main([*ARGV, *extra])
 
         assert excinfo.value.code == 2
 
@@ -816,12 +1015,51 @@ class TestArguments:
 
         assert excinfo.value.code == 0
         help_text = capsys.readouterr().out
-        for option in ("--prod", "--env-file", "--backend-url"):
+        for option in ("--prod", "--env-file", "--backend-url", "--tls-cert", "--tls-key"):
             assert option in help_text
         assert "ADR-035" in help_text
 
     def test_service_name_is_that_of_prod_env(self) -> None:
         assert PROD_SERVICE == prod_env.SERVICE
+
+
+# 운영 모드의 실행 방법에 적혀 있어야 하는 것. 스크립트의 안내(독스트링과 --help)만 보고 운영
+# 점검을 준비할 수 있어야 한다.
+PROD_RUN_EXAMPLE = (
+    "uv run python scripts/login_check.py --prod",
+    "--backend-url https://<서비스 주소>.run.app",
+    "--tls-cert localhost+1.pem --tls-key localhost+1-key.pem",
+    "--allowed-email <운영의 허용 목록에 넣은 계정 A> --denied-email <허용 목록에 없는 계정 B>",
+)
+PROD_NEEDS = (
+    ".env.prod",
+    "https://localhost:5173/api/auth/google/callback",
+    "mkcert -install",
+    "mkcert localhost 127.0.0.1",
+    "운영의 허용 목록",
+)
+
+
+class TestHowToRunTheProdMode:
+    """운영 모드에 필요한 것과 실행 예가 모듈 독스트링과 --help에 있다."""
+
+    @pytest.mark.parametrize("where", ["docstring", "help"])
+    def test_lists_what_the_prod_mode_needs_and_an_example(self, where: str) -> None:
+        if where == "docstring":
+            text = login_check.__doc__ or ""
+        else:
+            parser = login_check._parser()
+            text = f"{parser.description}\n{parser.epilog}"
+
+        for needed in (*PROD_NEEDS, *PROD_RUN_EXAMPLE):
+            assert needed in text, needed
+
+    def test_docstring_keeps_the_rules_in_the_prod_mode(self) -> None:
+        text = login_check.__doc__ or ""
+        (rules,) = [part for part in text.split("\n## ") if part.startswith("지키는 것")]
+
+        assert "운영 모드" in rules
+        assert "인증서" in rules
 
 
 # --- TC-2.4.4: 운영 모드의 출력 --------------------------------------------------------------
@@ -918,8 +1156,19 @@ def fakes(monkeypatch: pytest.MonkeyPatch, env_prod: Path) -> Fakes:
     return fakes
 
 
-def prod_argv(env_file: Path) -> list[str]:
-    return [*ARGV, "--prod", "--env-file", str(env_file), "--backend-url", PROD_BACKEND]
+def prod_argv(env_file: Path, certs: Certs) -> list[str]:
+    return [
+        *ARGV,
+        "--prod",
+        "--env-file",
+        str(env_file),
+        "--backend-url",
+        PROD_BACKEND,
+        "--tls-cert",
+        str(certs.cert),
+        "--tls-key",
+        str(certs.key),
+    ]
 
 
 def assert_no_credentials(*outputs: str) -> None:
@@ -945,9 +1194,9 @@ class TestProdOutputHasNoCredentials:
     """TC-2.4.4. 설정 줄, 점검 전 확인, 데이터베이스에 닿지 못했을 때의 출력에 자격 증명이 없다."""
 
     def test_settings_line_shows_hosts_and_ttl_only(
-        self, fakes: Fakes, env_prod: Path, capsys: pytest.CaptureFixture[str]
+        self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        code = main(prod_argv(env_prod))
+        code = main(prod_argv(env_prod, certs))
 
         out, err = capsys.readouterr()
         assert code == 0, err
@@ -964,16 +1213,24 @@ class TestProdOutputHasNoCredentials:
                 Args(
                     allowed_email=A,
                     denied_email=B,
-                    prod=ProdArgs(env_file=env_prod, backend_url=PROD_BACKEND),
+                    prod=ProdArgs(
+                        env_file=env_prod,
+                        backend_url=PROD_BACKEND,
+                        tls_cert=certs.cert,
+                        tls_key=certs.key,
+                    ),
                 ),
             )
         ]
+        # 대역 서버가 HTTPS로 받을 TLS 설정은 --tls-cert와 --tls-key로 만든다.
+        ((settings, _),) = fakes.run_calls
+        assert isinstance(settings.tls, ssl.SSLContext)
         assert fakes.http_calls == [(PROD_BACKEND, HEALTH_PATH), (PROD_BACKEND, LOGIN_PATH)]
         assert fakes.precheck_calls == [(PROD_DATABASE, A, B)]
         assert fakes.port_calls == [("localhost", 5173)]
 
     def test_preflight_problems_show_prod_fixes(
-        self, fakes: Fakes, env_prod: Path, capsys: pytest.CaptureFixture[str]
+        self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
     ) -> None:
         fakes.login = (
             302,
@@ -982,7 +1239,7 @@ class TestProdOutputHasNoCredentials:
         fakes.precheck_result = [A_NOT_ALLOWED]
         fakes.port_busy = True
 
-        code = main(prod_argv(env_prod))
+        code = main(prod_argv(env_prod, certs))
 
         out, err = capsys.readouterr()
         assert code == 3
@@ -1001,11 +1258,11 @@ class TestProdOutputHasNoCredentials:
             assert word not in err, err
 
     def test_server_unreachable_points_to_cloud_run(
-        self, fakes: Fakes, env_prod: Path, capsys: pytest.CaptureFixture[str]
+        self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
     ) -> None:
         fakes.health = None
 
-        code = main(prod_argv(env_prod))
+        code = main(prod_argv(env_prod, certs))
 
         out, err = capsys.readouterr()
         assert code == 3
@@ -1018,11 +1275,11 @@ class TestProdOutputHasNoCredentials:
         assert_no_credentials(out, err)
 
     def test_login_not_redirecting_points_to_cloud_run(
-        self, fakes: Fakes, env_prod: Path, capsys: pytest.CaptureFixture[str]
+        self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
     ) -> None:
         fakes.login = (500, None)
 
-        code = main(prod_argv(env_prod))
+        code = main(prod_argv(env_prod, certs))
 
         out, err = capsys.readouterr()
         assert code == 3
@@ -1047,12 +1304,13 @@ class TestProdOutputHasNoCredentials:
         self,
         fakes: Fakes,
         env_prod: Path,
+        certs: Certs,
         capsys: pytest.CaptureFixture[str],
         error: Exception,
     ) -> None:
         fakes.precheck_error = error
 
-        code = main(prod_argv(env_prod))
+        code = main(prod_argv(env_prod, certs))
 
         out, err = capsys.readouterr()
         assert code == 3
@@ -1077,6 +1335,7 @@ class TestProdOutputHasNoCredentials:
         self,
         fakes: Fakes,
         env_prod: Path,
+        certs: Certs,
         capsys: pytest.CaptureFixture[str],
         changes: dict[str, str | None],
         key: str,
@@ -1084,7 +1343,7 @@ class TestProdOutputHasNoCredentials:
         values = dotenv_with(**changes)
         env_prod.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
 
-        code = main(prod_argv(env_prod))
+        code = main(prod_argv(env_prod, certs))
 
         out, err = capsys.readouterr()
         assert code == 3
@@ -1096,9 +1355,10 @@ class TestProdOutputHasNoCredentials:
         assert fakes.run_calls == []
 
     def test_invalid_backend_url_exits_3(
-        self, fakes: Fakes, env_prod: Path, capsys: pytest.CaptureFixture[str]
+        self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        argv = [*ARGV, "--prod", "--env-file", str(env_prod), "--backend-url", "http://be.x"]
+        argv = prod_argv(env_prod, certs)
+        argv[argv.index(PROD_BACKEND)] = "http://be.x"
 
         code = main(argv)
 
@@ -1109,9 +1369,9 @@ class TestProdOutputHasNoCredentials:
         assert fakes.http_calls == []
 
     def test_missing_env_file_exits_3(
-        self, fakes: Fakes, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+        self, fakes: Fakes, tmp_path: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        code = main(prod_argv(tmp_path / "missing.env"))
+        code = main(prod_argv(tmp_path / "missing.env", certs))
 
         err = capsys.readouterr().err
         assert code == 3
@@ -1119,3 +1379,556 @@ class TestProdOutputHasNoCredentials:
         assert "missing.env" in err
         assert fakes.http_calls == []
         assert fakes.run_calls == []
+
+
+class TestTlsFilesOfTheStandIn:
+    """`--tls-cert`와 `--tls-key`를 읽지 못하거나 둘이 맞지 않으면 점검을 시작하지 않고 3으로
+    끝난다.
+
+    고치는 방법(mkcert)을 보여 주되, 키 파일의 내용은 출력하지 않는다.
+    """
+
+    @pytest.mark.parametrize("case", ["key_of_another_cert", "missing_cert", "missing_key"])
+    def test_exits_3_with_mkcert_fix(
+        self,
+        fakes: Fakes,
+        env_prod: Path,
+        certs: Certs,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        case: str,
+    ) -> None:
+        argv = prod_argv(env_prod, certs)
+        if case == "key_of_another_cert":
+            argv[argv.index(str(certs.key))] = str(certs.self_signed_key)
+        elif case == "missing_cert":
+            argv[argv.index(str(certs.cert))] = str(tmp_path / "missing.pem")
+        else:
+            argv[argv.index(str(certs.key))] = str(tmp_path / "missing-key.pem")
+
+        code = main(argv)
+
+        out, err = capsys.readouterr()
+        assert code == 3
+        assert "설정을 읽지 못했다:" in err
+        assert "mkcert -install" in err
+        assert "mkcert localhost 127.0.0.1" in err
+        assert fakes.http_calls == []
+        assert fakes.precheck_calls == []
+        assert fakes.run_calls == []
+        assert_no_credentials(out, err)
+        for key in (certs.key, certs.self_signed_key):
+            for line in key.read_text(encoding="utf-8").splitlines():
+                if not line.startswith("-----"):
+                    assert line not in out + err, "키 파일의 내용이 출력에 나왔다"
+
+
+# --- TC-2.4.3: HTTPS로 받고 HTTPS로 넘기는 대역 서버 ------------------------------------------
+
+LOOPBACK = "127.0.0.1"
+LOCATION = "https://example.invalid/after"
+SET_COOKIES = [
+    f"{SESSION_COOKIE}=c2; HttpOnly; SameSite=Lax; Path=/; Max-Age=60; Secure",
+    f"{STATE_COOKIE}=; Max-Age=0; Path=/api/auth/google; Secure",
+]
+BACKEND_BODY = b"moved"
+LOGOUT_BODY = '{"reason": "테스트"}'.encode()
+# 이 시간 안에 응답이 오지 않으면 실패로 본다. 대역 서버의 TLS 핸드셰이크의 제한 시간보다 짧아야
+# 연결을 받는 루프에서 핸드셰이크를 하는 대역 서버를 거른다.
+REPLY_TIMEOUT_SECONDS = 5.0
+
+Headers = list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class Received:
+    """가짜 백엔드가 받은 요청 하나."""
+
+    method: str
+    target: str
+    headers: Headers
+    body: bytes
+
+
+@dataclass(frozen=True)
+class Reply:
+    """대역 서버에서 받은 응답 하나."""
+
+    status: int
+    headers: Headers
+    body: bytes
+
+    def all(self, name: str) -> list[str]:
+        return [value for key, value in self.headers if key.lower() == name.lower()]
+
+
+class HttpsBackend:
+    """TC-1.7.1의 가짜 백엔드를 HTTPS로 띄운 것. 받은 요청을 모두 기록하고, 어떤 요청에도 302,
+    Location, Set-Cookie 두 개로 답한다."""
+
+    def __init__(self, cert: Path, key: Path) -> None:
+        self.received: list[Received] = []
+        self.lock = threading.Lock()
+        backend = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def handle_any(self) -> None:
+                length = self.headers.get("Content-Length")
+                body = self.rfile.read(int(length)) if length is not None else b""
+                with backend.lock:
+                    backend.received.append(
+                        Received(self.command, self.path, list(self.headers.items()), body)
+                    )
+                self.send_response_only(302, "Found")
+                self.send_header("Location", LOCATION)
+                for cookie in SET_COOKIES:
+                    self.send_header("Set-Cookie", cookie)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(BACKEND_BODY)))
+                self.end_headers()
+                self.wfile.write(BACKEND_BODY)
+
+            do_GET = do_POST = handle_any
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        self.server = ThreadingHTTPServer((LOOPBACK, 0), Handler)
+        # 이 가짜는 핸드셰이크를 연결을 받는 루프에서 한다. 이 가짜에는 대역 서버만 차례로 연결한다.
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+
+    @property
+    def netloc(self) -> str:
+        return f"{LOOPBACK}:{self.server.server_port}"
+
+    @property
+    def url(self) -> str:
+        return f"https://{self.netloc}"
+
+    def requests(self) -> list[Received]:
+        with self.lock:
+            return list(self.received)
+
+    def __enter__(self) -> HttpsBackend:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+
+@pytest.fixture
+def https_backend(certs: Certs) -> Iterator[HttpsBackend]:
+    """임시 CA가 서명한 localhost와 127.0.0.1의 인증서로 띄운 가짜 백엔드."""
+    with HttpsBackend(certs.cert, certs.key) as backend:
+        yield backend
+
+
+@contextlib.contextmanager
+def tls_stand_in(
+    backend_url: str, certs: Certs, *, backend_tls: ssl.SSLContext | None
+) -> Iterator[tuple[FrontendStandIn, list[Exchange]]]:
+    """운영 모드의 대역 서버. 임시 CA가 서명한 인증서로 HTTPS로 받고, https의 백엔드로 넘긴다.
+
+    backend_tls가 None이면 대역 서버의 기본 컨텍스트로 백엔드의 인증서를 확인한다.
+    """
+    observed: list[Exchange] = []
+    stand_in = FrontendStandIn(
+        listen_host=LOOPBACK,
+        listen_port=0,
+        backend_url=backend_url,
+        observe=observed.append,
+        tls=login_check.stand_in_tls_context(certs.cert, certs.key),
+        backend_https=True,
+        backend_tls=backend_tls,
+    )
+    stand_in.start()
+    try:
+        yield stand_in, observed
+    finally:
+        stand_in.stop()
+
+
+def send_https(
+    port: int,
+    method: str,
+    target: str,
+    headers: Headers,
+    body: bytes | None = None,
+    *,
+    context: ssl.SSLContext,
+) -> Reply:
+    """대역 서버에 HTTPS로 요청 하나를 보낸다. 적은 헤더만 보내며, 리디렉션을 따라가지 않는다.
+
+    context로 대역 서버의 인증서를 확인한다. 대역 서버가 HTTPS로 응답하지 않으면 여기서 실패한다.
+    """
+    conn = http.client.HTTPSConnection(
+        LOOPBACK, port, timeout=REPLY_TIMEOUT_SECONDS, context=context
+    )
+    try:
+        conn.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
+        for name, value in headers:
+            conn.putheader(name, value)
+        conn.endheaders(body)
+        response = conn.getresponse()
+        return Reply(response.status, response.getheaders(), response.read())
+    finally:
+        conn.close()
+
+
+def callback_headers(port: int) -> Headers:
+    return [
+        ("Host", f"localhost:{port}"),
+        ("Accept", "text/html"),
+        ("Cookie", f"{SESSION_COOKIE}=c1; {STATE_COOKIE}=s.n.v"),
+    ]
+
+
+def logout_headers(port: int) -> Headers:
+    return [
+        ("Host", f"localhost:{port}"),
+        ("Origin", PROD_FRONTEND),
+        ("Referer", f"{PROD_FRONTEND}/books/1?page=2"),
+        ("Cookie", f"{SESSION_COOKIE}=c1"),
+        ("Content-Type", "application/json"),
+        ("X-Requested-With", "fetch"),
+        ("Content-Length", str(len(LOGOUT_BODY))),
+    ]
+
+
+def normalized(headers: Headers) -> list[tuple[str, str]]:
+    return sorted((name.lower(), value) for name, value in headers)
+
+
+def only(headers: Headers, name: str) -> str:
+    values = [value for key, value in headers if key.lower() == name.lower()]
+    assert len(values) == 1, f"{name} 헤더가 정확히 하나가 아니다: {values}"
+    return values[0]
+
+
+def assert_forwarded(
+    received: Received,
+    *,
+    method: str,
+    target: str,
+    sent: Headers,
+    body: bytes,
+    backend: HttpsBackend,
+    stand_in: FrontendStandIn,
+) -> None:
+    """가짜 백엔드가 받은 요청이, 대역 서버가 받은 요청에서 Host만 바꾼 것인지 확인한다."""
+    assert (received.method, received.target, received.body) == (method, target, body)
+    assert only(received.headers, "Host") == backend.netloc
+    assert only(received.headers, "Host") != f"localhost:{stand_in.port}"
+    for name in ("Origin", "Referer", "Cookie"):
+        sent_values = [value for key, value in sent if key == name]
+        received_values = [value for key, value in received.headers if key.lower() == name.lower()]
+        assert received_values == sent_values, name
+    expected = [(name, value) for name, value in sent if name != "Host"]
+    assert normalized(received.headers) == normalized([*expected, ("Host", backend.netloc)])
+
+
+def assert_relayed(reply: Reply) -> None:
+    """대역 서버의 응답이 가짜 백엔드의 응답을 그대로 담았는지 확인한다."""
+    assert reply.status == 302
+    assert reply.all("Location") == [LOCATION]
+    assert reply.all("Set-Cookie") == SET_COOKIES
+    assert reply.body == BACKEND_BODY
+
+
+class TestHttpsStandIn:
+    """TC-2.4.3. 운영 모드의 대역 서버는 HTTPS로 받고, 인증서를 확인하며 HTTPS로 넘긴다."""
+
+    def test_callback_is_forwarded_over_https(
+        self, certs: Certs, https_backend: HttpsBackend
+    ) -> None:
+        target = "/api/auth/google/callback?code=x&state=s"
+        with tls_stand_in(https_backend.url, certs, backend_tls=certs.trusting()) as (stand_in, _):
+            sent = callback_headers(stand_in.port)
+            reply = send_https(stand_in.port, "GET", target, sent, context=certs.trusting())
+
+        (received,) = https_backend.requests()
+        assert_forwarded(
+            received,
+            method="GET",
+            target=target,
+            sent=sent,
+            body=b"",
+            backend=https_backend,
+            stand_in=stand_in,
+        )
+        assert_relayed(reply)
+
+    def test_logout_is_forwarded_over_https_with_origin_referer_and_body(
+        self, certs: Certs, https_backend: HttpsBackend
+    ) -> None:
+        with tls_stand_in(https_backend.url, certs, backend_tls=certs.trusting()) as (
+            stand_in,
+            observed,
+        ):
+            sent = logout_headers(stand_in.port)
+            reply = send_https(
+                stand_in.port, "POST", LOGOUT_PATH, sent, LOGOUT_BODY, context=certs.trusting()
+            )
+
+        (received,) = https_backend.requests()
+        assert_forwarded(
+            received,
+            method="POST",
+            target=LOGOUT_PATH,
+            sent=sent,
+            body=LOGOUT_BODY,
+            backend=https_backend,
+            stand_in=stand_in,
+        )
+        assert_relayed(reply)
+        # 대역 서버의 기록도 로컬 모드와 같다. 백엔드가 보낸 Set-Cookie를 순서대로 모두 담는다.
+        (recorded,) = observed
+        assert (recorded.method, recorded.target, recorded.status) == ("POST", LOGOUT_PATH, 302)
+        assert recorded.set_cookies == tuple(parse_set_cookie(value) for value in SET_COOKIES)
+
+    def test_page_is_served_over_https(self, certs: Certs, https_backend: HttpsBackend) -> None:
+        with tls_stand_in(https_backend.url, certs, backend_tls=certs.trusting()) as (stand_in, _):
+            reply = send_https(
+                stand_in.port, "GET", "/", [("Host", "localhost:5173")], context=certs.trusting()
+            )
+
+        assert reply.status == 200
+        assert "프론트엔드 대역" in reply.body.decode("utf-8")
+        assert https_backend.requests() == []
+
+    @pytest.mark.parametrize("which", ["self_signed", "wrong_name"])
+    def test_untrusted_backend_gets_nothing(self, certs: Certs, which: str) -> None:
+        # 자체 서명 인증서는 서명을, 다른 이름의 인증서는 호스트 이름을 확인해야 거른다.
+        cert, key = {
+            "self_signed": (certs.self_signed, certs.self_signed_key),
+            "wrong_name": (certs.wrong_name, certs.wrong_name_key),
+        }[which]
+        with (
+            HttpsBackend(cert, key) as backend,
+            tls_stand_in(backend.url, certs, backend_tls=certs.trusting()) as (stand_in, observed),
+        ):
+            sent = logout_headers(stand_in.port)
+            reply = send_https(
+                stand_in.port, "POST", LOGOUT_PATH, sent, LOGOUT_BODY, context=certs.trusting()
+            )
+
+        assert backend.requests() == [], "믿을 수 없는 백엔드로 쿠키를 넘겼다"
+        assert reply.status == 502
+        assert reply.all("Set-Cookie") == []
+        assert "인증서" in reply.body.decode("utf-8")
+        (recorded,) = observed
+        assert (recorded.method, recorded.target, recorded.status) == ("POST", LOGOUT_PATH, 502)
+
+    def test_default_context_checks_the_backend_certificate(
+        self, certs: Certs, https_backend: HttpsBackend
+    ) -> None:
+        # 기본 컨텍스트는 이 컴퓨터가 믿는 CA로 확인하므로, 테스트의 임시 CA가 서명한 인증서는
+        # 거른다.
+        with tls_stand_in(https_backend.url, certs, backend_tls=None) as (stand_in, observed):
+            reply = send_https(
+                stand_in.port, "GET", HEALTH_PATH, [("Host", "localhost")], context=certs.trusting()
+            )
+
+        assert https_backend.requests() == []
+        assert reply.status == 502
+        assert [exchange.status for exchange in observed] == [502]
+
+    def test_idle_connection_does_not_stop_the_stand_in(
+        self, certs: Certs, https_backend: HttpsBackend
+    ) -> None:
+        # 브라우저는 연결을 미리 열어 두고 아무것도 보내지 않기도 한다. 그 연결의 핸드셰이크를
+        # 기다리는 동안에도 다른 연결의 요청을 받아야 한다.
+        with (
+            tls_stand_in(https_backend.url, certs, backend_tls=certs.trusting()) as (stand_in, _),
+            socket.create_connection((LOOPBACK, stand_in.port)),
+        ):
+            reply = send_https(
+                stand_in.port,
+                "GET",
+                "/api/auth/google/callback?code=x&state=s",
+                callback_headers(stand_in.port),
+                context=certs.trusting(),
+            )
+
+        assert_relayed(reply)
+        assert len(https_backend.requests()) == 1
+
+    def test_failed_handshake_closes_only_that_connection(
+        self, certs: Certs, https_backend: HttpsBackend
+    ) -> None:
+        with tls_stand_in(https_backend.url, certs, backend_tls=certs.trusting()) as (
+            stand_in,
+            observed,
+        ):
+            # HTTPS로 받는 대역 서버에 HTTP로 보낸 요청은 핸드셰이크에서 실패한다.
+            with socket.create_connection((LOOPBACK, stand_in.port)) as plain:
+                plain.settimeout(REPLY_TIMEOUT_SECONDS)
+                plain.sendall(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                try:
+                    answer = plain.recv(1024)
+                except ConnectionResetError:
+                    answer = b""
+            reply = send_https(
+                stand_in.port,
+                "GET",
+                "/api/auth/google/callback?code=x&state=s",
+                callback_headers(stand_in.port),
+                context=certs.trusting(),
+            )
+
+        assert not answer.startswith(b"HTTP/"), "HTTPS로 받는 대역 서버가 HTTP로 응답했다"
+        assert_relayed(reply)
+        # 핸드셰이크에서 실패한 연결은 백엔드로 넘기지도 기록하지도 않는다.
+        assert [r.target for r in https_backend.requests()] == [
+            "/api/auth/google/callback?code=x&state=s"
+        ]
+        assert [exchange.target for exchange in observed] == [CALLBACK_PATH]
+
+
+class TestBackendAddress:
+    """대역 서버를 만드는 쪽이 백엔드의 스킴을 정한다. 로컬 모드는 http만, 운영 모드는 https만이다.
+
+    넘기는 요청의 Host는 백엔드의 `호스트[:포트]`이며, 기본 포트이면 포트를 붙이지 않는다.
+    """
+
+    @pytest.mark.parametrize(
+        ("url", "port", "host"),
+        [
+            ("https://be.example.run.app", 443, "be.example.run.app"),
+            ("https://be.example.run.app/", 443, "be.example.run.app"),
+            ("https://be.example.run.app:443", 443, "be.example.run.app"),
+            ("https://be.example.run.app:8443", 8443, "be.example.run.app:8443"),
+        ],
+    )
+    def test_https_backend(self, url: str, port: int, host: str) -> None:
+        backend = login_check._Backend.parse(url, https=True)
+
+        assert (backend.host, backend.port, backend.host_header) == (
+            "be.example.run.app",
+            port,
+            host,
+        )
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://be.example.run.app",
+            "https://be.example.run.app/api",
+            "https://be.example.run.app?x=1",
+            "https://user@be.example.run.app",
+            "https://",
+        ],
+    )
+    def test_prod_mode_takes_https_origin_only(self, url: str) -> None:
+        with pytest.raises(ValueError):
+            FrontendStandIn(
+                listen_host=LOOPBACK, listen_port=0, backend_url=url, backend_https=True
+            )
+
+    def test_local_mode_keeps_the_port_in_host(self) -> None:
+        backend = login_check._Backend.parse("http://localhost:8080")
+
+        assert backend.host_header == "localhost:8080"
+
+    def test_backend_context_is_for_https_backend_only(self, certs: Certs) -> None:
+        with pytest.raises(ValueError):
+            FrontendStandIn(
+                listen_host=LOOPBACK,
+                listen_port=0,
+                backend_url="http://localhost:8080",
+                backend_tls=certs.trusting(),
+            )
+
+
+class TestPreflightOverHttps:
+    """TC-2.4.3. 점검 전 확인(`_http_get`)은 https의 주소에 인증서를 확인하며 HTTPS로 보낸다."""
+
+    def test_reaches_https_backend(self, certs: Certs, https_backend: HttpsBackend) -> None:
+        reply = login_check._http_get(https_backend.url, HEALTH_PATH, context=certs.trusting())
+
+        assert reply == (302, LOCATION)
+        (received,) = https_backend.requests()
+        assert (received.method, received.target) == ("GET", HEALTH_PATH)
+
+    @pytest.mark.parametrize("which", ["self_signed", "wrong_name"])
+    def test_untrusted_backend_is_unreachable(self, certs: Certs, which: str) -> None:
+        cert, key = {
+            "self_signed": (certs.self_signed, certs.self_signed_key),
+            "wrong_name": (certs.wrong_name, certs.wrong_name_key),
+        }[which]
+        with HttpsBackend(cert, key) as backend:
+            reply = login_check._http_get(backend.url, HEALTH_PATH, context=certs.trusting())
+
+        assert reply is None
+        assert backend.requests() == []
+
+    def test_default_context_checks_the_certificate(self, https_backend: HttpsBackend) -> None:
+        assert login_check._http_get(https_backend.url, HEALTH_PATH) is None
+        assert https_backend.requests() == []
+
+
+class TestRunChecksServesHttpsInProd:
+    """운영 모드의 run_checks는 대역 서버에 TLS 설정을 넘기고 https의 백엔드로 넘기게 한다."""
+
+    @pytest.fixture
+    def made(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+        made: list[dict[str, object]] = []
+
+        class RecordingStandIn:
+            def __init__(self, **kwargs: object) -> None:
+                made.append(kwargs)
+
+            def start(self) -> None:
+                return
+
+            def stop(self) -> None:
+                return
+
+            def tick(self) -> int:
+                return 0
+
+        async def checked(*args: object, **kwargs: object) -> None:
+            return
+
+        monkeypatch.setattr(login_check, "FrontendStandIn", RecordingStandIn)
+        monkeypatch.setattr(login_check, "_check_allowed", checked)
+        monkeypatch.setattr(login_check, "_check_denied", checked)
+        return made
+
+    async def test_stand_in_gets_tls_and_https_backend(
+        self, made: list[dict[str, object]], certs: Certs, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        tls = login_check.stand_in_tls_context(certs.cert, certs.key)
+
+        found = await run_checks(
+            replace(PROD_SETTINGS, tls=tls), Args(allowed_email=A, denied_email=B)
+        )
+
+        assert found == []
+        (kwargs,) = made
+        assert callable(kwargs.pop("observe"))
+        # 백엔드의 컨텍스트는 넘기지 않는다. 대역 서버의 기본 컨텍스트가 인증서를 확인한다.
+        assert kwargs == {
+            "listen_host": "localhost",
+            "listen_port": 5173,
+            "backend_url": PROD_BACKEND,
+            "tls": tls,
+            "backend_https": True,
+        }
+        assert f"대역 서버가 {PROD_FRONTEND}에서 받고 있다." in capsys.readouterr().out
+
+    async def test_prod_settings_without_tls_are_refused(
+        self, made: list[dict[str, object]]
+    ) -> None:
+        with pytest.raises(ValueError, match="--tls-cert"):
+            await run_checks(PROD_SETTINGS, Args(allowed_email=A, denied_email=B))
+
+        assert made == []
