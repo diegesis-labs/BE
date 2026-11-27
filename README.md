@@ -126,7 +126,7 @@ SELECT email, role, created_at FROM allowed_emails ORDER BY created_at;
 
 허용 목록에서 뺐다가 다시 넣은 사람은 다시 로그인해야 합니다. 백엔드는 그 사람이 허용 목록에 들어간 시각보다 먼저 만든 로그인 상태를 받아들이지 않기 때문입니다([docs/ADR.md](docs/ADR.md#adr-027-로그인-흐름과-로그인-상태의-보안-보강)의 ADR-027). 역할만 바꾸는 SQL은 로그인 상태에 영향을 주지 않습니다.
 
-운영 환경의 데이터베이스에도 같은 SQL을 씁니다. 운영 환경의 데이터베이스에 접속하는 방법은 PostgreSQL을 둘 곳과 함께 정합니다([docs/INFRA.md](docs/INFRA.md#32-postgresql을-어디에-둘-것인가) 3.2절).
+운영 환경의 데이터베이스에도 같은 SQL을 씁니다. 운영에서는 이 SQL을 Neon 콘솔의 SQL Editor에서 실행하며, 그 방법은 [운영의 허용 목록](#운영의-허용-목록)에 있습니다.
 
 ## 로컬에서 Google 로그인 점검하기
 
@@ -196,6 +196,161 @@ uv run python scripts/login_check.py --allowed-email a@example.com --denied-emai
 
 스크립트는 점검을 시작하기 전에 서버가 응답하는지, 서버가 Google 클라이언트 ID와 돌아올 주소를 제대로 받았는지, 점검 전의 테이블 상태가 표의 "로그인 전"과 같은지, 5173 포트가 비어 있는지를 확인합니다. 하나라도 어긋나면 점검을 시작하지 않고, 어긋난 것과 고치는 방법을 보여 준 뒤 끝납니다. 점검 전의 테이블 상태가 맞지 않을 때에는 상태를 맞추는 SQL과 데이터베이스에 접속하는 명령을 보여 줍니다. 스크립트는 개발용 데이터베이스를 읽기만 하므로 그 SQL을 직접 실행하지 않습니다. 사람이 그 SQL을 실행한 뒤 스크립트를 다시 돌립니다. 예를 들어 한 번 점검한 계정 A의 `users` 행은 로그아웃한 뒤에도 남아 있으므로, 같은 계정으로 다시 점검하면 스크립트는 그 행을 지우는 SQL을 보여 줍니다.
 
+## 운영
+
+백엔드는 GCP 프로젝트 `diegesis-front`의 Cloud Run 서비스 `diegesis-be`(asia-southeast1)로 돌고, 데이터베이스는 Neon에 있습니다. 운영의 값은 레포 최상위의 `.env.prod`가 원본이며, `main`에 합쳐진 코드는 CI가 운영에 반영합니다. 이 구성은 [docs/INFRA.md](docs/INFRA.md)에, 이렇게 정한 이유는 [docs/ADR.md](docs/ADR.md#adr-034-배포-구성과-운영-설정값의-관리)의 ADR-034에 있습니다.
+
+이 절의 명령은 레포의 최상위 폴더에서 macOS의 터미널로 실행합니다. 명령의 `<…>`는 각자의 값으로 바꿉니다. 이 명령들은 운영의 리소스와 GitHub의 설정을 바꾸므로 사람이 직접 실행하며, 무인 세션(harness)에는 맡기지 않습니다([docs/HARNESS.md](docs/HARNESS.md#5-알려진-한계) 5절). 그리고 `.env.prod`의 값은 비밀값이므로 터미널에 띄우거나 명령의 인자에 넣지 않습니다.
+
+### 운영 환경을 처음 세우기
+
+운영 환경은 한 번만 세웁니다. GCP 프로젝트나 계정을 옮길 때에는 GCP와 GitHub의 단계(2번부터)를 다시 합니다. 먼저 아래를 준비합니다.
+
+- `diegesis-front` 프로젝트의 관리자 계정으로 로그인한 gcloud(`gcloud auth login`)
+- 로그인한 Neon CLI(`neon auth`)
+- 이 레포의 설정을 바꿀 수 있는 계정으로 로그인한 GitHub CLI(`gh auth login`)
+- [개발 환경](#개발-환경)의 `uv sync`를 마친 레포
+- GitHub에 등록된 Docker Hub의 secret과 variable([docs/INFRA.md](docs/INFRA.md#37-자동-배포) 3.7절). `main`의 CI가 이미지를 Docker Hub에 올리고 있어야 합니다.
+
+**1. Neon 프로젝트를 만듭니다.** 조직 ID는 `neon orgs list`로, 프로젝트 ID는 만든 뒤의 출력이나 `neon projects list`로 봅니다.
+
+```bash
+neon projects create --name diegesis --region-id aws-ap-southeast-1 --pg-version 19 --org-id <Neon 조직 ID>   # 싱가포르에 PostgreSQL 19 프로젝트를 만듭니다.
+```
+
+그다음 연결 문자열을 `neon connection-string`으로 얻어 `.env.prod`의 `DATABASE_URL`로 넣습니다. 연결 문자열에는 비밀번호가 들어 있으므로 화면에 띄우지 않고, 아래 명령으로 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#32-데이터베이스) 3.2절의 꼴로 바꿔 `.env.prod`의 끝에 바로 더합니다. 이 명령은 `postgresql://`을 `postgresql+asyncpg://`로 바꾸고, `sslmode`와 `channel_binding`이 든 질의 문자열을 `?ssl=require`로 바꿉니다. `.env.prod`에 `DATABASE_URL` 줄이 아직 없을 때 한 번만 실행합니다. 호스트에 `-pooler`가 붙은 주소였다면 6번의 `scripts/prod_env.py`가 이유를 알리고 멈춥니다.
+
+```bash
+neon connection-string --project-id <Neon 프로젝트 ID> \
+  | sed -E 's#^postgres(ql)?://#DATABASE_URL=postgresql+asyncpg://#; s#\?.*$##; s#$#?ssl=require#' \
+  >> .env.prod   # 연결 문자열을 화면에 띄우지 않고 운영의 꼴로 바꿔 .env.prod에 더합니다.
+```
+
+**2. GCP의 API를 켭니다.**
+
+```bash
+gcloud services enable run.googleapis.com secretmanager.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project diegesis-front
+```
+
+**3. 서비스 계정을 만들고 권한을 줍니다.** `be-run`은 서버와 마이그레이션 Job이 쓰는 계정입니다. 이 계정이 시크릿을 읽는 권한은 6번의 `scripts/prod_env.py`가 시크릿마다 줍니다. `be-deploy`는 CI가 쓰는 계정이며, Cloud Run을 바꾸는 권한(`roles/run.developer`)과 서비스와 Job을 `be-run`으로 돌리는 권한(`be-run`에 대한 `roles/iam.serviceAccountUser`)을 받습니다.
+
+```bash
+gcloud iam service-accounts create be-run --project diegesis-front --display-name "Diegesis BE runtime"
+gcloud iam service-accounts create be-deploy --project diegesis-front --display-name "Diegesis BE deploy"
+gcloud projects add-iam-policy-binding diegesis-front \
+  --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com \
+  --role roles/run.developer --condition=None
+gcloud iam service-accounts add-iam-policy-binding be-run@diegesis-front.iam.gserviceaccount.com \
+  --project diegesis-front \
+  --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com \
+  --role roles/iam.serviceAccountUser
+```
+
+**4. Workload Identity Federation을 만듭니다.** CI의 `deploy` job이 서비스 계정의 키 없이 `be-deploy`가 되게 합니다. 풀은 `github`, OIDC 제공자는 `diegesis-be`이며, 이 레포(`diegesis-labs/BE`)의 `main`에서 온 토큰만 받습니다. 마지막 명령의 프로젝트 번호는 `gcloud projects describe`로 그 자리에서 얻으며, 레포에는 적지 않습니다.
+
+```bash
+gcloud iam workload-identity-pools create github \
+  --project diegesis-front --location global --display-name "GitHub Actions"
+gcloud iam workload-identity-pools providers create-oidc diegesis-be \
+  --project diegesis-front --location global --workload-identity-pool github \
+  --display-name "diegesis-labs/BE" \
+  --issuer-uri "https://token.actions.githubusercontent.com" \
+  --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+  --attribute-condition "assertion.repository=='diegesis-labs/BE' && assertion.ref=='refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding be-deploy@diegesis-front.iam.gserviceaccount.com \
+  --project diegesis-front \
+  --role roles/iam.workloadIdentityUser \
+  --member "principalSet://iam.googleapis.com/projects/$(gcloud projects describe diegesis-front --format='value(projectNumber)')/locations/global/workloadIdentityPools/github/attribute.repository/diegesis-labs/BE"
+```
+
+**5. GitHub에 Actions variable을 등록합니다.** CI의 `deploy` job이 이 두 값으로 인증합니다([docs/INFRA.md](docs/INFRA.md#37-자동-배포) 3.7절).
+
+```bash
+gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --repo diegesis-labs/BE \
+  --body "projects/$(gcloud projects describe diegesis-front --format='value(projectNumber)')/locations/global/workloadIdentityPools/github/providers/diegesis-be"
+gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --repo diegesis-labs/BE \
+  --body be-deploy@diegesis-front.iam.gserviceaccount.com
+```
+
+**6. 처음 배포합니다.** 먼저 `.env.prod`의 나머지 값을 채웁니다. 형식은 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#42-envprod-파일의-예시) 4.2절에, 지금의 `FRONTEND_URL`은 [docs/INFRA.md](docs/INFRA.md#35-google-로그인-설정) 3.5절에 있습니다. 그다음 `main`의 최신 커밋으로 서비스와 마이그레이션 Job을 만들고, 마이그레이션을 실행합니다. 명령의 `<커밋>`은 첫 명령이 보여 주는 40자리 커밋이고, `<DOCKERHUB_IMAGE>`는 GitHub variable `DOCKERHUB_IMAGE`의 값(`gh variable list --repo diegesis-labs/BE`)입니다. 그 커밋의 이미지가 Docker Hub에 올라가 있어야 합니다.
+
+```bash
+git fetch origin main && git rev-parse origin/main   # main의 최신 커밋을 봅니다.
+uv run python -m scripts.prod_env --image docker.io/<DOCKERHUB_IMAGE>:sha-<커밋>   # .env.prod를 확인해 Secret Manager에 올리고, 서비스와 마이그레이션 Job을 만듭니다.
+GITHUB_SHA=<커밋> GITHUB_REPOSITORY=diegesis-labs/BE scripts/cloud-run-deploy.sh docker.io/<DOCKERHUB_IMAGE>:sha-<커밋>   # 마이그레이션을 실행한 뒤 서비스의 이미지를 바꾸고 헬스체크를 합니다.
+```
+
+`scripts/prod_env.py`는 `.env.prod`가 틀렸으면 아무것도 바꾸지 않고 틀린 키와 이유를 보여 준 뒤 끝납니다. 그리고 Job을 만들기만 하고 실행하지 않으므로, 마이그레이션은 `scripts/cloud-run-deploy.sh`가 실행합니다. 이 스크립트는 마지막에 서비스의 주소를 출력합니다. 두 스크립트의 종료 코드와 자세한 동작은 각 파일의 머리 주석에 있습니다.
+
+이 뒤로는 `main`에 합칠 때마다 CI의 `deploy` job이 같은 순서로 반영합니다. 5번과 6번 사이에 `main`에 합쳐진 커밋이 있으면 그 커밋의 `deploy` job은 서비스와 Job이 아직 없어서 실패하지만, 6번에서 그 커밋을 반영하면 됩니다.
+
+### 운영의 값을 바꾸기
+
+`.env.prod`를 고친 뒤 아래 명령을 실행합니다.
+
+```bash
+uv run python -m scripts.prod_env   # .env.prod를 확인하고, 바뀐 값만 Secret Manager에 새 버전으로 올린 뒤 서비스와 Job에 겁니다.
+```
+
+값이 바뀐 키만 새 버전이 되고, 값이 같은 키는 지금의 버전을 그대로 씁니다. 서비스는 새 버전을 가리키는 새 리비전으로 바뀌어 곧바로 새 값으로 돌고, 마이그레이션 Job은 다음 실행부터 새 버전을 씁니다. `.env.prod`가 틀렸으면 아무것도 바꾸지 않고 틀린 키와 이유만 보여 줍니다. gcloud 명령이 중간에 실패해서 멈췄다면 같은 명령을 다시 실행하면 이어서 반영합니다.
+
+CI는 운영의 값을 바꾸지 않으므로, `main`에 합쳐도 운영의 값은 그대로입니다. 반대로 이 명령은 서비스와 Job의 이미지를 바꾸지 않습니다. `FRONTEND_URL`을 바꿀 때에는 Google 콘솔에 등록한 돌아올 주소도 함께 바꿉니다([docs/INFRA.md](docs/INFRA.md#35-google-로그인-설정) 3.5절).
+
+### 운영의 허용 목록
+
+운영의 허용 목록도 [허용 목록에 사람 넣고 빼기](#허용-목록에-사람-넣고-빼기)의 SQL로 다룹니다. 그 절의 SQL에서 이메일만 바꿔, Neon 콘솔의 SQL Editor에서 그대로 실행합니다.
+
+1. [Neon 콘솔](https://console.neon.tech)에서 `diegesis` 프로젝트를 엽니다.
+2. SQL Editor를 열고, 운영의 `DATABASE_URL`이 가리키는 브랜치와 데이터베이스가 골라져 있는지 확인합니다.
+3. SQL을 붙여 넣고 실행합니다. 사람을 뺄 때에는 `BEGIN`부터 `COMMIT`까지를 한 번에 실행합니다.
+
+바꾼 내용은 서버를 다시 띄우지 않아도 다음 요청부터 적용됩니다.
+
+### 운영 로그인 점검하기
+
+운영의 백엔드에서 Google 로그인, `Secure` 쿠키, 상태를 바꾸는 요청의 출처 확인이 동작하는지는 점검 스크립트의 운영 모드(`--prod`)로 확인합니다. 대역 서버는 이 컴퓨터의 `https://localhost:5173`에서 HTTPS로 받고, `/api` 요청을 운영의 Cloud Run 서비스로 HTTPS로 넘깁니다. 테이블의 상태는 Neon을 읽기 전용으로 읽어서 봅니다. 사람이 하는 일은 [로컬에서 Google 로그인 점검하기](#로컬에서-google-로그인-점검하기)와 같고, 주소만 `https://localhost:5173/`입니다. 이렇게 점검하는 이유는 [docs/ADR.md](docs/ADR.md#adr-035-운영-로그인-점검)의 ADR-035에 있습니다.
+
+**준비할 것**
+
+- `.env.prod`의 `FRONTEND_URL=https://localhost:5173`. 이 값을 [운영의 값을 바꾸기](#운영의-값을-바꾸기)대로 운영에 반영해 두어야 합니다.
+- `.env.prod`에 넣은 Google OAuth 클라이언트의 돌아올 주소로 등록한 `https://localhost:5173/api/auth/google/callback`. 등록하는 곳은 [docs/INFRA.md](docs/INFRA.md#35-google-로그인-설정) 3.5절에 있습니다.
+- mkcert로 만든 `localhost`의 인증서. 아래 명령으로 만들며, 개인 키를 커밋하지 않도록 레포 밖의 폴더에 둡니다.
+
+  ```bash
+  brew install mkcert
+  mkcert -install                                      # 이 컴퓨터와 브라우저가 mkcert의 인증 기관을 믿게 합니다. 한 번만 합니다.
+  mkdir -p ~/.diegesis-tls
+  (cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)   # localhost+1.pem과 localhost+1-key.pem을 만듭니다.
+  ```
+
+- 실제 Google 계정 두 개. 계정 A는 [운영의 허용 목록](#운영의-허용-목록)에 `user`로 넣고, 계정 B는 넣지 않습니다.
+- 게스트 창을 열 수 있는 브라우저와, [개발 환경](#개발-환경)의 `uv sync`를 마친 레포. 5173 포트는 비어 있어야 합니다.
+
+**점검하는 순서**
+
+먼저 운영 백엔드의 주소를 봅니다. 처음 배포할 때 `scripts/cloud-run-deploy.sh`가 출력한 주소와 같습니다.
+
+```bash
+gcloud run services describe diegesis-be --project diegesis-front --region asia-southeast1 --format='value(status.url)'   # 운영 백엔드의 주소를 봅니다.
+```
+
+그다음 점검 스크립트를 운영 모드로 실행합니다. 명령의 `a@example.com`과 `b@example.com`은 계정 A와 계정 B의 이메일로 바꿉니다. 스크립트는 레포 최상위의 `.env.prod`를 읽으며, 다른 곳에 있으면 `--env-file <경로>`를 붙입니다.
+
+```bash
+uv run python scripts/login_check.py --prod \
+    --backend-url <운영 백엔드의 주소> \
+    --tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem \
+    --allowed-email a@example.com --denied-email b@example.com   # 운영의 백엔드에서 계정 A의 로그인과 로그아웃, 계정 B의 로그인 시도를 차례로 점검합니다.
+```
+
+스크립트의 안내대로 게스트 창에서 버튼을 누르는 순서는 로컬의 점검과 같습니다. 점검 전의 테이블 상태가 맞지 않으면 스크립트가 상태를 맞추는 SQL을 보여 주므로, 그 SQL을 Neon 콘솔의 SQL Editor에서 실행한 뒤 스크립트를 다시 돌립니다.
+
+**결과를 읽는 법**
+
+결과를 읽는 법은 로컬의 점검과 같습니다. 시점마다 기대하는 상태는 [docs/backlog/epic-2/testcase.md](docs/backlog/epic-2/testcase.md#운영-로그인-점검의-테이블-상태)의 "운영 로그인 점검의 테이블 상태"에 있으며, 스크립트도 그 표로 판정합니다. 로컬의 표와 다른 점은 두 가지입니다. `diegesis_session` 쿠키와 로그인을 시작할 때 심은 `diegesis_oauth_state` 쿠키에 `Secure`가 붙어야 하고, `expires_at`은 `.env.prod`의 `LOGIN_SESSION_TTL_HOURS`(없으면 336시간)로 봅니다. 운영 모드에서도 스크립트는 쿠키의 값과 데이터베이스의 주소를 출력하지 않으며, 데이터베이스는 호스트 이름만 보여 줍니다.
+
+점검을 마친 뒤에도 운영의 `FRONTEND_URL`은 `https://localhost:5173` 그대로 둡니다. 프론트엔드가 배포된 백엔드에 연결할 때 프론트엔드의 주소로 바꿉니다([docs/ADR.md](docs/ADR.md#adr-035-운영-로그인-점검)의 ADR-035).
+
 ## 백엔드가 하는 일
 
 - 허용된 사용자가 Google 계정으로 로그인하면 책의 본문을 제공합니다.
@@ -224,13 +379,21 @@ Python, FastAPI, PostgreSQL(pgvector), Docker를 씁니다. 각 기술을 고른
 | [docs/HARNESS.md](docs/HARNESS.md) | 에이전트에게 구현을 맡기는 절차 |
 | [docs/backlog/README.md](docs/backlog/README.md) | 구현할 일의 목록 |
 
+운영에 쓰는 스크립트의 자세한 동작, 종료 코드, 지키는 것은 각 파일의 머리 주석에 있습니다. 쓰는 순서는 [운영](#운영)에 있습니다.
+
+| 스크립트 | 하는 일 |
+| --- | --- |
+| `scripts/prod_env.py` | `.env.prod`의 값을 확인해 Secret Manager에 올리고, Cloud Run의 서비스와 마이그레이션 Job에 겁니다. 서비스나 Job이 없으면 만듭니다. |
+| `scripts/cloud-run-deploy.sh` | 마이그레이션 Job을 실행하고, 성공하면 서비스의 이미지를 바꾼 뒤 헬스체크를 합니다. CI의 `deploy` job이 부릅니다. |
+| `scripts/login_check.py` | 실제 Google 계정으로 로그인과 로그아웃을 점검합니다. `--prod`를 주면 운영의 백엔드를 점검합니다. |
+
 ## 폴더 구조
 
 ```
 app/            # 서버 코드. 기능별로 폴더를 나눈다.
 migrations/     # 데이터베이스 구조 변경 이력
 tests/          # 테스트
-scripts/        # 검사 스크립트, harness, 로컬 로그인 점검 스크립트
+scripts/        # 검사 스크립트, harness, 로그인 점검 스크립트, 운영 반영 스크립트(prod_env.py, cloud-run-deploy.sh)
 docs/           # 문서
 phases/         # harness가 실행한 작업의 기록
 .claude/        # Claude Code의 설정, 명령, 스킬

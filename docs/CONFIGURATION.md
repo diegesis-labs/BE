@@ -11,12 +11,16 @@ description: 백엔드의 동작을 바꾸는 모든 설정값의 이름, 뜻, �
 
 ## 1. 설정값을 다루는 방식
 
-설정값은 환경변수로 전달합니다. 환경변수는 프로그램을 실행할 때 운영체제가 프로그램에 넘겨주는 이름과 값의 쌍입니다. 그리고 로컬에서 개발할 때에는 프로젝트 최상위 폴더의 `.env` 파일에 적어 두면 서버가 시작할 때 읽어 들입니다.
+설정값은 환경변수로 전달합니다. 환경변수는 프로그램을 실행할 때 운영체제가 프로그램에 넘겨주는 이름과 값의 쌍입니다. 로컬에서 개발할 때에는 레포 최상위 폴더의 `.env.local` 파일에 적어 두면 설정 클래스가 읽어 들입니다.
+
+운영의 값은 레포 최상위의 `.env.prod`에 둡니다. 설정 클래스는 이 파일을 읽지 않습니다. 그 대신 `scripts/prod_env.py`가 이 파일의 값을 Secret Manager에 올리고 Cloud Run에 걸며, Cloud Run이 그 값을 서버의 환경변수로 넣습니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)). 그래서 `.env.prod`가 있는 컴퓨터에서 로컬로 띄운 서버나 테스트는 운영의 값을 쓰지 않습니다. 운영의 값을 보관하고 바꾸는 방법은 [INFRA.md 3.6절](INFRA.md#36-비밀값-관리)에 있습니다.
 
 ```mermaid
 flowchart LR
-  E[".env 파일<br/>(로컬 개발)"] --> S["설정 클래스<br/>app/core"]
-  V["환경변수<br/>(배포 환경)"] --> S
+  L[".env.local<br/>(로컬 개발)"] --> S["설정 클래스<br/>app/core"]
+  P[".env.prod<br/>(운영의 원본)"] -- "scripts/prod_env.py" --> SM[("Secret Manager")]
+  SM --> V["환경변수<br/>(Cloud Run)"]
+  V --> S
   S --> C["나머지 코드"]
 ```
 
@@ -24,10 +28,11 @@ flowchart LR
 
 - 모든 설정값은 `app/core`에 있는 설정 클래스 하나에 모읍니다. 이 클래스는 pydantic-settings로 만들며, 값의 타입과 기본값을 함께 선언합니다.
 - 나머지 코드는 환경변수를 직접 읽지 않고, 반드시 이 설정 클래스를 통해서만 값을 가져옵니다. 이렇게 하면 어떤 설정값이 있는지를 한곳에서 볼 수 있고, 값이 잘못됐을 때 서버가 시작하는 순간에 바로 알 수 있습니다.
-- 환경변수와 `.env` 파일에 같은 이름이 있으면 환경변수의 값이 우선합니다.
-- 비밀값이 들어 있는 `.env` 파일은 코드 저장소에 올리지 않습니다. 그 대신 값이 비어 있는 견본인 `.env.example`을 올립니다.
+- 설정 클래스가 읽는 파일은 `.env.local` 하나입니다. `.env`와 `.env.prod`는 읽지 않습니다.
+- 환경변수와 `.env.local` 파일에 같은 이름이 있으면 환경변수의 값이 우선합니다.
+- 비밀값이 들어 있는 `.env.local`과 `.env.prod`는 코드 저장소에 올리지 않으며, 컨테이너 이미지에도 넣지 않습니다. 그 대신 값이 비어 있는 견본인 `.env.example`을 올립니다.
 - 설정 클래스에는 코드가 실제로 읽는 값만 선언합니다. 3절의 목록 가운데 아직 읽는 코드가 없는 값은 그 값을 쓰는 기능을 만들 때 클래스에 추가합니다.
-- `.env.example`에는 3절의 값이 모두 들어 있습니다. 따라서 `.env`에 설정 클래스에 없는 값이 있더라도 오류로 다루지 않고 무시합니다.
+- `.env.example`에는 3절의 값이 모두 들어 있습니다. 따라서 `.env.local`에 설정 클래스에 없는 값이 있더라도 오류로 다루지 않고 무시합니다. 반면에 `.env.prod`에는 설정 클래스에 있는 이름만 둡니다(4.2절).
 
 이 문서는 서버가 읽는 설정값만 다룹니다. `API_PORT`와 `DB_PORT`처럼 `compose.yaml`만 읽는 변수는 서버의 설정값이 아니므로 여기에 적지 않으며, 그 쓰임은 [README](../README.md)의 "로컬에서 서버 띄우기"에 있습니다.
 
@@ -36,12 +41,14 @@ flowchart LR
 견본 파일을 복사한 다음, 비어 있는 값을 채웁니다.
 
 ```bash
-cp .env.example .env
+cp .env.example .env.local
 ```
 
-docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `.env`의 값 가운데 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 세 값만 서버에 들어갑니다. compose는 `.env`를 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 세 값만 그렇게 받기 때문입니다. `DATABASE_URL` 같은 나머지 값은 `.env`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
+docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `docker compose --env-file .env.local up ...`처럼 `--env-file .env.local`을 붙입니다. compose는 이름이 `.env`인 파일만 저절로 읽기 때문입니다. 띄우는 명령은 [README](../README.md#로컬에서-서버-띄우기)에 있습니다.
 
-`.env`가 없거나 세 값이 비어 있어도 서버는 뜹니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `.env`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
+이때 `.env.local`의 값 가운데 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 세 값만 서버에 들어갑니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 세 값만 그렇게 받기 때문입니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
+
+`.env.local`이 없거나 세 값이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
 
 ## 3. 설정값 목록
 
@@ -51,7 +58,7 @@ docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `.env`
 
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
-| `PORT` | 서버가 요청을 받는 포트입니다. 프론트엔드의 개발 서버가 `8080`으로 요청을 넘기도록 설정되어 있습니다. | `8080` | `8080` |
+| `PORT` | 서버가 요청을 받는 포트입니다. 프론트엔드의 개발 서버가 `8080`으로 요청을 넘기도록 설정되어 있습니다. 운영에서는 Cloud Run이 이 값을 정해서 넣으므로 `.env.prod`에 넣지 않습니다(4.2절). | `8080` | `8080` |
 | `FRONTEND_URL` | 프론트엔드의 주소입니다. 로그인을 마친 사용자를 이 주소로 돌려보냅니다. 그리고 이 값 뒤에 `/api/auth/google/callback`을 붙여 Google이 로그인 결과를 돌려보낼 주소를 만듭니다. 그래서 Google 콘솔에 등록하는 돌아올 주소도 이 값을 따릅니다([INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)). 이 값은 쿠키와 요청의 확인에도 쓰입니다. 이 값이 `https`로 시작하면 쿠키에 `Secure`를 붙이고, 상태를 바꾸는 요청은 `Origin`이 이 값과 같아야 받아들입니다([API.md 2.4절](API.md#24-상태를-바꾸는-요청의-출처-확인)). 스킴, 호스트, 포트만 적고 끝에 `/`를 붙이지 않으며, `http`는 호스트가 `localhost`나 `127.0.0.1`일 때만 쓸 수 있습니다. 출처 확인이 브라우저가 보낸 `Origin`과 이 값을 글자 그대로 비교하므로, 브라우저가 `Origin`을 적는 모양대로 스킴과 호스트를 소문자로 적고 기본 포트(`http`의 80, `https`의 443)는 적지 않습니다. 이 조건에 맞지 않으면 서버가 시작되지 않습니다([ADR-027](ADR.md#adr-027-로그인-흐름과-로그인-상태의-보안-보강)). 프론트엔드와 백엔드가 같은 주소를 쓰므로 CORS는 설정하지 않습니다. | 필수 | `http://localhost:5173` |
 | `LOG_LEVEL` | 로그를 얼마나 자세히 남길지 정합니다. `DEBUG`, `INFO`, `WARNING`, `ERROR` 가운데 하나입니다. | `INFO` | `DEBUG` |
 
@@ -59,7 +66,23 @@ docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `.env`
 
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | PostgreSQL에 접속하는 주소입니다. 사용자 이름, 비밀번호, 주소, 데이터베이스 이름이 들어갑니다. 빈 값은 받지 않으며, 빈 값이면 서버가 시작되지 않습니다. | 필수 | `postgresql+asyncpg://diegesis:diegesis@localhost:5432/diegesis` |
+| `DATABASE_URL` | PostgreSQL에 접속하는 주소입니다. 사용자 이름, 비밀번호, 주소, 데이터베이스 이름이 들어갑니다. 빈 값은 받지 않으며, 빈 값이면 서버가 시작되지 않습니다. 운영의 주소는 아래의 꼴을 따릅니다. | 필수 | `postgresql+asyncpg://diegesis:diegesis@localhost:5432/diegesis` |
+
+운영의 `DATABASE_URL`은 Neon의 직접 연결 주소를 아래의 꼴로 바꿔 씁니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)).
+
+```
+postgresql+asyncpg://<사용자>:<비밀번호>@<Neon의 직접 연결 호스트>/<데이터베이스>?ssl=require
+```
+
+Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon 콘솔의 연결 정보)에서 바꾸는 것은 다음과 같습니다. 사용자, 비밀번호, 호스트, 데이터베이스는 그대로 둡니다.
+
+| Neon이 주는 것 | 바꾼 것 | 이유 |
+| --- | --- | --- |
+| `postgresql://`로 시작합니다. | `postgresql+asyncpg://`로 시작합니다. | 서버는 SQLAlchemy의 비동기 드라이버인 asyncpg로 접속하기 때문입니다. |
+| 질의 문자열이 `?sslmode=require&channel_binding=require`입니다. | 질의 문자열이 `?ssl=require` 하나입니다. | asyncpg는 `sslmode`와 `channel_binding`을 받지 않습니다. TLS는 `ssl=require`로 켭니다. |
+| 연결 풀러의 주소는 호스트에 `-pooler`가 붙습니다. | `-pooler`가 붙지 않은 직접 연결의 호스트를 씁니다. | 운영은 연결 풀러를 거치지 않고 직접 연결합니다. |
+
+`scripts/prod_env.py`는 `.env.prod`의 `DATABASE_URL`이 이 꼴이 아니면 아무것도 바꾸지 않고 멈춥니다.
 
 ### 3.3 로그인
 
@@ -97,9 +120,11 @@ docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `.env`
 | --- | --- | --- | --- |
 | `BUNDLE_MAX_SIZE_MB` | 관리자 API로 올릴 수 있는 산출물 묶음의 최대 크기입니다. MB 단위입니다. | `200` | `500` |
 
-## 4. `.env` 파일의 예시
+## 4. 환경변수 파일의 예시
 
-아래는 로컬에서 개발할 때 쓰는 `.env` 파일의 예시입니다.
+### 4.1 `.env.local` 파일의 예시
+
+아래는 로컬에서 개발할 때 쓰는 `.env.local` 파일의 예시입니다.
 
 ```dotenv
 # 서버
@@ -124,6 +149,32 @@ STORAGE_BACKEND=local
 STORAGE_LOCAL_DIR=./var/audio
 AUDIO_URL_TTL_SECONDS=3600
 ```
+
+### 4.2 `.env.prod` 파일의 예시
+
+아래는 운영의 값을 담는 `.env.prod` 파일의 예시입니다. `<…>`는 실제 값으로 바꿉니다. 이 파일의 값은 `scripts/prod_env.py`가 운영에 반영하며, 반영하는 방법은 [README](../README.md#운영의-값을-바꾸기)에 있습니다.
+
+```dotenv
+# 서버
+FRONTEND_URL=https://localhost:5173
+LOG_LEVEL=INFO
+
+# 데이터베이스 (3.2절의 꼴)
+DATABASE_URL=postgresql+asyncpg://<사용자>:<비밀번호>@<Neon의 직접 연결 호스트>/<데이터베이스>?ssl=require
+
+# 로그인
+GOOGLE_CLIENT_ID=<Google OAuth 클라이언트 ID>
+GOOGLE_CLIENT_SECRET=<Google OAuth 클라이언트의 비밀값>
+LOGIN_SESSION_TTL_HOURS=336
+```
+
+`.env.prod`는 `.env.local`과 다음이 다릅니다. `scripts/prod_env.py`는 이 가운데 하나라도 어긋나면 운영의 리소스를 하나도 바꾸지 않고 틀린 키와 이유만 보여 준 뒤 멈춥니다.
+
+- 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름(예: 아직 읽는 코드가 없는 3.4절의 값)이 있으면 오타로 봅니다.
+- `PORT`처럼 Cloud Run이 정하는 이름과, `K_`나 `CLOUD_RUN_`으로 시작하는 이름은 두지 않습니다.
+- 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
+- `FRONTEND_URL`은 `https`로 시작해야 합니다. 지금의 값은 [INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)에 있습니다.
+- `DATABASE_URL`은 3.2절의 꼴이어야 합니다.
 
 ## 5. 설정값을 새로 추가할 때
 
