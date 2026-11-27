@@ -17,7 +17,8 @@
 것(COR-3), 있는 서비스와 Job에도 정해진 설정을 다시 거는 것(BEH-1), 비밀번호의 인코딩하지 않은 `/`와
 `@`를 거절하는 것(SEC-4). 2차 리뷰에서 더한 것: 새 리비전이 트래픽을 나눠 받거나 서비스의 상태를
 읽거나 조회하지 못하면 반영했다고 하지 않는 것(TST-1), 비밀번호에 인코딩하지 않은 `@`와 `/`가 함께
-든 주소를 거절하는 것(SEC-1).
+든 주소를 거절하는 것(SEC-1). 1차 리뷰의 사람 판단(BEH-2 A): 서비스가 없는 처음 배포에서는
+반영할 이미지로 마이그레이션 Job을 먼저 실행하고, 성공한 뒤에야 서비스를 만드는 것.
 
 실제 gcloud는 부르지 않는다. `FakeGcloud`가 받은 명령의 인자와 표준 입력을 순서대로 기록하고,
 들고 있는 상태(시크릿마다 버전의 값, 서비스와 Job이 있는지)대로 응답한다. 바꾸는 명령은 gcloud의
@@ -123,6 +124,8 @@ class FakeGcloud:
     받는다. `services describe`는 `--format=json`에 서비스의 상태를 gcloud처럼 JSON으로 답한다.
     `no_ready_revision`이면 그 상태에 준비된 최신 리비전이 없고, `describe_stdout`이 있으면 상태
     대신 그 출력을 그대로 답한다.
+    Job은 만들거나 `--image`로 갱신할 때 `job_image`가 바뀌고, `jobs execute`는 그때의 이미지를
+    `executed_images`에 차례로 남긴다.
     `fail_when`이 참을 돌려주는 명령은 상태를 바꾸지 않고 실패한다.
     """
 
@@ -135,6 +138,8 @@ class FakeGcloud:
     split_revision: str | None = None
     no_ready_revision: bool = False
     describe_stdout: str | None = None
+    job_image: str | None = None
+    executed_images: list[str | None] = field(default_factory=list)
     fail_when: Callable[[tuple[str, ...]], bool] | None = None
     calls: list[Call] = field(default_factory=list)
 
@@ -194,7 +199,16 @@ class FakeGcloud:
             case ["run", "services", "add-iam-policy-binding", _]:
                 return _ok("bindings: []\n") if self.service_exists else _error("ERROR: not found")
             case ["run", "jobs", "update", _]:
-                return _ok() if self.job_exists else _error("ERROR: job not found")
+                if not self.job_exists:
+                    return _error("ERROR: job not found")
+                if (image := flag(args, "image")) is not None:
+                    self.job_image = image
+                return _ok()
+            case ["run", "jobs", "execute", _]:
+                if not self.job_exists:
+                    return _error("ERROR: job not found")
+                self.executed_images.append(self.job_image)
+                return _ok()
             case ["run", "deploy", _]:
                 self.service_exists = True
                 self.revision = 1
@@ -203,6 +217,7 @@ class FakeGcloud:
                 if self.job_exists:
                     return _error("ERROR: job already exists")
                 self.job_exists = True
+                self.job_image = flag(args, "image")
                 return _ok()
             case _:
                 raise AssertionError(f"가짜 gcloud가 모르는 명령: {args}")
@@ -701,10 +716,81 @@ def test_서비스와_Job이_없으면_image와_정해진_설정으로_만든다
     expected = {key: f"{secret_name(key)}:1" for key in VALID}
     assert secret_refs(Call(deploy, None)) == expected
     assert secret_refs(create) == expected
-    # 만들기만 하고 실행하지 않으며, 없던 것을 갱신하지 않는다.
-    assert fake.calls_of("run", "jobs", "execute") == []
+    # 없던 것을 갱신하지 않는다.
     assert fake.calls_of("run", "services", "update") == []
     assert fake.calls_of("run", "jobs", "update") == []
+
+
+def _first_deploy_order(fake: FakeGcloud) -> tuple[int, int]:
+    """처음 배포에서 마이그레이션의 실행과 서비스를 만든 명령의 순번."""
+    execute = only(fake.calls_of("run", "jobs", "execute", JOB))
+    assert "--wait" in execute.args, execute.args
+    return fake.calls.index(execute), fake.calls.index(only(fake.calls_of("run", "deploy")))
+
+
+def test_처음_배포에서는_반영할_이미지로_마이그레이션을_마친_뒤에_서비스를_만든다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 서비스를 먼저 띄우면 마이그레이션 전이나 마이그레이션이 실패한 뒤에 새 코드가 빈 스키마 위에서
+    # 돈다(E2의 못 박을 것 5, 1차 리뷰 BEH-2). Job을 만들기만 하고 실행하지 않거나, 서비스를 만든
+    # 뒤에 실행하면 이 테스트가 빨개진다.
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud()
+
+    assert run(env_file, fake, "--image", IMAGE) == 0
+
+    assert fake.executed_images == [IMAGE]
+    executed, deployed = _first_deploy_order(fake)
+    assert executed < deployed
+    assert "마이그레이션" in output_of(capsys)
+
+
+def test_Job만_있고_서비스가_없으면_Job을_반영할_이미지로_바꿔_마이그레이션한_뒤_서비스를_만든다(
+    tmp_path: Path,
+) -> None:
+    # 있는 Job의 이미지는 반영할 이미지보다 옛것일 수 있다. 그 이미지로 마이그레이션하면 새 코드가
+    # 기대하는 스키마가 아니다.
+    env_file = write_env(tmp_path, VALID)
+    old_image = f"docker.io/x/diegesis-be:sha-{'f' * 40}"
+    fake = FakeGcloud(job_exists=True, job_image=old_image)
+
+    assert run(env_file, fake, "--image", IMAGE) == 0
+
+    job = only(fake.calls_of("run", "jobs", "update", JOB))
+    assert flag(job.args, "image") == IMAGE
+    assert fake.executed_images == [IMAGE]
+    executed, deployed = _first_deploy_order(fake)
+    assert fake.calls.index(job) < executed < deployed
+    assert fake.calls_of("run", "jobs", "create") == []
+
+
+def test_처음_배포의_마이그레이션이_실패하면_서비스를_만들지_않고_1로_끝난다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(fail_when=failing_on("run", "jobs", "execute"))
+
+    assert run(env_file, fake, "--image", IMAGE) == 1
+
+    assert not fake.service_exists
+    assert fake.calls_of("run", "deploy") == []
+    assert fake.calls_of("run", "services", "add-iam-policy-binding") == []
+    captured = capsys.readouterr()
+    assert "execute" in captured.err
+    assert FAILED_STDERR in captured.err
+    assert "서비스" in captured.err and "만들지 않았다" in captured.err
+    assert "반영했다" not in captured.out
+
+
+def test_서비스가_있으면_마이그레이션을_실행하지_않는다(tmp_path: Path) -> None:
+    # 있는 서비스의 이미지를 바꾸는 것은 main의 CI이고, 마이그레이션도 CI의 반영 스크립트가 돌린다.
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True)
+
+    assert run(env_file, fake, "--image", IMAGE) == 0
+
+    assert fake.calls_of("run", "jobs", "execute") == []
+    assert only(fake.calls_of("run", "jobs", "create", JOB))
 
 
 @pytest.mark.parametrize(
@@ -988,23 +1074,24 @@ def test_바꾸는_명령이_실패하면_인자와_표준_오류를_알리고_�
 
 def test_실패한_뒤_다시_돌리면_이어서_끝까지_반영한다(tmp_path: Path) -> None:
     env_file = write_env(tmp_path, VALID)
-    fake = FakeGcloud(fail_when=failing_on("run", "jobs", "create"))
+    fake = FakeGcloud(fail_when=failing_on("run", "jobs", "execute"))
 
     assert run(env_file, fake, "--image", IMAGE) == 1
-    assert fake.service_exists
-    assert not fake.job_exists
+    assert fake.job_exists
+    assert not fake.service_exists
 
     fake.fail_when = None
     fake.calls.clear()
     assert run(env_file, fake, "--image", IMAGE) == 0
 
-    assert fake.job_exists
+    assert fake.service_exists
     assert fake.calls_of("secrets", "create") == []
     assert fake.calls_of("secrets", "versions", "add") == []
-    assert fake.calls_of("run", "deploy") == []
-    service = only(fake.calls_of("run", "services", "update", SERVICE))
-    create = only(fake.calls_of("run", "jobs", "create", JOB))
-    assert flag(service.args, "set-secrets") == flag(create.args, "set-secrets")
+    assert fake.calls_of("run", "jobs", "create") == []
+    job = only(fake.calls_of("run", "jobs", "update", JOB))
+    deploy = only(fake.calls_of("run", "deploy", SERVICE))
+    assert flag(job.args, "set-secrets") == flag(deploy.args, "set-secrets")
+    assert fake.executed_images == [IMAGE]
 
 
 # --- 실행기와 실행 방법 -------------------------------------------------------------------
