@@ -1,0 +1,747 @@
+"""`scripts/prod_env.py`의 테스트 (E2 S2.2, TC-2.2.1부터 TC-2.2.5).
+
+- TC-2.2.1: `.env.prod`가 틀리면 틀린 키의 이름을 알리고 2로 끝나며, 실행기를 한 번도 부르지 않는다.
+  설정 클래스의 확인은 `.env.prod`의 값만 보고, 환경변수와 작업 폴더의 `.env.local`은 보지 않는다.
+- TC-2.2.2: 시크릿이 없으면 키마다 만들고, 값은 `versions add`의 표준 입력으로만 넘긴다. 명령의
+  인자와 스크립트의 출력에 비밀값이 없다.
+- TC-2.2.3: 최신 버전의 값이 같은 시크릿에는 새 버전을 올리지 않고, 다른 시크릿에만 올린다. 모든
+  시크릿에 런타임 서비스 계정의 읽기 권한을 준다.
+- TC-2.2.4: 서비스와 Job에 똑같은 `--set-secrets` 목록(숫자 버전, `latest`가 아님)을 걸고, 이미지는
+  바꾸지 않는다.
+- TC-2.2.5: 서비스와 Job이 없으면 `--image`의 이미지와 정해진 설정으로 만든다. `--image`가 없거나
+  `sha-<40자리>` 꼴이 아니면 아무것도 바꾸지 않고 0이 아닌 코드로 끝난다.
+
+그리고 조회가 실패했을 때 "없음"으로 읽지 않는 것, 바꾸는 명령이 실패했을 때 알리고 멈추는 것,
+다시 돌리면 이어서 끝까지 반영되는 것도 확인한다.
+
+실제 gcloud는 부르지 않는다. `FakeGcloud`가 받은 명령의 인자와 표준 입력을 순서대로 기록하고,
+들고 있는 상태(시크릿마다 버전의 값, 서비스와 Job이 있는지)대로 응답한다. 바꾸는 명령은 gcloud의
+동사로 가린다. 명령의 인자는 `--이름=값` 꼴로 받는다고 보고 읽는다.
+
+`.env.prod`는 `tmp_path`에 만들어 `--env-file`로 넘기고, 작업 폴더는 `tmp_path`의 빈 폴더로 옮긴다.
+레포 최상위의 `.env.local`과 `.env.prod`는 읽지 않는다.
+"""
+
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from scripts.prod_env import (
+    JOB,
+    PROJECT,
+    REGION,
+    RUNTIME_SERVICE_ACCOUNT,
+    SECRET_PREFIX,
+    SERVICE,
+    CommandResult,
+    main,
+    subprocess_runner,
+)
+from tests.support.settings import SETTING_ENV_NAMES
+
+DB_PASSWORD = "s3cr3t-db-password"
+GOOGLE_SECRET = "s3cr3t-google"
+SECRET_VALUES = (DB_PASSWORD, GOOGLE_SECRET)
+DATABASE_URL = (
+    f"postgresql+asyncpg://u:{DB_PASSWORD}@ep-x.ap-southeast-1.aws.neon.tech/neondb?ssl=require"
+)
+# testcase.md S2.2의 "올바른 `.env.prod`".
+VALID = {
+    "DATABASE_URL": DATABASE_URL,
+    "FRONTEND_URL": "https://localhost:5173",
+    "GOOGLE_CLIENT_ID": "id.apps.googleusercontent.com",
+    "GOOGLE_CLIENT_SECRET": GOOGLE_SECRET,
+}
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+IMAGE = f"docker.io/x/diegesis-be:sha-{COMMIT}"
+
+MUTATING_VERBS = frozenset(
+    {"create", "add", "update", "deploy", "add-iam-policy-binding", "execute", "delete"}
+)
+
+# 가짜 실행기가 실패를 흉내 낼 때 돌려주는 값. 표준 출력은 비밀값일 수 있으므로 출력되면 안 된다.
+FAILED_STDOUT = "stdout-must-not-be-printed"
+FAILED_STDERR = "ERROR: (gcloud) fake failure for the test"
+
+
+def words(args: Sequence[str]) -> list[str]:
+    """`gcloud` 뒤의 인자 가운데 `-`로 시작하지 않는 것(명령의 단어와 위치 인자)."""
+    return [arg for arg in args[1:] if not arg.startswith("-")]
+
+
+def flag(args: Sequence[str], name: str) -> str | None:
+    """`--이름=값`의 값. 없으면 None이고, 두 번 이상 있으면 테스트를 실패시킨다."""
+    prefix = f"--{name}="
+    values = [arg.removeprefix(prefix) for arg in args if arg.startswith(prefix)]
+    assert len(values) <= 1, f"--{name}이 두 번 이상 있다: {args}"
+    return values[0] if values else None
+
+
+def is_mutating(args: Sequence[str]) -> bool:
+    return any(word in MUTATING_VERBS for word in words(args))
+
+
+def secret_name(key: str) -> str:
+    return SECRET_PREFIX + key
+
+
+@dataclass
+class Call:
+    args: tuple[str, ...]
+    stdin: str | None
+
+
+def _ok(stdout: str = "") -> CommandResult:
+    return CommandResult(returncode=0, stdout=stdout, stderr="")
+
+
+def _error(stderr: str) -> CommandResult:
+    return CommandResult(returncode=1, stdout="", stderr=stderr)
+
+
+@dataclass
+class FakeGcloud:
+    """받은 명령을 기록하고, 들고 있는 상태대로 응답하는 가짜 gcloud.
+
+    `secrets`는 시크릿의 이름에서 버전마다의 값(버전 1부터 차례로)으로 가는 사전이다.
+    `fail_when`이 참을 돌려주는 명령은 상태를 바꾸지 않고 실패한다.
+    """
+
+    secrets: dict[str, list[str]] = field(default_factory=dict)
+    service_exists: bool = False
+    job_exists: bool = False
+    fail_when: Callable[[tuple[str, ...]], bool] | None = None
+    calls: list[Call] = field(default_factory=list)
+
+    def __call__(self, args: Sequence[str], *, stdin: str | None = None) -> CommandResult:
+        recorded = tuple(args)
+        self.calls.append(Call(recorded, stdin))
+        assert recorded[0] == "gcloud", f"gcloud가 아닌 명령: {recorded}"
+        if self.fail_when is not None and self.fail_when(recorded):
+            return CommandResult(returncode=1, stdout=FAILED_STDOUT, stderr=FAILED_STDERR)
+        return self._respond(recorded, stdin)
+
+    def _respond(self, args: tuple[str, ...], stdin: str | None) -> CommandResult:
+        match words(args):
+            case ["run", "services", "list"]:
+                return _ok(f"{SERVICE}\n" if self.service_exists else "")
+            case ["run", "jobs", "list"]:
+                return _ok(f"{JOB}\n" if self.job_exists else "")
+            case ["secrets", "list"]:
+                return _ok("".join(f"{name}\n" for name in self.secrets))
+            case ["secrets", "versions", "list", name]:
+                count = len(self.secrets[name])
+                return _ok("".join(f"{number}\n" for number in range(count, 0, -1)))
+            case ["secrets", "versions", "access", version]:
+                name = flag(args, "secret")
+                assert name is not None
+                return _ok(self.secrets[name][int(version) - 1])
+            case ["secrets", "create", name]:
+                if name in self.secrets:
+                    return _error(f"ERROR: secret {name} already exists")
+                self.secrets[name] = []
+                return _ok()
+            case ["secrets", "versions", "add", name]:
+                if name not in self.secrets:
+                    return _error(f"ERROR: secret {name} not found")
+                self.secrets[name].append(stdin if stdin is not None else "")
+                return _ok(f"{len(self.secrets[name])}\n")
+            case ["secrets", "add-iam-policy-binding", name]:
+                if name not in self.secrets:
+                    return _error(f"ERROR: secret {name} not found")
+                return _ok("bindings: []\n")
+            case ["run", "services", "update", _]:
+                return _ok() if self.service_exists else _error("ERROR: service not found")
+            case ["run", "jobs", "update", _]:
+                return _ok() if self.job_exists else _error("ERROR: job not found")
+            case ["run", "deploy", _]:
+                self.service_exists = True
+                return _ok()
+            case ["run", "jobs", "create", _]:
+                if self.job_exists:
+                    return _error("ERROR: job already exists")
+                self.job_exists = True
+                return _ok()
+            case _:
+                raise AssertionError(f"가짜 gcloud가 모르는 명령: {args}")
+
+    def calls_of(self, *prefix: str) -> list[Call]:
+        """명령의 단어가 `prefix`로 시작하는 호출."""
+        return [call for call in self.calls if words(call.args)[: len(prefix)] == list(prefix)]
+
+    def mutating(self) -> list[Call]:
+        return [call for call in self.calls if is_mutating(call.args)]
+
+
+def failing_on(*prefix: str) -> Callable[[tuple[str, ...]], bool]:
+    return lambda args: words(args)[: len(prefix)] == list(prefix)
+
+
+def existing_secrets(values: dict[str, str]) -> dict[str, list[str]]:
+    """`values`의 값이 최신 버전(버전 1)으로 들어 있는 시크릿들."""
+    return {secret_name(key): [value] for key, value in values.items()}
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """작업 폴더를 빈 폴더로 옮기고, 설정 클래스가 읽는 이름의 환경변수를 지운다."""
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    for name in SETTING_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    return work
+
+
+def write_env(tmp_path: Path, values: dict[str, str]) -> Path:
+    folder = tmp_path / "prod"
+    folder.mkdir(exist_ok=True)
+    path = folder / ".env.prod"
+    path.write_text("".join(f"{key}={value}\n" for key, value in values.items()), "utf-8")
+    return path
+
+
+def run(env_file: Path, fake: FakeGcloud, *extra: str) -> int:
+    return main(["--env-file", str(env_file), *extra], runner=fake)
+
+
+def output_of(capsys: pytest.CaptureFixture[str]) -> str:
+    captured = capsys.readouterr()
+    return captured.out + captured.err
+
+
+def secret_refs(call: Call) -> dict[str, str]:
+    """`--set-secrets=K=이름:버전,...`를 키에서 참조로 가는 사전으로 읽는다."""
+    value = flag(call.args, "set-secrets")
+    assert value is not None, f"--set-secrets가 없다: {call.args}"
+    pairs = [item.split("=", 1) for item in value.split(",")]
+    refs = {key: ref for key, ref in pairs}
+    assert len(refs) == len(pairs), f"같은 키가 두 번 있다: {value}"
+    return refs
+
+
+def only(calls: list[Call]) -> Call:
+    assert len(calls) == 1, f"한 번 불려야 한다: {[call.args for call in calls]}"
+    return calls[0]
+
+
+# --- TC-2.2.1: 파일 확인 -----------------------------------------------------------------
+
+
+def _without(key: str) -> Callable[[dict[str, str]], dict[str, str]]:
+    return lambda values: {name: value for name, value in values.items() if name != key}
+
+
+def _with(key: str, value: str) -> Callable[[dict[str, str]], dict[str, str]]:
+    return lambda values: {**values, key: value}
+
+
+INVALID_FILES = [
+    pytest.param(_without("DATABASE_URL"), "DATABASE_URL", id="DATABASE_URL이 없다"),
+    pytest.param(_without("FRONTEND_URL"), "FRONTEND_URL", id="FRONTEND_URL이 없다"),
+    pytest.param(_without("GOOGLE_CLIENT_ID"), "GOOGLE_CLIENT_ID", id="GOOGLE_CLIENT_ID가 없다"),
+    pytest.param(
+        _without("GOOGLE_CLIENT_SECRET"), "GOOGLE_CLIENT_SECRET", id="GOOGLE_CLIENT_SECRET이 없다"
+    ),
+    pytest.param(_with("GOOGLE_CLIENT_ID", ""), "GOOGLE_CLIENT_ID", id="필수 키의 값이 비었다"),
+    pytest.param(_with("DATABASE_URL", ""), "DATABASE_URL", id="DATABASE_URL의 값이 비었다"),
+    pytest.param(_with("LOG_LEVEL", ""), "LOG_LEVEL", id="필수가 아닌 키의 값이 비었다"),
+    pytest.param(_with("PORT", "8080"), "PORT", id="PORT는 Cloud Run이 정한다"),
+    pytest.param(_with("K_SERVICE", "diegesis-be"), "K_SERVICE", id="K_로 시작하는 이름"),
+    pytest.param(
+        _with("CLOUD_RUN_JOB", "diegesis-be-migrate"), "CLOUD_RUN_JOB", id="CLOUD_RUN_으로 시작"
+    ),
+    pytest.param(
+        _with("GOOGLE_CLIENT_SECRT", "typo"), "GOOGLE_CLIENT_SECRT", id="설정 클래스에 없는 키"
+    ),
+    pytest.param(
+        _with("DATABASE_URL", DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")),
+        "DATABASE_URL",
+        id="asyncpg가 아닌 스킴",
+    ),
+    pytest.param(
+        _with("DATABASE_URL", DATABASE_URL + "&sslmode=require"), "DATABASE_URL", id="sslmode"
+    ),
+    pytest.param(
+        _with("DATABASE_URL", DATABASE_URL + "&channel_binding=require"),
+        "DATABASE_URL",
+        id="channel_binding",
+    ),
+    pytest.param(
+        _with("DATABASE_URL", DATABASE_URL.removesuffix("?ssl=require")),
+        "DATABASE_URL",
+        id="ssl이 없다",
+    ),
+    pytest.param(
+        _with("DATABASE_URL", DATABASE_URL.replace("ssl=require", "ssl=prefer")),
+        "DATABASE_URL",
+        id="ssl이 require가 아니다",
+    ),
+    pytest.param(
+        _with("DATABASE_URL", DATABASE_URL.replace("@ep-x.", "@ep-x-pooler.")),
+        "DATABASE_URL",
+        id="연결 풀러의 호스트",
+    ),
+    pytest.param(
+        _with("FRONTEND_URL", "http://localhost:5173"), "FRONTEND_URL", id="http의 FRONTEND_URL"
+    ),
+    pytest.param(
+        _with("FRONTEND_URL", "https://localhost:5173/"),
+        "FRONTEND_URL",
+        id="설정 클래스가 받지 않는 FRONTEND_URL",
+    ),
+    pytest.param(
+        _with("LOGIN_SESSION_TTL_HOURS", "not-a-number-s3cr3t-ttl"),
+        "LOGIN_SESSION_TTL_HOURS",
+        id="설정 클래스가 받지 않는 정수",
+    ),
+]
+
+
+@pytest.mark.parametrize(("change", "bad_key"), INVALID_FILES)
+def test_틀린_env_prod는_키의_이름을_알리고_아무것도_부르지_않는다(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[dict[str, str]], dict[str, str]],
+    bad_key: str,
+) -> None:
+    env_file = write_env(tmp_path, change(VALID))
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake, "--image", IMAGE) == 2
+
+    output = output_of(capsys)
+    assert bad_key in output
+    assert fake.calls == []
+    # 값은 출력하지 않는다. pydantic의 오류 메시지에는 입력값이 들어갈 수 있다.
+    for secret in (*SECRET_VALUES, "s3cr3t-ttl"):
+        assert secret not in output
+
+
+def test_틀린_것이_여럿이면_모두_알린다(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    values = {**_without("GOOGLE_CLIENT_ID")(VALID), "FRONTEND_URL": "http://localhost:5173"}
+    env_file = write_env(tmp_path, {**values, "K_REVISION": "x"})
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 2
+
+    output = output_of(capsys)
+    for key in ("GOOGLE_CLIENT_ID", "FRONTEND_URL", "K_REVISION"):
+        assert key in output
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("source", ["환경변수", "작업 폴더의 .env.local"])
+def test_파일에_없는_GOOGLE_CLIENT_SECRET을_다른_곳이_채워도_받지_않는다(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    isolated: Path,
+    source: str,
+) -> None:
+    if source == "환경변수":
+        monkeypatch.setenv("GOOGLE_CLIENT_SECRET", GOOGLE_SECRET)
+    else:
+        (isolated / ".env.local").write_text(f"GOOGLE_CLIENT_SECRET={GOOGLE_SECRET}\n", "utf-8")
+    env_file = write_env(tmp_path, _without("GOOGLE_CLIENT_SECRET")(VALID))
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 2
+
+    output = output_of(capsys)
+    assert "GOOGLE_CLIENT_SECRET" in output
+    assert GOOGLE_SECRET not in output
+    assert fake.calls == []
+
+
+def test_환경변수와_작업_폴더의_env_local은_확인의_결과를_바꾸지_않는다(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated: Path
+) -> None:
+    # 설정 클래스가 이 값들을 읽으면 올바른 `.env.prod`를 거절하게 된다.
+    monkeypatch.setenv("LOGIN_SESSION_TTL_HOURS", "0")
+    monkeypatch.setenv("FRONTEND_URL", "https://localhost:5173/")
+    (isolated / ".env.local").write_text("LOG_LEVEL=bogus\nDATABASE_URL=\n", "utf-8")
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+
+def test_env_prod가_없으면_아무것도_부르지_않는다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(tmp_path / "missing" / ".env.prod", fake) == 2
+
+    assert ".env.prod" in output_of(capsys)
+    assert fake.calls == []
+
+
+# --- TC-2.2.2: 비밀값은 표준 입력으로만 ---------------------------------------------------
+
+
+def test_시크릿이_없으면_키마다_만들고_값은_표준_입력으로만_넘긴다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    for key, value in VALID.items():
+        name = secret_name(key)
+        create = only(fake.calls_of("secrets", "create", name))
+        assert flag(create.args, "replication-policy") == "automatic"
+        add = only(fake.calls_of("secrets", "versions", "add", name))
+        assert flag(add.args, "data-file") == "-"
+        assert add.stdin == value
+        assert fake.calls.index(create) < fake.calls.index(add)
+    assert fake.secrets == {secret_name(key): [value] for key, value in VALID.items()}
+
+    # 값을 넘기는 곳은 `versions add`의 표준 입력뿐이다.
+    for call in fake.calls:
+        if words(call.args)[:3] != ["secrets", "versions", "add"]:
+            assert call.stdin is None, call.args
+        assert flag(call.args, "data-file") in (None, "-")
+    output = output_of(capsys)
+    for secret in SECRET_VALUES:
+        assert not [arg for call in fake.calls for arg in call.args if secret in arg]
+        assert secret not in output
+
+
+# --- TC-2.2.3: 바뀐 값만 새 버전 ----------------------------------------------------------
+
+
+def test_값이_다른_시크릿에만_새_버전을_올리고_모두에_읽기_권한을_준다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    secrets = existing_secrets(VALID)
+    secrets[secret_name("DATABASE_URL")] = ["postgresql+asyncpg://old", DATABASE_URL]
+    secrets[secret_name("GOOGLE_CLIENT_SECRET")] = ["old-google-value"]
+    fake = FakeGcloud(secrets=secrets, service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    adds = fake.calls_of("secrets", "versions", "add")
+    assert [words(call.args)[3] for call in adds] == [secret_name("GOOGLE_CLIENT_SECRET")]
+    assert adds[0].stdin == GOOGLE_SECRET
+    assert fake.calls_of("secrets", "create") == []
+    for key in VALID:
+        binding = only(fake.calls_of("secrets", "add-iam-policy-binding", secret_name(key)))
+        assert flag(binding.args, "member") == f"serviceAccount:{RUNTIME_SERVICE_ACCOUNT}"
+        assert flag(binding.args, "role") == "roles/secretmanager.secretAccessor"
+
+    refs = secret_refs(only(fake.calls_of("run", "services", "update")))
+    assert refs["DATABASE_URL"] == f"{secret_name('DATABASE_URL')}:2"
+    assert refs["GOOGLE_CLIENT_SECRET"] == f"{secret_name('GOOGLE_CLIENT_SECRET')}:2"
+
+    lines = output_of(capsys).splitlines()
+    assert any("GOOGLE_CLIENT_SECRET" in line and "새 버전 2" in line for line in lines)
+    assert any("DATABASE_URL" in line and "그대로 버전 2" in line for line in lines)
+
+
+def test_시크릿은_있는데_버전이_없으면_새로_만들지_않고_버전을_올린다(tmp_path: Path) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(
+        secrets={secret_name(key): [] for key in VALID}, service_exists=True, job_exists=True
+    )
+
+    assert run(env_file, fake) == 0
+
+    assert fake.calls_of("secrets", "create") == []
+    assert fake.secrets == existing_secrets(VALID)
+    refs = secret_refs(only(fake.calls_of("run", "services", "update")))
+    assert refs == {key: f"{secret_name(key)}:1" for key in VALID}
+
+
+# --- TC-2.2.4: 서비스와 Job에 같은 참조 ---------------------------------------------------
+
+
+def test_서비스와_Job에_같은_숫자_버전의_참조를_걸고_이미지는_바꾸지_않는다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    values = {**VALID, "LOG_LEVEL": "INFO"}
+    env_file = write_env(tmp_path, values)
+    secrets = existing_secrets(VALID)
+    secrets[secret_name("FRONTEND_URL")] = ["https://old.example", VALID["FRONTEND_URL"]]
+    secrets[secret_name("GOOGLE_CLIENT_ID")] = ["a", "b", VALID["GOOGLE_CLIENT_ID"]]
+    secrets[secret_name("GOOGLE_CLIENT_SECRET")] = ["old-google-value"]
+    fake = FakeGcloud(secrets=secrets, service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    service = only(fake.calls_of("run", "services", "update", SERVICE))
+    job = only(fake.calls_of("run", "jobs", "update", JOB))
+    assert flag(service.args, "set-secrets") == flag(job.args, "set-secrets")
+    expected = {
+        "DATABASE_URL": 1,
+        "FRONTEND_URL": 2,
+        "GOOGLE_CLIENT_ID": 3,
+        "GOOGLE_CLIENT_SECRET": 2,
+        "LOG_LEVEL": 1,
+    }
+    assert secret_refs(service) == {
+        key: f"{secret_name(key)}:{number}" for key, number in expected.items()
+    }
+    for call in fake.calls:
+        assert not [arg for arg in call.args if "latest" in arg], call.args
+    assert flag(service.args, "image") is None
+    assert flag(job.args, "image") is None
+    assert fake.calls_of("run", "deploy") == []
+    assert fake.calls_of("run", "jobs", "create") == []
+    assert fake.calls_of("run", "jobs", "execute") == []
+
+    lines = output_of(capsys).splitlines()
+    assert any(SERVICE in line and "갱신" in line for line in lines)
+    assert any(JOB in line and "갱신" in line for line in lines)
+
+
+def test_둘_다_있으면_image를_받아도_이미지를_바꾸지_않고_알린다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True, job_exists=True)
+
+    assert run(env_file, fake, "--image", IMAGE) == 0
+
+    assert not [call for call in fake.calls if flag(call.args, "image") is not None]
+    assert fake.calls_of("run", "deploy") == []
+    assert fake.calls_of("run", "jobs", "create") == []
+    assert "--image" in output_of(capsys)
+
+
+def test_모든_명령에_프로젝트를_Cloud_Run_명령에는_리전을_붙인다(tmp_path: Path) -> None:
+    env_file = write_env(tmp_path, VALID)
+    secrets = existing_secrets(VALID)
+    secrets[secret_name("GOOGLE_CLIENT_SECRET")] = ["old-google-value"]
+    fake = FakeGcloud(secrets=secrets, service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    assert fake.calls
+    for call in fake.calls:
+        assert flag(call.args, "project") == PROJECT, call.args
+        if words(call.args)[0] == "run":
+            assert flag(call.args, "region") == REGION, call.args
+
+
+# --- TC-2.2.5: 서비스와 Job을 만들 때 -----------------------------------------------------
+
+
+def _job_command(call: Call) -> list[str]:
+    command = flag(call.args, "command")
+    arguments = flag(call.args, "args")
+    assert command is not None, call.args
+    return command.split(",") + (arguments.split(",") if arguments else [])
+
+
+def test_서비스와_Job이_없으면_image와_정해진_설정으로_만든다(tmp_path: Path) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud()
+
+    assert run(env_file, fake, "--image", IMAGE) == 0
+
+    deploy = only(fake.calls_of("run", "deploy", SERVICE)).args
+    assert flag(deploy, "image") == IMAGE
+    assert flag(deploy, "region") == REGION
+    assert flag(deploy, "project") == PROJECT
+    assert flag(deploy, "service-account") == RUNTIME_SERVICE_ACCOUNT
+    assert flag(deploy, "port") == "8080"
+    assert "--allow-unauthenticated" in deploy
+    assert flag(deploy, "min-instances") == "0"
+    assert flag(deploy, "max-instances") == "3"
+    assert flag(deploy, "cpu") == "1"
+    assert flag(deploy, "memory") == "512Mi"
+
+    create = only(fake.calls_of("run", "jobs", "create", JOB))
+    assert flag(create.args, "image") == IMAGE
+    assert flag(create.args, "region") == REGION
+    assert flag(create.args, "project") == PROJECT
+    assert flag(create.args, "service-account") == RUNTIME_SERVICE_ACCOUNT
+    assert _job_command(create) == ["alembic", "upgrade", "head"]
+    assert flag(create.args, "max-retries") == "0"
+    assert flag(create.args, "task-timeout") == "300s"
+
+    expected = {key: f"{secret_name(key)}:1" for key in VALID}
+    assert secret_refs(Call(deploy, None)) == expected
+    assert secret_refs(create) == expected
+    # 만들기만 하고 실행하지 않으며, 없던 것을 갱신하지 않는다.
+    assert fake.calls_of("run", "jobs", "execute") == []
+    assert fake.calls_of("run", "services", "update") == []
+    assert fake.calls_of("run", "jobs", "update") == []
+
+
+@pytest.mark.parametrize(
+    ("service_exists", "job_exists", "missing"),
+    [
+        pytest.param(False, False, (SERVICE, JOB), id="둘 다 없다"),
+        pytest.param(True, False, (JOB,), id="Job이 없다"),
+        pytest.param(False, True, (SERVICE,), id="서비스가 없다"),
+    ],
+)
+def test_없는데_image가_없으면_아무것도_바꾸지_않는다(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    service_exists: bool,
+    job_exists: bool,
+    missing: tuple[str, ...],
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(service_exists=service_exists, job_exists=job_exists)
+
+    assert run(env_file, fake) == 2
+
+    assert fake.mutating() == []
+    output = output_of(capsys)
+    assert "--image" in output
+    for name in missing:
+        assert name in output
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        pytest.param("docker.io/x/diegesis-be:latest", id="latest"),
+        pytest.param(f"docker.io/x/diegesis-be:sha-{COMMIT.upper()}", id="대문자"),
+        pytest.param(f"docker.io/x/diegesis-be:sha-{COMMIT[:-1]}", id="39자리"),
+        pytest.param(f"docker.io/x/diegesis-be:{COMMIT}", id="sha- 없음"),
+        pytest.param(f"ghcr.io/x/diegesis-be:sha-{COMMIT}", id="docker.io가 아님"),
+        pytest.param(f"x/diegesis-be:sha-{COMMIT}", id="레지스트리 없음"),
+        pytest.param(f"docker.io/x/y/diegesis-be:sha-{COMMIT}", id="경로가 깊음"),
+        pytest.param(f"docker.io/x/diegesis-be:sha-{COMMIT}\n", id="줄바꿈"),
+    ],
+)
+def test_sha_태그가_아닌_image는_아무것도_부르지_않는다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], image: str
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud()
+
+    assert run(env_file, fake, "--image", image) == 2
+
+    assert fake.calls == []
+    assert "--image" in output_of(capsys)
+
+
+# --- 조회와 바꾸는 명령의 실패 --------------------------------------------------------------
+
+
+# 시크릿이 없으면 버전과 값을 조회하지 않으므로, 그 두 조회의 실패는 시크릿이 있을 때만 일어난다.
+QUERY_FAILURES = [
+    pytest.param(("run", "services", "list"), True, id="서비스 조회, 있음"),
+    pytest.param(("run", "services", "list"), False, id="서비스 조회, 없음"),
+    pytest.param(("run", "jobs", "list"), True, id="Job 조회, 있음"),
+    pytest.param(("run", "jobs", "list"), False, id="Job 조회, 없음"),
+    pytest.param(("secrets", "list"), True, id="시크릿 조회, 있음"),
+    pytest.param(("secrets", "list"), False, id="시크릿 조회, 없음"),
+    pytest.param(("secrets", "versions", "list"), True, id="버전 조회"),
+    pytest.param(("secrets", "versions", "access"), True, id="값 조회"),
+]
+
+
+@pytest.mark.parametrize(("failing", "exists"), QUERY_FAILURES)
+def test_조회가_실패하면_없음으로_읽지_않고_1로_끝난다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], failing: tuple[str, ...], exists: bool
+) -> None:
+    # `--image`를 주므로, 실패한 조회를 "없음"으로 읽으면 서비스나 Job이나 시크릿을 만들려 든다.
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(
+        secrets=existing_secrets(VALID) if exists else {},
+        service_exists=exists,
+        job_exists=exists,
+        fail_when=failing_on(*failing),
+    )
+
+    assert run(env_file, fake, "--image", IMAGE) == 1
+
+    captured = capsys.readouterr()
+    assert fake.mutating() == []
+    for word in failing:
+        assert word in captured.err
+    assert FAILED_STDERR in captured.err
+    assert FAILED_STDOUT not in captured.out + captured.err
+
+
+def test_바꾸는_명령이_실패하면_인자와_표준_오류를_알리고_멈춘다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(
+        service_exists=True, job_exists=True, fail_when=failing_on("secrets", "versions", "add")
+    )
+
+    assert run(env_file, fake) == 1
+
+    captured = capsys.readouterr()
+    assert "versions" in captured.err
+    assert "add" in captured.err
+    assert FAILED_STDERR in captured.err
+    assert FAILED_STDOUT not in captured.out + captured.err
+    for secret in SECRET_VALUES:
+        assert secret not in captured.out + captured.err
+    assert fake.calls_of("run", "services", "update") == []
+    assert fake.calls_of("run", "jobs", "update") == []
+
+
+def test_실패한_뒤_다시_돌리면_이어서_끝까지_반영한다(tmp_path: Path) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(fail_when=failing_on("run", "jobs", "create"))
+
+    assert run(env_file, fake, "--image", IMAGE) == 1
+    assert fake.service_exists
+    assert not fake.job_exists
+
+    fake.fail_when = None
+    fake.calls.clear()
+    assert run(env_file, fake, "--image", IMAGE) == 0
+
+    assert fake.job_exists
+    assert fake.calls_of("secrets", "create") == []
+    assert fake.calls_of("secrets", "versions", "add") == []
+    assert fake.calls_of("run", "deploy") == []
+    service = only(fake.calls_of("run", "services", "update", SERVICE))
+    create = only(fake.calls_of("run", "jobs", "create", JOB))
+    assert flag(service.args, "set-secrets") == flag(create.args, "set-secrets")
+
+
+# --- 실행기와 실행 방법 -------------------------------------------------------------------
+
+
+def test_subprocess_runner는_표준_입력을_넘기고_결과를_돌려준다() -> None:
+    script = (
+        "import sys; data = sys.stdin.read(); "
+        "sys.stdout.write(data.upper()); sys.stderr.write('err'); sys.exit(3)"
+    )
+
+    result = subprocess_runner([sys.executable, "-c", script], stdin="abc")
+
+    assert result == CommandResult(returncode=3, stdout="ABC", stderr="err")
+
+
+def test_subprocess_runner는_없는_명령을_실패한_결과로_돌려준다() -> None:
+    result = subprocess_runner(["diegesis-no-such-command-for-the-test"])
+
+    assert result.returncode != 0
+    assert result.stderr
+
+
+def test_python_m으로_실행해_도움말을_낸다() -> None:
+    root = Path(__file__).resolve().parents[2]
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "scripts.prod_env", "--help"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "--env-file" in completed.stdout
+    assert "--image" in completed.stdout
