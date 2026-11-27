@@ -505,19 +505,31 @@ READ_ONLY = {"default_transaction_read_only": "on"}
 
 
 class TestConnectReadOnly:
-    """TC-2.4.1. 운영의 DATABASE_URL로 TLS를 켜고, 읽기 전용 트랜잭션으로만 접속한다.
+    """TC-2.4.1. 운영의 DATABASE_URL로 서버의 인증서를 확인하는 TLS를 켜고, 읽기 전용으로 접속한다.
 
-    asyncpg는 주소의 `ssl`을 TLS 설정이 아니라 서버 설정으로 넘긴다. 그래서 `ssl=require`를 그대로
-    넘기면 TLS를 강제하지 않고, 서버에 `ssl`이라는 설정을 보낸다.
+    asyncpg는 주소의 `ssl`을 TLS 설정이 아니라 서버 설정으로 넘긴다. 그리고 `sslmode=require`는
+    암호화만 하고 서버의 인증서를 확인하지 않는다. 그러면 공용 Wi-Fi 같은 곳에서 중간자가 자기
+    인증서를 내밀어도 연결되고, 서버인 척 평문 비밀번호를 요구하면 asyncpg가 보낸다
+    (1차 리뷰 SEC-1).
+    그래서 TLS를 요구하는 주소이면 `ssl`을 주소에서 빼고, 인증서와 호스트 이름을 확인하는
+    `SSLContext`를 asyncpg의 `ssl` 인자로 넘긴다.
     """
 
-    async def test_ssl_require_becomes_sslmode_require(
-        self, connect_calls: list[ConnectCall]
+    @pytest.mark.parametrize("mode", ["require", "verify-ca", "verify-full"])
+    async def test_tls_url_connects_with_a_context_that_verifies_the_server(
+        self, connect_calls: list[ConnectCall], mode: str
     ) -> None:
-        await connect_read_only(PROD_DATABASE)
+        await connect_read_only(PROD_DATABASE.replace("ssl=require", f"ssl={mode}"))
 
         (call,) = connect_calls
-        assert call.dsn == f"postgresql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/neondb?sslmode=require"
+        assert call.dsn == f"postgresql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/neondb"
+        context = call.kwargs.get("ssl")
+        # 문자열 "require"나 주소의 sslmode=require로는 asyncpg가 인증서를 확인하지 않는다.
+        assert isinstance(context, ssl.SSLContext), (
+            f"인증서를 확인하는 SSLContext가 아니다: {context!r}"
+        )
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
         assert call.kwargs["server_settings"] == READ_ONLY
 
     async def test_other_parameters_are_kept(self, connect_calls: list[ConnectCall]) -> None:
@@ -530,10 +542,8 @@ class TestConnectReadOnly:
             f"{DB_USER}:{DB_PASSWORD}@{DB_HOST}",
             "/neondb",
         )
-        assert parse_qs(parts.query) == {
-            "sslmode": ["require"],
-            "application_name": ["login-check"],
-        }
+        assert parse_qs(parts.query) == {"application_name": ["login-check"]}
+        assert isinstance(call.kwargs.get("ssl"), ssl.SSLContext)
         assert call.kwargs["server_settings"] == READ_ONLY
 
     async def test_prod_settings_connect_with_tls(self, connect_calls: list[ConnectCall]) -> None:
@@ -542,7 +552,11 @@ class TestConnectReadOnly:
         await connect_read_only(settings.database_url)
 
         (call,) = connect_calls
-        assert parse_qs(urlsplit(call.dsn).query) == {"sslmode": ["require"]}
+        assert urlsplit(call.dsn).query == ""
+        context = call.kwargs.get("ssl")
+        assert isinstance(context, ssl.SSLContext)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
         assert call.kwargs["server_settings"] == READ_ONLY
 
     async def test_password_with_unencoded_slash_is_a_database_error_without_its_text(self) -> None:
@@ -600,6 +614,8 @@ class TestConnectReadOnly:
 
         (call,) = connect_calls
         assert call.dsn == local
+        # compose의 데이터베이스는 TLS를 쓰지 않는다.
+        assert "ssl" not in call.kwargs
         assert call.kwargs["server_settings"] == READ_ONLY
 
 
