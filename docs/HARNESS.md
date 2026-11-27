@@ -187,13 +187,15 @@ HARNESS_MODEL=claude-sonnet-5-5 scripts/harness-run.sh 3-books
 
 ## 5. 알려진 한계
 
-- **무인 실행은 권한 확인 없이 돕니다.** 헤드리스 에이전트 세션은 `--dangerously-skip-permissions`로 실행되므로, 사람에게 묻지 않고 명령을 실행합니다. 되돌릴 수 없는 명령을 막는 것은 명령 가드뿐입니다. 그래서 무인 실행은 비밀값이나 운영 환경의 자격 증명이 없는 환경에서 돌립니다. gcloud에 로그인한 컴퓨터에서 `scripts/harness-run.sh`를 띄울 때에는 `CLOUDSDK_CONFIG`를 빈 임시 폴더로 두어, 무인 세션의 gcloud가 그 컴퓨터의 자격 증명을 쓰지 못하게 합니다.
+- **무인 실행은 권한 확인 없이 돕니다.** 헤드리스 에이전트 세션은 `--dangerously-skip-permissions`로 실행되므로, 사람에게 묻지 않고 명령을 실행합니다. 되돌릴 수 없는 명령을 막는 것은 명령 가드뿐입니다. 그래서 무인 실행은 비밀값이나 운영 환경의 자격 증명이 없는 환경에서 돌립니다. gcloud, gh, neon에 로그인한 컴퓨터에서 `scripts/harness-run.sh`를 띄울 때에는 세 도구의 설정 폴더(`CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`, `NEON_CONFIG_DIR`)를 각각 빈 임시 폴더로 두어, 무인 세션의 세 도구가 그 컴퓨터의 자격 증명을 쓰지 못하게 합니다. 세 도구는 설정 폴더가 비어 있으면 로그인하지 않은 것으로 봅니다. 셸에 `GH_TOKEN`, `GITHUB_TOKEN`, `NEON_API_KEY`가 있으면 그것들도 지우고 띄웁니다.
 
   ```bash
-  CLOUDSDK_CONFIG="$(mktemp -d)" scripts/harness-run.sh <task>
+  env -u GH_TOKEN -u GITHUB_TOKEN -u NEON_API_KEY \
+      CLOUDSDK_CONFIG="$(mktemp -d)" GH_CONFIG_DIR="$(mktemp -d)" NEON_CONFIG_DIR="$(mktemp -d)" \
+      scripts/harness-run.sh <task>
   ```
 
-  그리고 로컬의 값이 든 `.env.local`과 운영의 값이 든 `.env.prod`는 Claude Code의 읽기와 쓰기에서 빠져 있습니다(`.claude/settings.json`의 `deny`).
+  그리고 `.env`, 로컬의 값이 든 `.env.local`, 운영의 값이 든 `.env.prod`는 Claude Code의 읽기와 쓰기에서 빠져 있습니다(`.claude/settings.json`의 `deny`). 작업 폴더의 파일뿐 아니라 홈 폴더 아래 어디에 있는 같은 이름의 파일도 막습니다. 운영 로그인 점검은 `.env.prod`를 메인 체크아웃에 두므로, worktree에서 도는 무인 세션도 그 파일을 읽지 못해야 하기 때문입니다.
 - **종료 검사는 세 번까지만 되돌립니다.** 그 뒤에는 검사가 실패한 채로 에이전트 세션이 끝날 수 있고, 그 상태로 step이 완료로 기록될 수 있습니다. 이 경우는 리뷰의 실측이 잡아냅니다.
 - **명령 가드는 명령의 글자를 봅니다.** 그래서 막아야 할 문구가 들어 있는 검색 명령이나 커밋 메시지도 함께 막습니다.
 - **처분도 스스로 채점합니다.** 고친 에이전트 세션이 "고쳤다"와 "기각했다"를 스스로 적습니다. critical이나 major가 있던 라운드는 다음 리뷰가 그 기록을 다시 판정하지만, minor만 있던 라운드는 다시 리뷰하지 않습니다. PR을 검토할 때 처분 기록의 기각 항목을 함께 봐 주세요.
