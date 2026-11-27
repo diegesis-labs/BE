@@ -7,7 +7,8 @@
       "name": "settings-env-file",
       "status": "completed",
       "started_at": "2026-11-27T12:26:13+0900",
-      "summary": "설정 클래스의 env_file을 `.env.local` 하나로 바꾸고(.env와 .env.prod는 읽지 않음, ADR-034), .env.example의 안내를 고치고, TC-2.1.1(.env.local만 읽힘)과 TC-2.1.2(.env·.env.prod는 읽히지 않아 필수 값 네 개가 빠짐)의 테스트를 더하고, write_dotenv·developer_checkout과 테스트·앱 주석의 `.env`를 `.env.local`로 고쳤다"
+      "summary": "설정 클래스의 env_file을 `.env.local` 하나로 바꾸고(.env와 .env.prod는 읽지 않음, ADR-034), .env.example의 안내를 고치고, TC-2.1.1(.env.local만 읽힘)과 TC-2.1.2(.env·.env.prod는 읽히지 않아 필수 값 네 개가 빠짐)의 테스트를 더하고, write_dotenv·developer_checkout과 테스트·앱 주석의 `.env`를 `.env.local`로 고쳤다",
+      "completed_at": "2026-11-27T12:31:20+0900"
     },
     {
       "step": 1,
