@@ -23,7 +23,7 @@ description: 백엔드를 GCP Cloud Run과 Neon에 배포하고, main에 합치�
 - Epic 0이 만든 CI(`.github/workflows/ci.yml`)가 `main`의 이미지를 Docker Hub에 `sha-<커밋>` 태그로 올리고, `tests/infra/test_workflow.py`가 그 규칙을 확인합니다([ADR-014](../../ADR.md#adr-014-ci-검사와-컨테이너-이미지)).
 - 배포의 구성은 [ADR-034](../../ADR.md#adr-034-배포-구성과-운영-설정값의-관리)에, 운영 로그인 점검의 방법은 ADR-035에 정해져 있습니다.
 - phase를 돌리기 전에 사람이 아래를 준비합니다. 무인 세션은 운영의 자격 증명에 닿지 않습니다([HARNESS.md](../../HARNESS.md) 5절).
-  - Neon의 PostgreSQL 19 프로젝트(싱가포르)
+  - Neon의 PostgreSQL 프로젝트(싱가포르, 로컬과 같은 버전)
   - GCP 프로젝트 `diegesis-front`의 서비스 계정 `be-run`과 `be-deploy`, Workload Identity Federation, 필요한 API
   - GitHub의 Actions variable `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`
 - MANUAL 점검(S2.4)에는 다음이 필요합니다.
@@ -73,7 +73,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 
 | 날짜 | 결정 | 기록된 곳 |
 | --- | --- | --- |
-| 2026-11-27 | 백엔드는 `diegesis-front`의 Cloud Run(asia-southeast1)에, 데이터베이스는 Neon(싱가포르, PostgreSQL 19, 직접 연결)에 둡니다. 로컬의 환경변수 파일은 `.env.local`, 운영의 값은 `.env.prod`이며 앱은 `.env.local`만 읽습니다. 운영의 값은 `scripts/prod_env.py`로 Secret Manager에 올려 버전을 고정한 참조로 겁니다. `main`의 CI가 Workload Identity Federation으로 인증해, 마이그레이션 Job을 먼저 실행하고 성공하면 서비스의 이미지를 바꿉니다. 반영하기 직전에 최신 `main`인지 확인합니다. | ADR-034 |
+| 2026-11-27 | 백엔드는 `diegesis-front`의 Cloud Run(asia-southeast1)에, 데이터베이스는 Neon(싱가포르, 로컬과 같은 버전의 PostgreSQL, 직접 연결)에 둡니다. 로컬의 환경변수 파일은 `.env.local`, 운영의 값은 `.env.prod`이며 앱은 `.env.local`만 읽습니다. 운영의 값은 `scripts/prod_env.py`로 Secret Manager에 올려 버전을 고정한 참조로 겁니다. `main`의 CI가 Workload Identity Federation으로 인증해, 마이그레이션 Job을 먼저 실행하고 성공하면 서비스의 이미지를 바꿉니다. 반영하기 직전에 최신 `main`인지 확인합니다. | ADR-034 |
 | 2026-11-27 | 운영 로그인 점검은 이 컴퓨터의 HTTPS 대역 서버(`https://localhost:5173`, mkcert)를 운영의 백엔드 앞에 세워서 하며, 점검하는 동안 운영의 `FRONTEND_URL`은 `https://localhost:5173`입니다. | ADR-035 |
 
 ## 못 박을 것 (Epic 전역)

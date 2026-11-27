@@ -28,7 +28,7 @@ uv sync
 | Python | `.python-version`. `Dockerfile`의 Python 베이스 이미지도 같은 버전이어야 하며, 테스트가 이것을 확인합니다. |
 | Python 패키지 | `pyproject.toml`(하한)과 `uv.lock`(정확한 버전) |
 | uv | `Dockerfile`이 복사해 오는 uv 이미지. CI가 설치하는 uv도 같은 버전이어야 하며, 테스트가 이것을 확인합니다. |
-| PostgreSQL과 pgvector | `compose.yaml`의 `db` 서비스의 이미지. 통합 테스트도 이 값을 읽어서 씁니다. |
+| PostgreSQL과 pgvector | `compose.yaml`의 `db` 서비스의 이미지. 통합 테스트도 이 값을 읽어서 씁니다. README에서 Neon 프로젝트를 만드는 명령(`--pg-version`)도 같은 버전이어야 하며, 테스트가 이것을 확인합니다. |
 | GitHub Actions의 action | `.github/workflows/`의 각 파일 |
 
 의존성을 추가할 때에는 `uv add <이름>`을, 개발할 때만 쓰는 도구를 추가할 때에는 `uv add --dev <이름>`을 씁니다. 새로 들이는 기술은 [ADR.md](ADR.md)가 정한 범위 안에 있어야 합니다.
