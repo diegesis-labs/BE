@@ -39,7 +39,7 @@ description: 백엔드를 GCP Cloud Run과 Neon에 배포하고, main에 합치�
 | 만드는 것 | 하는 일 | 근거 |
 | --- | --- | --- |
 | `.env.local`과 `.env.prod` | 로컬의 값과 운영의 값을 나눕니다. 앱은 `.env.local`만 읽습니다. | ADR-034 |
-| `scripts/prod_env.py` | `.env.prod`를 확인하고 Secret Manager에 올린 뒤, Cloud Run의 서비스와 마이그레이션 Job에 버전을 고정한 참조로 겁니다. 서비스나 Job이 없으면 정해진 설정으로 만듭니다. | ADR-034 |
+| `scripts/prod_env.py` | `.env.prod`를 확인하고 Secret Manager에 올린 뒤, Cloud Run의 서비스와 마이그레이션 Job에 버전을 고정한 참조로 겁니다. 서비스나 Job이 없으면 정해진 설정으로 만들며, 처음 배포에서는 마이그레이션을 마친 뒤에 서비스를 만듭니다. | ADR-034, ADR-037 |
 | `scripts/cloud-run-deploy.sh` | 최신 `main`인지 확인하고, 마이그레이션 Job을 실행하고, 성공하면 서비스의 이미지를 바꾸고 헬스체크를 합니다. | ADR-034 |
 | CI의 `deploy` job | `main`의 push에서 이미지를 올린 뒤, Workload Identity Federation으로 인증해 위 스크립트를 부릅니다. | ADR-034 |
 | 점검 스크립트의 운영 모드 | HTTPS 대역 서버를 운영의 백엔드 앞에 세우고, Neon을 읽기 전용으로 읽어 Epic 1과 같은 표로 판정합니다. `Secure`가 붙어야 합니다. | ADR-035 |
@@ -82,7 +82,8 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 - 앱이 `.env.prod`를 읽게 하지 않습니다. 설정 클래스가 읽는 파일은 `.env.local` 하나입니다. 이유는 `.env.prod`가 있는 개발자의 컴퓨터에서 로컬로 띄운 서버나 테스트가 운영의 데이터베이스에 붙으면 안 되기 때문입니다(ADR-034).
 - CI가 서비스와 Job의 이미지 말고 다른 설정(시크릿의 참조, 서비스 계정, 인스턴스 수)을 바꾸지 않습니다. 이유는 설정을 정하는 곳이 `scripts/prod_env.py` 한 곳이어야 하기 때문입니다(ADR-034).
 - 배포에 `latest` 태그를 쓰지 않고 `sha-<커밋>` 태그만 씁니다. 이유는 거의 동시에 두 번 합쳐지면 `latest`가 옛 커밋을 가리킬 수 있기 때문입니다([INFRA.md](../../INFRA.md) 3.7절).
-- 마이그레이션이 실패하면 서비스의 이미지를 바꾸지 않습니다. 이유는 새 코드가 옛 스키마 위에서 돌면 안 되기 때문입니다(ADR-034).
+- 마이그레이션이 실패하면 서비스의 이미지를 바꾸지 않습니다. 서비스가 없는 처음 배포에서도 마이그레이션이 성공하기 전에는 서비스를 만들지 않습니다. 이유는 새 코드가 옛 스키마 위에서 돌면 안 되기 때문입니다(ADR-034, [ADR-037](../../ADR.md#adr-037-처음-배포의-순서와-운영-자격-증명의-범위)).
+- 운영 데이터베이스에는 서버의 인증서와 호스트 이름을 확인하며 접속합니다. 서버, 마이그레이션 Job, 점검 스크립트가 모두 같습니다. 이유는 asyncpg가 `channel_binding`을 지원하지 않아, 확인하지 않으면 중간자가 서버인 척 비밀번호를 받을 수 있기 때문입니다([ADR-036](../../ADR.md#adr-036-운영-데이터베이스에-접속하는-방법)).
 - 서비스 계정의 키 파일을 만들거나 GitHub에 두지 않습니다. 이유는 공개 레포의 CI에 오래 쓰는 자격 증명을 두지 않기 위해서입니다(ADR-034).
 - 무인 세션(harness의 step, 리뷰, 처분)은 `.env.local`과 `.env.prod`를 읽거나 만들지 않고, `gcloud`, `neon`, `gh`로 운영의 리소스나 GitHub의 설정을 바꾸지 않습니다. 이유는 무인 세션은 사람이 확인할 기회 없이 돌기 때문입니다([HARNESS.md](../../HARNESS.md) 5절). 운영 리소스를 다루는 스크립트의 테스트는 가짜 `gcloud`로 합니다.
 - 점검 스크립트는 운영 모드에서도 데이터베이스를 읽기 전용 트랜잭션으로만 읽고, 쿠키의 값, 데이터베이스의 주소와 비밀번호를 출력하지 않습니다. 이유는 운영의 데이터를 바꾸거나 운영의 자격 증명을 터미널에 남기면 안 되기 때문입니다(ADR-026, ADR-035).
@@ -95,8 +96,9 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 | --- | --- | --- |
 | T2.1.1 | 설정 클래스가 읽는 파일을 `.env`에서 `.env.local`로 바꿉니다. `.env`와 `.env.prod`는 읽지 않습니다. `.env.example`의 안내를 고칩니다. | `app/core/config.py`, `.env.example`, `tests/core/test_config.py`, `tests/support/test_settings.py` |
 | T2.1.2 | 로컬 로그인 점검 스크립트가 읽는 파일과 compose 명령의 안내를 `.env.local`로 바꾸고, compose 스모크가 이미지 안의 `.env.local`과 `.env.prod`도 찾게 합니다. README의 compose 명령에 `--env-file .env.local`을 붙입니다. | `scripts/login_check.py`, `scripts/compose-smoke.sh`, `tests/infra/`, `README.md` |
+| T2.1.3 | 엔진을 만드는 함수가 TLS를 요구하는 주소(`ssl=require`)에는 서버의 인증서와 호스트 이름을 확인하는 `SSLContext`를 asyncpg에 넘기게 합니다. | `app/core/database.py`, `tests/core/test_database_tls.py` |
 
-**대응**: ADR-034, CONFIGURATION.md 1절과 2절
+**대응**: ADR-034, ADR-036, CONFIGURATION.md 1절과 2절, 3.2절
 
 **못 박을 것**:
 
@@ -107,7 +109,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 
 | Task | 내용 | 산출물 |
 | --- | --- | --- |
-| T2.2.1 | `.env.prod`를 읽어 확인하고, 키마다 Secret Manager의 시크릿 `diegesis-be-<키>`에 값을 올리고(바뀐 값만 새 버전), 런타임 서비스 계정 `be-run`에 읽기 권한을 주고, Cloud Run의 서비스 `diegesis-be`와 Job `diegesis-be-migrate`에 같은 참조 목록(버전 고정)을 겁니다. 서비스나 Job이 없으면 `--image`로 받은 이미지와 정해진 설정으로 만듭니다. | `scripts/prod_env.py`, `tests/infra/test_prod_env.py` |
+| T2.2.1 | `.env.prod`를 읽어 확인하고, 키마다 Secret Manager의 시크릿 `diegesis-be-<키>`에 값을 올리고(바뀐 값만 새 버전), 런타임 서비스 계정 `be-run`에 읽기 권한을 주고, Cloud Run의 서비스 `diegesis-be`와 Job `diegesis-be-migrate`에 같은 참조 목록(버전 고정)을 겁니다. 서비스나 Job이 없으면 `--image`로 받은 이미지와 정해진 설정으로 만듭니다. 서비스가 없으면 Job을 그 이미지로 맞춰 실행하고, 성공한 뒤에 서비스를 만듭니다. | `scripts/prod_env.py`, `tests/infra/test_prod_env.py` |
 
 **대응**: ADR-034, CONFIGURATION.md 3절
 

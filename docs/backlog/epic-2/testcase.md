@@ -15,6 +15,7 @@ description: Epic 2의 Story가 지켜야 하는 것을 확인하는 테스트 �
 | TC-2.1.2 | S2.1 | unit | 작업 폴더에 필수 값을 담은 `.env`와 `.env.prod`를 두고(`.env.local`은 없음), 환경변수 없이 설정을 읽습니다. | `DATABASE_URL`이 없다는 검증 오류로 실패합니다. 두 파일의 값이 하나도 읽히지 않습니다. **`env_file`에 `.env.prod`나 `.env`를 (묶음으로라도) 넣으면 실패해야 합니다.** | ADR-034 |
 | TC-2.1.3 | S2.1 | unit | 로컬 로그인 점검 스크립트가 값을 읽는 파일과, 서버를 띄우라는 안내의 명령을 봅니다. | 읽는 파일의 이름이 레포 최상위의 `.env.local`이고, 안내하는 compose 명령에 `--env-file .env.local`이 들어 있습니다. | ADR-034 |
 | TC-2.1.4 | S2.1 | integration | compose 스모크의 이미지 검사에, 이미지 안에 `.env.local`이나 `.env.prod`가 있는 경우를 줍니다. | 두 경우 모두 스모크가 실패합니다. `.dockerignore`는 `.env.prod`를 뺍니다. **`.env`라는 이름만 찾으면 실패해야 합니다.** | ADR-034, ADR-014 |
+| TC-2.1.5 | S2.1 | unit | 엔진을 만드는 함수에 `ssl`이 `require`, `verify-ca`, `verify-full`인 Neon의 주소와 `ssl`이 없는 로컬의 주소를 주고, 첫 접속에서 asyncpg가 받는 인자를 봅니다. | 앞의 셋은 인증서를 확인하고(`CERT_REQUIRED`) 호스트 이름도 확인하는 `SSLContext`를 `ssl`로 받고, 호스트와 데이터베이스와 사용자는 주소 그대로입니다. 로컬의 주소에는 `ssl`이 없습니다. **문자열 `require`를 그대로 넘기면 실패해야 합니다.** | ADR-036 |
 
 ## S2.2 운영의 값을 반영하는 스크립트
 
@@ -26,7 +27,7 @@ description: Epic 2의 Story가 지켜야 하는 것을 확인하는 테스트 �
 | TC-2.2.2 | S2.2 | unit | 올바른 `.env.prod`로, 시크릿이 하나도 없는 상태에서 반영합니다. | 키마다 시크릿 `diegesis-be-<키>`를 만들고 값을 새 버전으로 올립니다. 값은 그 명령의 표준 입력으로만 넘어갑니다. 가짜 실행기가 받은 모든 명령의 인자, 스크립트의 표준 출력과 표준 오류에 `s3cr3t-db-password`와 `s3cr3t-google`이 없습니다. **값을 `--data-file`의 임시 파일이나 인자로 넘기면 실패해야 합니다.** | ADR-034 |
 | TC-2.2.3 | S2.2 | unit | 최신 버전의 값이 `.env.prod`와 같은 시크릿 하나와 다른 시크릿 하나가 있는 상태에서 반영합니다. | 값이 다른 시크릿에만 새 버전을 올리고, 같은 시크릿에는 올리지 않습니다. 두 시크릿 모두 `be-run@diegesis-front.iam.gserviceaccount.com`에 `roles/secretmanager.secretAccessor`를 줍니다. | ADR-034 |
 | TC-2.2.4 | S2.2 | unit | 서비스와 Job이 모두 있는 상태에서 반영합니다. | 서비스와 Job에 똑같은 `--set-secrets` 목록을 겁니다. 목록은 `.env.prod`의 모든 키를 담고, 각 참조는 그 시크릿의 숫자 버전을 가리킵니다(`latest`가 아님). 이미지는 바꾸지 않습니다. **서비스만 갱신하거나, `latest`를 참조하면 실패해야 합니다.** | ADR-034 |
-| TC-2.2.5 | S2.2 | unit | 서비스와 Job이 없는 상태에서 `--image docker.io/x/diegesis-be:sha-<40자리 16진수>`로 반영하고, 같은 상태에서 `--image` 없이 반영하고, `--image …:latest`로 반영합니다. | 첫째는 서비스를 asia-southeast1, 서비스 계정 `be-run`, 포트 8080, 인증 없이 부를 수 있게, 최소 0개와 최대 3개의 인스턴스, 1 vCPU와 512Mi로 만들고, Job을 같은 이미지와 서비스 계정으로 `alembic upgrade head`를 실행하며 다시 시도하지 않게 만듭니다. 둘째와 셋째는 아무것도 바꾸지 않고(가짜 실행기에 바꾸는 명령이 없음) 0이 아닌 종료 코드로 끝납니다. | ADR-034 |
+| TC-2.2.5 | S2.2 | unit | 서비스와 Job이 없는 상태에서 `--image docker.io/x/diegesis-be:sha-<40자리 16진수>`로 반영하고, 같은 상태에서 `--image` 없이 반영하고, `--image …:latest`로 반영합니다. | 첫째는 Job을 그 이미지와 서비스 계정 `be-run`으로 `alembic upgrade head`를 실행하며 다시 시도하지 않게 만들어 실행하고(`--wait`), 그 뒤에 서비스를 같은 이미지로 asia-southeast1, 서비스 계정 `be-run`, 포트 8080, 인증 없이 부를 수 있게, 최소 0개와 최대 3개의 인스턴스, 1 vCPU와 512Mi로 만듭니다. Job만 있으면 Job의 이미지를 그 이미지로 바꿔 실행합니다. Job의 실행이 실패하면 서비스를 만들지 않고 1로 끝나며, 다시 돌리면 실행부터 다시 합니다. 서비스가 있으면 Job을 실행하지 않습니다. **서비스를 마이그레이션보다 먼저 만들거나, Job을 만들기만 하고 실행하지 않으면 실패해야 합니다.** 둘째와 셋째는 아무것도 바꾸지 않고(가짜 실행기에 바꾸는 명령이 없음) 0이 아닌 종료 코드로 끝납니다. | ADR-034, ADR-037 |
 
 ## S2.3 자동 반영
 
@@ -45,7 +46,7 @@ TC-2.3.1부터 TC-2.3.5까지는 `scripts/cloud-run-deploy.test.sh`의 셸 테�
 
 | TC | Story | 방식 | 케이스 | 합격 기준 | 대응 |
 | --- | --- | --- | --- | --- | --- |
-| TC-2.4.1 | S2.4 | unit | 운영 모드의 설정을 정합니다. `.env.prod`의 `FRONTEND_URL`을 `https://localhost:5173`, `http://localhost:5173`, `https://diegesis.example`로, `--backend-url`을 `https://be.example.run.app`, `http://be.example.run.app`, 경로가 붙은 주소로, `LOGIN_SESSION_TTL_HOURS`를 있게 또는 없게 둡니다. | `https://localhost:포트`와 https의 백엔드만 받고 나머지는 이유와 함께 거절합니다. 세션의 수명은 `.env.prod`의 값이고 없으면 336시간입니다. 데이터베이스는 `.env.prod`의 `DATABASE_URL`로 TLS를 켜고 접속합니다. 로컬 모드의 설정은 Epic 1과 같습니다. **운영 모드가 http의 `FRONTEND_URL`을 받으면 실패해야 합니다.** | ADR-035 |
+| TC-2.4.1 | S2.4 | unit | 운영 모드의 설정을 정합니다. `.env.prod`의 `FRONTEND_URL`을 `https://localhost:5173`, `http://localhost:5173`, `https://diegesis.example`로, `--backend-url`을 `https://be.example.run.app`, `http://be.example.run.app`, 경로가 붙은 주소로, `LOGIN_SESSION_TTL_HOURS`를 있게 또는 없게 둡니다. | `https://localhost:포트`와 https의 백엔드만 받고 나머지는 이유와 함께 거절합니다. 세션의 수명은 `.env.prod`의 값이고 없으면 336시간입니다. 데이터베이스는 `.env.prod`의 `DATABASE_URL`로, 서버의 인증서와 호스트 이름을 확인하는 TLS로 접속하며, 그 연결은 Neon의 프록시를 거쳐도 읽기 전용입니다. 로컬 모드의 설정은 Epic 1과 같습니다. **운영 모드가 http의 `FRONTEND_URL`을 받거나, 인증서를 확인하지 않는 TLS(`sslmode=require`)로 접속하거나, 읽기 전용을 시작 파라미터로만 걸면 실패해야 합니다.** | ADR-035, ADR-036 |
 | TC-2.4.2 | S2.4 | unit | 로그인 후의 판정에 `Secure`가 붙은 `diegesis_session`과 붙지 않은 것을 각각 운영 모드와 로컬 모드로 주고, 로그인 시작이 심은 `diegesis_oauth_state`에도 같은 두 경우를 줍니다. | 운영 모드에서는 `Secure`가 없는 쿠키를, 로컬 모드에서는 `Secure`가 있는 쿠키를 표와 다른 것으로 보고합니다. **모드를 보지 않고 판정하면(언제나 `Secure`를 요구하거나 언제나 받아들이면) 실패해야 합니다.** | ADR-035, ADR-027 |
 | TC-2.4.3 | S2.4 | unit | openssl로 만든 임시 인증서로 운영 모드의 대역 서버를 띄우고, 같은 방법으로 띄운 HTTPS 가짜 백엔드로 넘기게 합니다. 대역 서버에 TC-1.7.1과 같은 요청을 보냅니다. | 대역 서버가 HTTPS로 응답하고, 가짜 백엔드가 받은 `Host`는 가짜 백엔드의 주소이며, `Origin`, `Referer`, `Cookie`, 본문, 모든 `Set-Cookie`는 TC-1.7.1처럼 보존됩니다. 대역 서버는 백엔드의 인증서를 확인하며, 믿을 수 없는 인증서의 백엔드로는 넘기지 않습니다. **인증서의 확인을 끄고 넘기면 실패해야 합니다.** | ADR-035, ADR-026 |
 | TC-2.4.4 | S2.4 | unit | 운영 모드의 설정 출력, 점검 전 확인의 출력, 데이터베이스에 닿지 못했을 때의 출력을 봅니다. | 어느 출력에도 `DATABASE_URL`의 비밀번호와 쿠키의 값이 없습니다. | ADR-035, ADR-026 |

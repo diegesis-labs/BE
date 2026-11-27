@@ -79,7 +79,7 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 | Neon이 주는 것 | 바꾼 것 | 이유 |
 | --- | --- | --- |
 | `postgresql://`로 시작합니다. | `postgresql+asyncpg://`로 시작합니다. | 서버는 SQLAlchemy의 비동기 드라이버인 asyncpg로 접속하기 때문입니다. |
-| 질의 문자열이 `?sslmode=require&channel_binding=require`입니다. | 질의 문자열이 `?ssl=require` 하나입니다. | asyncpg는 `sslmode`와 `channel_binding`을 받지 않습니다. TLS는 `ssl=require`로 켭니다. |
+| 질의 문자열이 `?sslmode=require&channel_binding=require`입니다. | 질의 문자열이 `?ssl=require` 하나입니다. | asyncpg는 `sslmode`와 `channel_binding`을 받지 않습니다. 서버, 마이그레이션 Job, 점검 스크립트는 `ssl=require`를 보고, 시스템의 CA로 서버의 인증서와 호스트 이름을 확인하는 TLS로 접속합니다([ADR-036](ADR.md#adr-036-운영-데이터베이스에-접속하는-방법)). |
 | 연결 풀러의 주소는 호스트에 `-pooler`가 붙습니다. | `-pooler`가 붙지 않은 직접 연결의 호스트를 씁니다. | 운영은 연결 풀러를 거치지 않고 직접 연결합니다. |
 
 `scripts/prod_env.py`는 `.env.prod`의 `DATABASE_URL`이 이 꼴이 아니면 아무것도 바꾸지 않고 멈춥니다.

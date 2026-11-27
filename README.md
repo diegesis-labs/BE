@@ -232,14 +232,11 @@ neon connection-string --project-id <Neon 프로젝트 ID> \
 gcloud services enable run.googleapis.com secretmanager.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project diegesis-front
 ```
 
-**3. 서비스 계정을 만들고 권한을 줍니다.** `be-run`은 서버와 마이그레이션 Job이 쓰는 계정입니다. 이 계정이 시크릿을 읽는 권한은 6번의 `scripts/prod_env.py`가 시크릿마다 줍니다. `be-deploy`는 CI가 쓰는 계정이며, Cloud Run을 바꾸는 권한(`roles/run.developer`)과 서비스와 Job을 `be-run`으로 돌리는 권한(`be-run`에 대한 `roles/iam.serviceAccountUser`)을 받습니다.
+**3. 서비스 계정을 만들고 권한을 줍니다.** `be-run`은 서버와 마이그레이션 Job이 쓰는 계정입니다. 이 계정이 시크릿을 읽는 권한은 6번의 `scripts/prod_env.py`가 시크릿마다 줍니다. `be-deploy`는 CI가 쓰는 계정이며, 여기서는 서비스와 Job을 `be-run`으로 돌리는 권한(`be-run`에 대한 `roles/iam.serviceAccountUser`)만 받습니다. Cloud Run을 바꾸는 권한(`roles/run.developer`)은 프로젝트 전체가 아니라 백엔드의 서비스와 Job에만 주므로, 그 둘이 생긴 뒤인 7번에서 줍니다([ADR-037](docs/ADR.md#adr-037-처음-배포의-순서와-운영-자격-증명의-범위)). `diegesis-front`는 프론트엔드와 함께 쓰는 프로젝트이기 때문입니다.
 
 ```bash
 gcloud iam service-accounts create be-run --project diegesis-front --display-name "Diegesis BE runtime"
 gcloud iam service-accounts create be-deploy --project diegesis-front --display-name "Diegesis BE deploy"
-gcloud projects add-iam-policy-binding diegesis-front \
-  --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com \
-  --role roles/run.developer --condition=None
 gcloud iam service-accounts add-iam-policy-binding be-run@diegesis-front.iam.gserviceaccount.com \
   --project diegesis-front \
   --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com \
@@ -272,17 +269,26 @@ gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --repo diegesis-labs/BE \
   --body be-deploy@diegesis-front.iam.gserviceaccount.com
 ```
 
-**6. 처음 배포합니다.** 먼저 `.env.prod`의 나머지 값을 채웁니다. 형식은 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#42-envprod-파일의-예시) 4.2절에, 지금의 `FRONTEND_URL`은 [docs/INFRA.md](docs/INFRA.md#35-google-로그인-설정) 3.5절에 있습니다. 그다음 `main`의 최신 커밋으로 서비스와 마이그레이션 Job을 만들고, 마이그레이션을 실행합니다. 명령의 `<커밋>`은 첫 명령이 보여 주는 40자리 커밋이고, `<DOCKERHUB_IMAGE>`는 GitHub variable `DOCKERHUB_IMAGE`의 값(`gh variable list --repo diegesis-labs/BE`)입니다. 그 커밋의 이미지가 Docker Hub에 올라가 있어야 합니다.
+**6. 처음 배포합니다.** 먼저 `.env.prod`의 나머지 값을 채웁니다. 형식은 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#42-envprod-파일의-예시) 4.2절에, 지금의 `FRONTEND_URL`은 [docs/INFRA.md](docs/INFRA.md#35-google-로그인-설정) 3.5절에 있습니다. 그다음 `main`의 최신 커밋으로 마이그레이션 Job을 만들어 실행하고, 성공하면 서비스를 만듭니다. 명령의 `<커밋>`은 첫 명령이 보여 주는 40자리 커밋이고, `<DOCKERHUB_IMAGE>`는 GitHub variable `DOCKERHUB_IMAGE`의 값(`gh variable list --repo diegesis-labs/BE`)입니다. 그 커밋의 이미지가 Docker Hub에 올라가 있어야 합니다.
 
 ```bash
 git fetch origin main && git rev-parse origin/main   # main의 최신 커밋을 봅니다.
-uv run python -m scripts.prod_env --image docker.io/<DOCKERHUB_IMAGE>:sha-<커밋>   # .env.prod를 확인해 Secret Manager에 올리고, 서비스와 마이그레이션 Job을 만듭니다.
-GITHUB_SHA=<커밋> GITHUB_REPOSITORY=diegesis-labs/BE scripts/cloud-run-deploy.sh docker.io/<DOCKERHUB_IMAGE>:sha-<커밋>   # 마이그레이션을 실행한 뒤 서비스의 이미지를 바꾸고 헬스체크를 합니다.
+uv run python -m scripts.prod_env --image docker.io/<DOCKERHUB_IMAGE>:sha-<커밋>   # .env.prod를 확인해 Secret Manager에 올리고, 마이그레이션 Job을 만들어 실행한 뒤 서비스를 만듭니다.
+GITHUB_SHA=<커밋> GITHUB_REPOSITORY=diegesis-labs/BE scripts/cloud-run-deploy.sh docker.io/<DOCKERHUB_IMAGE>:sha-<커밋>   # CI와 같은 순서로 한 번 더 반영해 헬스체크를 하고, 서비스의 주소를 출력합니다.
 ```
 
-`scripts/prod_env.py`는 `.env.prod`가 틀렸으면 아무것도 바꾸지 않고 틀린 키와 이유를 보여 준 뒤 끝납니다. 그리고 Job을 만들기만 하고 실행하지 않으므로, 마이그레이션은 `scripts/cloud-run-deploy.sh`가 실행합니다. 이 스크립트는 마지막에 서비스의 주소를 출력합니다. 두 스크립트의 종료 코드와 자세한 동작은 각 파일의 머리 주석에 있습니다.
+`scripts/prod_env.py`는 `.env.prod`가 틀렸으면 아무것도 바꾸지 않고 틀린 키와 이유를 보여 준 뒤 끝납니다. 마이그레이션이 실패하면 서비스를 만들지 않고 끝나므로, 원인을 고친 뒤 같은 명령을 다시 실행합니다. 두 번째 명령은 마이그레이션을 한 번 더 실행하지만, 이미 끝난 마이그레이션은 바꾸는 것이 없습니다. 두 스크립트의 종료 코드와 자세한 동작은 각 파일의 머리 주석에 있습니다.
 
-이 뒤로는 `main`에 합칠 때마다 CI의 `deploy` job이 같은 순서로 반영합니다. 5번과 6번 사이에 `main`에 합쳐진 커밋이 있으면 그 커밋의 `deploy` job은 서비스와 Job이 아직 없어서 실패하지만, 6번에서 그 커밋을 반영하면 됩니다.
+**7. 배포용 서비스 계정에 서비스와 Job을 바꾸는 권한을 줍니다.** 6번에서 생긴 서비스 `diegesis-be`와 Job `diegesis-be-migrate`에만 `roles/run.developer`를 줍니다.
+
+```bash
+gcloud run services add-iam-policy-binding diegesis-be --project diegesis-front --region asia-southeast1 \
+  --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com --role roles/run.developer
+gcloud run jobs add-iam-policy-binding diegesis-be-migrate --project diegesis-front --region asia-southeast1 \
+  --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com --role roles/run.developer
+```
+
+이 뒤로는 `main`에 합칠 때마다 CI의 `deploy` job이 6번의 두 번째 명령과 같은 순서로 반영합니다. 7번을 마치기 전에 `main`에 합쳐진 커밋이 있으면 그 커밋의 `deploy` job은 권한이 없어서 실패하지만, 6번에서 그 커밋을 반영하면 됩니다.
 
 ### 운영의 값을 바꾸기
 

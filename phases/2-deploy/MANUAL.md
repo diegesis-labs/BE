@@ -16,7 +16,7 @@
 
 **3. Google OAuth 클라이언트.** `.env.prod`에 넣은 클라이언트의 승인된 리디렉션 URI에 `https://localhost:5173/api/auth/google/callback`을 더한다(`docs/INFRA.md` 3.5절).
 
-**4. 처음 배포.** 서비스와 마이그레이션 Job을 만들고 마이그레이션을 실행한다. `<SHA>`는 `main`의 최신 커밋이고, `<IMAGE>`는 GitHub variable `DOCKERHUB_IMAGE`의 값이다. 마지막 명령이 출력하는 서비스의 주소를 `<BACKEND>`로 쓴다.
+**4. 처음 배포.** 첫 명령이 마이그레이션 Job을 만들어 실행하고, 성공하면 서비스를 만든다. 둘째 명령은 CI와 같은 순서로 한 번 더 반영해 반영 스크립트를 확인한다. `<SHA>`는 `main`의 최신 커밋이고, `<IMAGE>`는 GitHub variable `DOCKERHUB_IMAGE`의 값이다. 마지막 명령이 출력하는 서비스의 주소를 `<BACKEND>`로 쓴다. 그다음 README의 "운영 환경을 처음 세우기" 7번대로 `be-deploy`에 서비스와 Job을 바꾸는 권한을 준다.
 
 ```bash
 uv run python -m scripts.prod_env --env-file <MAIN>/.env.prod --image docker.io/<IMAGE>:sha-<SHA>
