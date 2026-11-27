@@ -614,8 +614,8 @@ class TestConnectReadOnly:
 
         (call,) = connect_calls
         assert call.dsn == local
-        # compose의 데이터베이스는 TLS를 쓰지 않는다.
-        assert "ssl" not in call.kwargs
+        # compose의 데이터베이스는 TLS를 쓰지 않는다. ssl=None은 asyncpg의 기본값과 같다.
+        assert call.kwargs.get("ssl") is None
         assert call.kwargs["server_settings"] == READ_ONLY
 
 

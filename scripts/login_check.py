@@ -1433,27 +1433,44 @@ DATABASE_ERRORS: tuple[type[Exception], ...] = (
 )
 
 
-def asyncpg_dsn(database_url: str) -> str:
-    """asyncpg에 넘길 주소. SQLAlchemy 형식의 주소를 asyncpg가 알아듣는 꼴로 바꾼다.
+# 주소의 `ssl`이 이 값이면 TLS를 요구하는 주소로 보고, 서버의 인증서와 호스트 이름을 확인한다.
+# 앱의 엔진(app/core/database.py)과 같은 규칙이다. 이 스크립트는 app/을 import하지 않는다.
+TLS_REQUIRED = frozenset({"require", "verify-ca", "verify-full"})
 
-    운영의 `DATABASE_URL`은 `postgresql+asyncpg://...?ssl=require` 꼴이다(ADR-034). SQLAlchemy는
-    주소의 `ssl`을 asyncpg의 `ssl` 인자로 바꿔 주지만, asyncpg는 주소의 `ssl`을 TLS 설정이 아니라
-    서버 설정으로 넘긴다. 그래서 `ssl`을 asyncpg가 TLS 설정으로 읽는 `sslmode`로 바꾼다. 질의
-    문자열이 없는 주소(로컬)는 스킴만 바꾼다.
+
+def asyncpg_target(database_url: str) -> tuple[str, ssl.SSLContext | None]:
+    """asyncpg에 넘길 주소와 TLS 설정. SQLAlchemy 형식의 주소를 asyncpg가 알아듣는 꼴로 바꾼다.
+
+    운영의 `DATABASE_URL`은 `postgresql+asyncpg://...?ssl=require` 꼴이다(ADR-034). asyncpg는
+    주소의 `ssl`을 TLS 설정이 아니라 서버 설정으로 넘기고, `sslmode=require`는 암호화만 하고 서버의
+    인증서를 확인하지 않는다. 그러면 중간자가 자기 인증서를 내밀어도 연결되고, 서버인 척 평문
+    비밀번호를 요구하면 asyncpg가 보낸다(Epic 2 1차 리뷰 SEC-1). 그래서 TLS를 요구하는 주소이면
+    `ssl`을 주소에서 빼고, 시스템의 CA로 인증서와 호스트 이름을 확인하는 `SSLContext`를 돌려준다.
+    그 밖의 `ssl` 값은 asyncpg가 TLS 설정으로 읽는 `sslmode`로 바꾼다. 질의 문자열이 없는
+    주소(로컬)는 스킴만 바꾸고 TLS 설정은 없다.
     """
     dsn = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
     parts = urlsplit(dsn)
     pairs = parse_qsl(parts.query, keep_blank_values=True)
     if not any(name == "ssl" for name, _ in pairs):
-        return dsn
-    renamed = [("sslmode" if name == "ssl" else name, value) for name, value in pairs]
-    return urlunsplit(parts._replace(query=urlencode(renamed)))
+        return dsn, None
+    context: ssl.SSLContext | None = None
+    kept: list[tuple[str, str]] = []
+    for name, value in pairs:
+        if name == "ssl" and value in TLS_REQUIRED:
+            context = ssl.create_default_context()
+        elif name == "ssl":
+            kept.append(("sslmode", value))
+        else:
+            kept.append((name, value))
+    return urlunsplit(parts._replace(query=urlencode(kept))), context
 
 
 async def connect_read_only(database_url: str) -> asyncpg.Connection:
     """모든 트랜잭션이 읽기 전용인 연결. 이 연결로는 어떤 행도 바꿀 수 없다.
 
     주소는 asyncpg 형식(`postgresql://`)과 SQLAlchemy 형식(`postgresql+asyncpg://`)을 모두 받는다.
+    TLS를 요구하는 주소이면 서버의 인증서를 확인하며 접속한다(asyncpg_target).
     asyncpg는 주소를 읽지 못하면 ValueError를 내며, 그 메시지에는 주소의 조각이 들어 있다.
     비밀번호에 인코딩하지 않은 `/`가 있으면 비밀번호의 앞부분을 포트로 읽다가 그 조각을 메시지에
     담는다. 그래서 그 예외를 이어 붙이지 않고 DatabaseUrlError로 바꾼다.
@@ -1463,10 +1480,13 @@ async def connect_read_only(database_url: str) -> asyncpg.Connection:
     둘 다 DATABASE_ERRORS(OSError, InterfaceError)로 잡히며, 사람은 예외의 이름으로 무엇을 고칠지
     안다(2차 리뷰 COR-1).
     """
+    dsn, tls = asyncpg_target(database_url)
     try:
+        # ssl=None(로컬)이면 asyncpg는 주소의 sslmode를, 없으면 자기 기본값을 따른다.
         return await asyncpg.connect(
-            asyncpg_dsn(database_url),
+            dsn,
             timeout=10,
+            ssl=tls,
             server_settings={"default_transaction_read_only": "on"},
         )
     except asyncpg.InterfaceError, OSError:
