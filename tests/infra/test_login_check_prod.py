@@ -22,7 +22,10 @@
 - 1차 리뷰: 비밀번호에 인코딩하지 않은 `/`가 든 주소로 접속하려 할 때 asyncpg의 `ValueError`가
   비밀번호의 조각을 담은 채로 새지 않는다(SEC-4). 운영 모드의 점검 전 헬스체크는 콜드 스타트를
   기다리며 몇 번 다시 묻는다(COR-4).
-- 2차 리뷰: 다시 묻기 전에는 시도 사이마다 정해진 시간만큼 쉰다(TST-2).
+- 2차 리뷰: 다시 묻기 전에는 시도 사이마다 정해진 시간만큼 쉰다(TST-2). 인증서 확인의 실패와
+  asyncpg의 설정 오류는 주소를 읽지 못한 것으로 바꾸지 않는다(COR-1). 비밀번호에 인코딩하지 않은
+  `/`나 `@`가 든 주소는 거절하며, 비밀번호의 조각이나 사용자 이름을 호스트로 찍지 않는다(SEC-1).
+  운영 모드의 인증서 안내는 README처럼 레포 밖의 `~/.diegesis-tls`를 쓴다(BEH-2).
 
 Epic 1의 테스트 파일(`test_login_check*.py`)은 단언을 바꾸지 않고 그대로 통과해야 하므로(S2.4의
 "못 박을 것"), 운영 모드의 테스트는 이 파일에만 둔다. 네트워크, 데이터베이스, 대역 서버에 닿는
@@ -386,6 +389,31 @@ class TestResolveProdSettings:
         assert DB_USER not in message
         assert DB_PASSWORD not in message
 
+    @pytest.mark.parametrize(
+        "password",
+        ["pw-head@pw-mid/pw-tail", "pw-head/pw-tail", "pw-head@pw-tail"],
+        ids=["@와 /", "/", "@"],
+    )
+    def test_rejects_database_url_with_unencoded_password(self, password: str) -> None:
+        # urlsplit은 비밀번호의 / 앞에서 주소의 호스트 부분을 끝낸다. 그러면 비밀번호의 조각
+        # (@와 /)이나 사용자 이름(/)을 호스트로 읽어 설정 줄과 점검 전 확인에 찍는다(2차 리뷰
+        # SEC-1). @만 든 비밀번호는 prod_env.py가 거절하는 꼴이라 같은 기준으로 거절한다.
+        url = PROD_DATABASE.replace(DB_PASSWORD, password)
+
+        with pytest.raises(ValueError, match="DATABASE_URL") as excinfo:
+            resolve_prod_settings(dotenv_with(DATABASE_URL=url), backend_url=PROD_BACKEND)
+
+        message = str(excinfo.value)
+        for part in (DB_USER, "pw-head", "pw-mid", "pw-tail"):
+            assert part not in message
+
+    def test_accepts_percent_encoded_password(self) -> None:
+        url = PROD_DATABASE.replace(DB_PASSWORD, "pw-head%40pw-mid%2Fpw-tail")
+
+        settings = resolve_prod_settings(dotenv_with(DATABASE_URL=url), backend_url=PROD_BACKEND)
+
+        assert settings.database_label == DB_HOST
+
     @pytest.mark.parametrize("hours", ["0", "-1", "abc", "", "1.5", "²", " "])
     def test_rejects_session_ttl(self, hours: str) -> None:
         with pytest.raises(ValueError, match="LOGIN_SESSION_TTL_HOURS"):
@@ -533,6 +561,35 @@ class TestConnectReadOnly:
         # 원래의 예외를 이어 붙이지 않으므로 traceback에도 그 메시지가 나오지 않는다.
         assert error.__cause__ is None
         assert error.__suppress_context__
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ssl.SSLCertVerificationError(
+                1, "certificate verify failed: unable to get local issuer certificate"
+            ),
+            asyncpg.exceptions.ClientConfigurationError(
+                "`sslmode` parameter must be one of: disable, allow, prefer, require"
+            ),
+        ],
+        ids=["인증서 확인 실패", "asyncpg의 설정 오류"],
+    )
+    async def test_tls_and_client_errors_keep_their_own_name(
+        self, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        # 두 예외는 ValueError이기도 하다. 주소를 읽지 못한 것(DatabaseUrlError)으로 바꾸면 사람이
+        # 보는 예외의 이름이 바뀌어, 인증서나 TLS 설정 대신 주소를 고치라는 안내를 받는다(2차 리뷰
+        # COR-1).
+        async def failing_connect(dsn: str, **kwargs: object) -> object:
+            raise error
+
+        monkeypatch.setattr(asyncpg, "connect", failing_connect)
+
+        with pytest.raises(login_check.DATABASE_ERRORS) as caught:
+            await connect_read_only(PROD_DATABASE)
+
+        assert caught.value is error
+        assert type(caught.value).__name__ == type(error).__name__
 
     async def test_local_address_is_passed_as_before(
         self, connect_calls: list[ConnectCall]
@@ -1047,17 +1104,23 @@ class TestArguments:
 
 # 운영 모드의 실행 방법에 적혀 있어야 하는 것. 스크립트의 안내(독스트링과 --help)만 보고 운영
 # 점검을 준비할 수 있어야 한다.
+# 인증서와 개인 키는 README와 MANUAL처럼 레포 밖의 ~/.diegesis-tls에 만든다(2차 리뷰 BEH-2).
+TLS_FOLDER_COMMAND = "(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)"
+TLS_ARGS = (
+    "--tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem"
+)
 PROD_RUN_EXAMPLE = (
     "uv run python scripts/login_check.py --prod",
     "--backend-url https://<서비스 주소>.run.app",
-    "--tls-cert localhost+1.pem --tls-key localhost+1-key.pem",
+    TLS_ARGS,
     "--allowed-email <운영의 허용 목록에 넣은 계정 A> --denied-email <허용 목록에 없는 계정 B>",
 )
 PROD_NEEDS = (
     ".env.prod",
     "https://localhost:5173/api/auth/google/callback",
     "mkcert -install",
-    "mkcert localhost 127.0.0.1",
+    "mkdir -p ~/.diegesis-tls",
+    TLS_FOLDER_COMMAND,
     "운영의 허용 목록",
 )
 
@@ -1075,6 +1138,13 @@ class TestHowToRunTheProdMode:
 
         for needed in (*PROD_NEEDS, *PROD_RUN_EXAMPLE):
             assert needed in text, needed
+
+    def test_tls_folder_is_that_of_the_readme(self) -> None:
+        # 스크립트의 안내와 README의 "운영 로그인 점검하기"가 같은 곳에 인증서를 만들게 한다.
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+        for needed in ("mkdir -p ~/.diegesis-tls", TLS_FOLDER_COMMAND, TLS_ARGS):
+            assert needed in readme, needed
 
     def test_docstring_keeps_the_rules_in_the_prod_mode(self) -> None:
         text = login_check.__doc__ or ""
@@ -1272,6 +1342,26 @@ class TestProdOutputHasNoCredentials:
         assert fakes.precheck_calls == [(PROD_DATABASE, A, B)]
         assert fakes.port_calls == [("localhost", 5173)]
 
+    def test_unencoded_password_is_not_printed_as_the_host(
+        self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # 비밀번호에 인코딩하지 않은 @와 /가 함께 있으면 urlsplit은 그 사이를 호스트로 읽는다. 그
+        # 값을 설정 줄의 "데이터베이스="에 찍지 않고 점검을 시작하지 않는다(2차 리뷰 SEC-1).
+        url = PROD_DATABASE.replace(DB_PASSWORD, "pw-head@pw-mid/pw-tail")
+        values = dotenv_with(DATABASE_URL=url)
+        env_prod.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
+
+        code = main(prod_argv(env_prod, certs))
+
+        out, err = capsys.readouterr()
+        assert code == 3
+        assert "DATABASE_URL" in err
+        for part in (DB_USER, "pw-head", "pw-mid", "pw-tail"):
+            assert part not in out + err, part
+        assert fakes.http_calls == []
+        assert fakes.precheck_calls == []
+        assert fakes.run_calls == []
+
     def test_preflight_problems_show_prod_fixes(
         self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1455,7 +1545,8 @@ class TestTlsFilesOfTheStandIn:
         assert code == 3
         assert "설정을 읽지 못했다:" in err
         assert "mkcert -install" in err
-        assert "mkcert localhost 127.0.0.1" in err
+        assert TLS_FOLDER_COMMAND in err
+        assert TLS_ARGS in err
         assert fakes.http_calls == []
         assert fakes.precheck_calls == []
         assert fakes.run_calls == []

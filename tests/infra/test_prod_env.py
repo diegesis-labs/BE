@@ -16,7 +16,8 @@
 트래픽을 받지 않으면 알리고 1로 끝나는 것(COR-1), 서비스를 인증 없이 부를 수 있는 권한을 언제나 거는
 것(COR-3), 있는 서비스와 Job에도 정해진 설정을 다시 거는 것(BEH-1), 비밀번호의 인코딩하지 않은 `/`와
 `@`를 거절하는 것(SEC-4). 2차 리뷰에서 더한 것: 새 리비전이 트래픽을 나눠 받거나 서비스의 상태를
-읽거나 조회하지 못하면 반영했다고 하지 않는 것(TST-1).
+읽거나 조회하지 못하면 반영했다고 하지 않는 것(TST-1), 비밀번호에 인코딩하지 않은 `@`와 `/`가 함께
+든 주소를 거절하는 것(SEC-1).
 
 실제 gcloud는 부르지 않는다. `FakeGcloud`가 받은 명령의 인자와 표준 입력을 순서대로 기록하고,
 들고 있는 상태(시크릿마다 버전의 값, 서비스와 Job이 있는지)대로 응답한다. 바꾸는 명령은 gcloud의
@@ -360,6 +361,13 @@ INVALID_FILES = [
         _with("DATABASE_URL", DATABASE_URL.replace(DB_PASSWORD, "s3cr3t@db-password")),
         "DATABASE_URL",
         id="비밀번호에 인코딩하지 않은 @",
+    ),
+    pytest.param(
+        # 호스트 부분은 /에서 끝나므로 그 안의 @는 하나다. 그러면 비밀번호의 조각(db)을 호스트로
+        # 읽는다(2차 리뷰 SEC-1).
+        _with("DATABASE_URL", DATABASE_URL.replace(DB_PASSWORD, "s3cr3t@db/password")),
+        "DATABASE_URL",
+        id="비밀번호에 인코딩하지 않은 @와 /",
     ),
     pytest.param(
         _with("FRONTEND_URL", "http://localhost:5173"), "FRONTEND_URL", id="http의 FRONTEND_URL"
