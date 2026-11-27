@@ -7,8 +7,8 @@
 
 - TC-2.4.1: 운영 모드의 설정은 `--env-file`의 값과 `--backend-url`만으로 정하며, 환경변수를 보지
   않는다. `https://localhost:포트`의 `FRONTEND_URL`과 https의 백엔드만 받는다. 데이터베이스에는
-  `ssl=require`를 asyncpg가 알아듣는 `sslmode=require`로 바꿔 TLS를 켜고 읽기 전용으로 접속한다.
-  로컬 모드의 설정은 Epic 1과 같다.
+  서버의 인증서를 확인하는 TLS로, 읽기 전용으로 접속한다. 읽기 전용은 Neon의 프록시를 거쳐도
+  풀리지 않는다. 로컬 모드의 설정은 Epic 1과 같다.
 - TC-2.4.2: 로그인 후의 판정은 모드에 따라 `diegesis_session`과, 로그인 시작이 심은
   `diegesis_oauth_state`의 `Secure`를 본다. 점검을 진행하는 층은 설정의 모드와 수명, 대역 서버가 본
   로그인 시작의 `Set-Cookie`를 판정에 넘긴다.
@@ -41,13 +41,14 @@ import asyncio
 import contextlib
 import hashlib
 import http.client
+import re
 import shutil
 import socket
 import ssl
 import subprocess
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -482,26 +483,70 @@ class TestLocalSettingsStayAsInEpic1:
         assert DB_USER not in text
 
 
+# Neon의 프록시가 서버로 넘기는 시작 파라미터. asyncpg의 server_settings 가운데 나머지는 버린다.
+# 실제 Neon에서 default_transaction_read_only와 statement_timeout은 버려지고, application_name과
+# options(`-c 이름=값`)는 적용됨을 확인했다.
+NEON_FORWARDED_STARTUP = frozenset({"application_name", "options"})
+SET_PATTERN = re.compile(r"\s*SET\s+(?:SESSION\s+)?(\w+)\s*(?:=|TO)\s*'?(\w+)'?\s*;?\s*", re.I)
+SET_READ_ONLY_PATTERN = re.compile(
+    r"\s*SET\s+SESSION\s+CHARACTERISTICS\s+AS\s+TRANSACTION\s+READ\s+ONLY\s*;?\s*", re.I
+)
+SHOW_PATTERN = re.compile(r"\s*SHOW\s+(\w+)\s*;?\s*", re.I)
+
+
+class FakeNeonConnection:
+    """Neon의 프록시를 거친 연결을 흉내 낸다. 시작 파라미터는 프록시가 넘기는 것만 적용된다."""
+
+    def __init__(self, server_settings: Mapping[str, str] | None) -> None:
+        self.settings = {"default_transaction_read_only": "off"}
+        for name, value in (server_settings or {}).items():
+            if name == "options":
+                self.settings.update(re.findall(r"-c\s*(\w+)=(\S+)", value))
+            elif name in NEON_FORWARDED_STARTUP:
+                self.settings[name] = value
+
+    async def execute(self, query: str, *args: object) -> str:
+        if SET_READ_ONLY_PATTERN.fullmatch(query):
+            self.settings["default_transaction_read_only"] = "on"
+            return "SET"
+        if match := SET_PATTERN.fullmatch(query):
+            self.settings[match[1].lower()] = match[2].lower()
+            return "SET"
+        raise AssertionError(f"가짜 연결이 모르는 문장이다: {query}")
+
+    async def fetchval(self, query: str, *args: object) -> object:
+        match = SHOW_PATTERN.fullmatch(query)
+        assert match, f"가짜 연결이 모르는 문장이다: {query}"
+        return self.settings.get(match[1].lower(), "")
+
+
 @dataclass
 class ConnectCall:
     dsn: str
     kwargs: dict[str, object]
+    conn: FakeNeonConnection
+
+    async def read_only(self) -> object:
+        return await self.conn.fetchval("SHOW default_transaction_read_only")
 
 
 @pytest.fixture
 def connect_calls(monkeypatch: pytest.MonkeyPatch) -> list[ConnectCall]:
-    """asyncpg.connect를 가짜로 바꿔, 받은 DSN과 인자를 기록한다. 어디에도 접속하지 않는다."""
+    """asyncpg.connect를 가짜로 바꿔, 받은 DSN과 인자와 돌려준 연결을 기록한다.
+
+    돌려주는 연결은 Neon의 프록시를 흉내 낸다(FakeNeonConnection). 어디에도 접속하지 않는다.
+    """
     calls: list[ConnectCall] = []
 
-    async def fake_connect(dsn: str, **kwargs: object) -> object:
-        calls.append(ConnectCall(dsn, kwargs))
-        return object()
+    async def fake_connect(dsn: str, **kwargs: object) -> FakeNeonConnection:
+        server_settings = kwargs.get("server_settings")
+        assert server_settings is None or isinstance(server_settings, dict)
+        conn = FakeNeonConnection(server_settings)
+        calls.append(ConnectCall(dsn, kwargs, conn))
+        return conn
 
     monkeypatch.setattr(asyncpg, "connect", fake_connect)
     return calls
-
-
-READ_ONLY = {"default_transaction_read_only": "on"}
 
 
 class TestConnectReadOnly:
@@ -530,7 +575,7 @@ class TestConnectReadOnly:
         )
         assert context.verify_mode == ssl.CERT_REQUIRED
         assert context.check_hostname is True
-        assert call.kwargs["server_settings"] == READ_ONLY
+        assert await call.read_only() == "on"
 
     async def test_other_parameters_are_kept(self, connect_calls: list[ConnectCall]) -> None:
         await connect_read_only(PROD_DATABASE + "&application_name=login-check")
@@ -544,7 +589,7 @@ class TestConnectReadOnly:
         )
         assert parse_qs(parts.query) == {"application_name": ["login-check"]}
         assert isinstance(call.kwargs.get("ssl"), ssl.SSLContext)
-        assert call.kwargs["server_settings"] == READ_ONLY
+        assert await call.read_only() == "on"
 
     async def test_prod_settings_connect_with_tls(self, connect_calls: list[ConnectCall]) -> None:
         settings = resolve_prod_settings(PROD_DOTENV, backend_url=PROD_BACKEND)
@@ -557,7 +602,21 @@ class TestConnectReadOnly:
         assert isinstance(context, ssl.SSLContext)
         assert context.verify_mode == ssl.CERT_REQUIRED
         assert context.check_hostname is True
-        assert call.kwargs["server_settings"] == READ_ONLY
+        assert await call.read_only() == "on"
+
+    @pytest.mark.parametrize(
+        "url", [PROD_DATABASE, resolve_settings({}, {}).database_url], ids=["운영", "로컬"]
+    )
+    async def test_connection_stays_read_only_behind_neon_proxy(
+        self, connect_calls: list[ConnectCall], url: str
+    ) -> None:
+        # Neon의 프록시는 server_settings의 default_transaction_read_only를 서버에 넘기지 않는다.
+        # 그것만으로 읽기 전용을 걸면 운영에서는 쓰기가 되는 연결이 나온다. 그 server_settings만
+        # 넘기는 구현이면 이 테스트가 빨개진다.
+        await connect_read_only(url)
+
+        (call,) = connect_calls
+        assert await call.read_only() == "on"
 
     async def test_password_with_unencoded_slash_is_a_database_error_without_its_text(self) -> None:
         # asyncpg는 비밀번호의 `/` 앞을 포트로 읽어 ValueError를 낸다. 그 메시지에는 비밀번호의
@@ -616,7 +675,7 @@ class TestConnectReadOnly:
         assert call.dsn == local
         # compose의 데이터베이스는 TLS를 쓰지 않는다. ssl=None은 asyncpg의 기본값과 같다.
         assert call.kwargs.get("ssl") is None
-        assert call.kwargs["server_settings"] == READ_ONLY
+        assert await call.read_only() == "on"
 
 
 # --- TC-2.4.2: 두 쿠키의 Secure --------------------------------------------------------------
