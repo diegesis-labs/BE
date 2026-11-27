@@ -754,6 +754,11 @@ TIME_TOLERANCE = timedelta(minutes=1)
 LOGIN_WAIT_SECONDS = 300
 # 점검을 시작하기 전에 백엔드를 부를 때 기다리는 시간.
 PREFLIGHT_TIMEOUT_SECONDS = 5
+# 운영의 Cloud Run은 최소 인스턴스가 0이라, 잠든 뒤의 첫 요청은 인스턴스가 뜰 때까지 기다린다. 그
+# 시간이 위의 제한을 넘을 수 있으므로, 운영 모드의 점검 전 헬스체크는 닿지 못하면 이만큼 쉬었다가
+# 모두 이만큼 묻는다. 로컬 모드는 한 번만 묻는다.
+PROD_HEALTH_ATTEMPTS = 4
+PROD_HEALTH_RETRY_SECONDS = 3
 
 # compose.yaml의 기본값과 db 서비스의 로컬 전용 계정.
 DEFAULT_FRONTEND_URL = "http://localhost:5173"
@@ -1394,15 +1399,21 @@ class PrecheckProblem:
     fix_sql: str  # 그것을 맞추는 SQL. README의 SQL과 같은 꼴(이메일을 lower()로 감쌈)
 
 
+class DatabaseUrlError(Exception):
+    """asyncpg가 데이터베이스의 주소를 읽지 못했다. 주소의 조각을 담지 않는다."""
+
+
 # 데이터베이스를 읽다가 날 수 있는 예외. 닿지 못함(OSError), 서버가 거부함(PostgresError), 그리고
 # asyncpg가 서버와 말을 맞추지 못함(InterfaceError, InternalClientError)이다. 마지막 경우의 예는
 # DB_PORT의 서버가 asyncpg가 지원하지 않는 인증이나 프로토콜을 쓸 때다. 뒤의 둘은 앞의 둘의 하위
-# 클래스가 아니다(2차 리뷰 COR-1).
+# 클래스가 아니다(2차 리뷰 COR-1). 주소를 읽지 못한 경우는 connect_read_only가 DatabaseUrlError로
+# 바꾼다.
 DATABASE_ERRORS: tuple[type[Exception], ...] = (
     OSError,
     asyncpg.PostgresError,
     asyncpg.InterfaceError,
     asyncpg.exceptions.InternalClientError,
+    DatabaseUrlError,
 )
 
 
@@ -1427,12 +1438,18 @@ async def connect_read_only(database_url: str) -> asyncpg.Connection:
     """모든 트랜잭션이 읽기 전용인 연결. 이 연결로는 어떤 행도 바꿀 수 없다.
 
     주소는 asyncpg 형식(`postgresql://`)과 SQLAlchemy 형식(`postgresql+asyncpg://`)을 모두 받는다.
+    asyncpg는 주소를 읽지 못하면 ValueError를 내며, 그 메시지에는 주소의 조각이 들어 있다.
+    비밀번호에 인코딩하지 않은 `/`가 있으면 비밀번호의 앞부분을 포트로 읽다가 그 조각을 메시지에
+    담는다. 그래서 그 예외를 이어 붙이지 않고 DatabaseUrlError로 바꾼다.
     """
-    return await asyncpg.connect(
-        asyncpg_dsn(database_url),
-        timeout=10,
-        server_settings={"default_transaction_read_only": "on"},
-    )
+    try:
+        return await asyncpg.connect(
+            asyncpg_dsn(database_url),
+            timeout=10,
+            server_settings={"default_transaction_read_only": "on"},
+        )
+    except ValueError:
+        raise DatabaseUrlError("데이터베이스의 주소를 읽지 못했다") from None
 
 
 async def read_db_state(conn: asyncpg.Connection, *, emails: Sequence[str]) -> DbState:
@@ -2343,9 +2360,25 @@ def _http_get(
         conn.close()
 
 
+async def _preflight_health(settings: CheckSettings) -> tuple[int, str | None] | None:
+    """점검 전의 헬스체크. 운영 모드는 닿지 못하면 쉬었다가 다시 묻는다(PROD_HEALTH_ATTEMPTS)."""
+    attempts = PROD_HEALTH_ATTEMPTS if settings.prod else 1
+    for attempt in range(1, attempts + 1):
+        health = _http_get(settings.backend_url, HEALTH_PATH)
+        if health is not None or attempt == attempts:
+            return health
+        print(
+            f"백엔드가 응답하지 않는다. 잠든 Cloud Run이 깨어나기를 기다려 다시 묻는다"
+            f"({attempt}/{attempts - 1}).",
+            flush=True,
+        )
+        await asyncio.sleep(PROD_HEALTH_RETRY_SECONDS)
+    return None
+
+
 async def preflight(settings: CheckSettings, args: Args) -> list[PreflightProblem]:
     """점검을 시작하기 전의 네 확인. 서버가 응답하지 않으면 나머지는 보지 않는다."""
-    health = _http_get(settings.backend_url, HEALTH_PATH)
+    health = await _preflight_health(settings)
     problems = health_problems(
         health[0] if health else None, backend_url=settings.backend_url, prod=settings.prod
     )

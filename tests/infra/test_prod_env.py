@@ -25,6 +25,7 @@
 레포 최상위의 `.env.local`과 `.env.prod`는 읽지 않는다.
 """
 
+import json
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -115,8 +116,8 @@ class FakeGcloud:
     `--filter=state=ENABLED`가 있을 때만 그 버전을 빼고, `versions access`는 그 버전을 읽지 못한다.
     서비스는 만들거나 갱신할 때마다 새 리비전이 생기며, `revision`이 준비된 최신 리비전의 번호다.
     트래픽은 최신 리비전으로 가고, `pinned_revision`이 있으면 그 리비전으로 간다(사람이 이전
-    리비전으로 트래픽을 옮겨 둔 경우). `services describe`는 `--format=value(...)`의 키마다 값을
-    탭으로 이어 답한다.
+    리비전으로 트래픽을 옮겨 둔 경우). `services describe`는 `--format=json`에 서비스의 상태를
+    gcloud처럼 JSON으로 답한다.
     `fail_when`이 참을 돌려주는 명령은 상태를 바꾸지 않고 실패한다.
     """
 
@@ -202,17 +203,19 @@ class FakeGcloud:
         return f"{SERVICE}-{self.revision:05d}"
 
     def _describe(self, args: tuple[str, ...]) -> str:
-        values = {
-            "status.latestReadyRevisionName": self.ready_revision(),
-            "status.traffic[0].revisionName": self.pinned_revision or self.ready_revision(),
-            "status.traffic[0].percent": "100",
+        assert flag(args, "format") == "json", args
+        target: dict[str, object] = (
+            {"revisionName": self.pinned_revision, "percent": 100}
+            if self.pinned_revision
+            else {"revisionName": self.ready_revision(), "percent": 100, "latestRevision": True}
+        )
+        status = {
+            "latestCreatedRevisionName": self.ready_revision(),
+            "latestReadyRevisionName": self.ready_revision(),
+            "traffic": [target],
+            "url": "https://diegesis-be-abc123-as.a.run.app",
         }
-        form = flag(args, "format")
-        assert form is not None and form.startswith("value(") and form.endswith(")"), args
-        keys = form.removeprefix("value(").removesuffix(")").split(",")
-        unknown = [key for key in keys if key not in values]
-        assert not unknown, f"가짜 gcloud가 모르는 키: {unknown}"
-        return "\t".join(values[key] for key in keys) + "\n"
+        return json.dumps({"metadata": {"name": SERVICE}, "status": status}, indent=2) + "\n"
 
     def calls_of(self, *prefix: str) -> list[Call]:
         """명령의 단어가 `prefix`로 시작하는 호출."""

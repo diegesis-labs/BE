@@ -37,7 +37,15 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 4. 키마다 시크릿을 만들고(없으면), 값이 바뀌었으면 새 버전을 올리고, 런타임 서비스 계정에 읽기
    권한을 준다.
 5. 서비스와 Job에 같은 `--set-secrets` 목록을 건다. 마이그레이션도 설정 클래스로 값을 읽으므로
-   필수 값이 빠지면 실패하기 때문이다(compose.yaml의 `migrate`). 없으면 정해진 설정으로 만든다.
+   필수 값이 빠지면 실패하기 때문이다(compose.yaml의 `migrate`). 없으면 정해진 설정으로 만들고,
+   있으면 정해진 설정을 다시 건다. 설정을 정하는 곳이 이 스크립트 하나이므로, 상수를 고치고 다시
+   돌리면 운영에 반영된다.
+6. 서비스를 인증 없이 부를 수 있는 권한(`allUsers`의 `roles/run.invoker`)을 건다. `gcloud run deploy
+   --allow-unauthenticated`는 이 권한을 걸지 못해도 경고만 내고 0으로 끝나며, `services update`는
+   그 옵션을 받지 않는다. 그래서 만들 때와 갱신할 때 모두 따로 건다.
+7. 갱신한 서비스의 준비된 최신 리비전이 트래픽을 모두 받는지 확인한다. 사람이 반영을 되돌리려고
+   이전 리비전으로 트래픽을 옮겨 두었으면, 새 값을 건 리비전은 트래픽을 받지 않는다. 그때는 트래픽을
+   옮기지 않고, 트래픽을 최신 리비전으로 돌리는 명령을 알린 뒤 1로 끝난다.
 
 같은 명령을 다시 돌리면 끊긴 곳부터 이어서 끝까지 반영된다. 이미 있는 것은 만들지 않고, 값이 같은
 시크릿에는 새 버전을 올리지 않는다.
@@ -45,7 +53,8 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 ## 종료 코드
 
 - 0: 반영했다.
-- 1: gcloud 명령이 실패했다. 실패한 명령의 인자와 표준 오류를 보여 준다.
+- 1: gcloud 명령이 실패했다. 실패한 명령의 인자와 표준 오류를 보여 준다. 또는 시크릿과 Job까지
+  반영했지만 서비스의 새 리비전이 트래픽을 모두 받지 않는다(하는 일 7).
 - 2: `.env.prod`나 명령의 인자가 틀렸거나, 서비스나 Job이 없는데 `--image`가 없다. 아무것도 바꾸지
   않았다.
 
@@ -62,6 +71,7 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 """
 
 import argparse
+import json
 import re
 import shlex
 import subprocess
@@ -89,19 +99,24 @@ DEFAULT_ENV_FILE = Path(__file__).resolve().parent.parent / ".env.prod"
 
 SECRET_ACCESSOR_ROLE = "roles/secretmanager.secretAccessor"
 
-# 서비스를 만들 때의 설정(ADR-034). 프론트엔드의 호스팅이 /api 요청을 넘기므로 인증 없이 부를 수
-# 있게 둔다. 포트는 서버의 기본값(docs/CONFIGURATION.md 3.1절)과 같다.
+# 서비스의 설정(ADR-034). 만들 때와 갱신할 때 모두 건다. 포트는 서버의 기본값
+# (docs/CONFIGURATION.md 3.1절)과 같다.
 SERVICE_SETTINGS = (
     f"--service-account={RUNTIME_SERVICE_ACCOUNT}",
     "--port=8080",
-    "--allow-unauthenticated",
     "--min-instances=0",
     "--max-instances=3",
     "--cpu=1",
     "--memory=512Mi",
 )
-# Job을 만들 때의 설정. 명령은 compose의 `migrate`와 같다. 마이그레이션이 실패하면 다시 시도하지
-# 않고 실패로 끝나야, 배포 스크립트가 서비스를 바꾸지 않는다.
+# 프론트엔드의 호스팅이 /api 요청을 넘기므로 서비스는 인증 없이 부를 수 있게 둔다(ADR-034). 만들 때
+# `--allow-unauthenticated`를 주고, 만든 뒤와 갱신한 뒤에 같은 권한을 따로 건다(모듈 독스트링의 6).
+INVOKER_MEMBER = "allUsers"
+INVOKER_ROLE = "roles/run.invoker"
+# 갱신한 서비스의 상태를 읽을 때의 형식. 준비된 최신 리비전과 트래픽의 목록을 함께 읽는다.
+SERVICE_STATE_FORMAT = "--format=json"
+# Job의 설정. 만들 때와 갱신할 때 모두 건다. 명령은 compose의 `migrate`와 같다. 마이그레이션이
+# 실패하면 다시 시도하지 않고 실패로 끝나야, 배포 스크립트가 서비스를 바꾸지 않는다.
 JOB_SETTINGS = (
     f"--service-account={RUNTIME_SERVICE_ACCOUNT}",
     "--command=alembic",
@@ -207,6 +222,14 @@ def database_url_reasons(url: str) -> list[str]:
         host = parts.hostname
     except ValueError:
         return [*reasons, "주소로 읽을 수 없다"]
+    # 사용자 이름과 비밀번호 뒤의 @는 한 번이어야 한다. 비밀번호에 인코딩하지 않은 /, ?, #가 있으면
+    # 그 앞에서 주소의 호스트 부분이 끝나 @가 없어지고, @가 있으면 둘이 된다. 그러면 asyncpg와
+    # SQLAlchemy가 비밀번호의 조각을 포트나 호스트로 읽는다.
+    if parts.netloc.count("@") != 1:
+        reasons.append(
+            "사용자 이름과 비밀번호, 호스트를 나누지 못했다(@가 한 번이어야 한다). "
+            "비밀번호의 /, @, ?, #는 퍼센트 인코딩한다"
+        )
     query = parse_qs(parts.query, keep_blank_values=True)
     if query.get("ssl") != ["require"]:
         reasons.append("질의 문자열에 ssl=require가 있어야 한다")
@@ -356,6 +379,27 @@ def _add_version(runner: Runner, name: str, value: str) -> int:
     raise CommandError(args, "새 버전의 번호를 gcloud의 출력에서 찾지 못했다")
 
 
+def _traffic_problem(runner: Runner) -> str | None:
+    """서비스의 준비된 최신 리비전이 트래픽을 모두 받지 않으면 그 사정. 모두 받으면 None.
+
+    조회한 상태에는 시크릿의 값이 없다. 서비스의 설정에는 시크릿의 참조만 들어 있다.
+    """
+    result = _call(runner, _gcloud_run("services", "describe", SERVICE, SERVICE_STATE_FORMAT))
+    try:
+        status = json.loads(result.stdout).get("status", {})
+        ready = status.get("latestReadyRevisionName")
+        traffic = [
+            (str(target.get("revisionName")), int(target.get("percent", 0)))
+            for target in status.get("traffic", [])
+        ]
+    except ValueError, AttributeError, TypeError:
+        return "서비스의 상태(준비된 최신 리비전과 트래픽)를 읽지 못했다"
+    if ready and sum(percent for name, percent in traffic if name == ready) == 100:
+        return None
+    serving = ", ".join(f"{name} {percent}%" for name, percent in traffic if percent) or "없음"
+    return f"새 리비전({ready or '읽지 못함'})이 트래픽을 모두 받지 않는다(지금: {serving})"
+
+
 def _require_image(image: str | None) -> str:
     # 서비스나 Job이 없으면 시크릿을 바꾸기 전에 --image를 요구했으므로, 여기서는 언제나 있다.
     if image is None:
@@ -402,19 +446,44 @@ def sync(values: Mapping[str, str], image: str | None, runner: Runner) -> int:
         f"{key}={SECRET_PREFIX}{key}:{version}" for key, version in versions.items()
     )
     if has_service:
-        _call(runner, _gcloud_run("services", "update", SERVICE, set_secrets))
+        _call(runner, _gcloud_run("services", "update", SERVICE, *SERVICE_SETTINGS, set_secrets))
         service_action = "갱신"
     else:
         image_arg = f"--image={_require_image(image)}"
-        _call(runner, _gcloud_run("deploy", SERVICE, image_arg, *SERVICE_SETTINGS, set_secrets))
+        _call(
+            runner,
+            _gcloud_run(
+                "deploy",
+                SERVICE,
+                image_arg,
+                *SERVICE_SETTINGS,
+                "--allow-unauthenticated",
+                set_secrets,
+            ),
+        )
         service_action = "만듦"
+    member = f"--member={INVOKER_MEMBER}"
+    role = f"--role={INVOKER_ROLE}"
+    _call(runner, _gcloud_run("services", "add-iam-policy-binding", SERVICE, member, role))
+    traffic_problem = _traffic_problem(runner) if has_service else None
     if has_job:
-        _call(runner, _gcloud_run("jobs", "update", JOB, set_secrets))
+        _call(runner, _gcloud_run("jobs", "update", JOB, *JOB_SETTINGS, set_secrets))
         job_action = "갱신"
     else:
         image_arg = f"--image={_require_image(image)}"
         _call(runner, _gcloud_run("jobs", "create", JOB, image_arg, *JOB_SETTINGS, set_secrets))
         job_action = "만듦 (실행하지 않았다)"
+
+    if traffic_problem is not None:
+        print(
+            f"시크릿과 Job은 반영했지만, 서비스 {SERVICE}의 {traffic_problem}. 이전 리비전으로 "
+            "트래픽을 옮겨 둔 상태이면 서비스는 새 값으로 돌지 않는다. 되돌린 이유가 해결됐으면 "
+            f"`gcloud run services update-traffic {SERVICE} --to-latest --project={PROJECT} "
+            f"--region={REGION}`으로 트래픽을 최신 리비전으로 돌린다. 이 스크립트는 트래픽을 "
+            "옮기지 않는다.",
+            file=sys.stderr,
+        )
+        return 1
 
     print("반영했다.")
     print("시크릿:")

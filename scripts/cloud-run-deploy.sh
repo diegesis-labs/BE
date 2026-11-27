@@ -18,10 +18,14 @@
 #        바꾸지 않는다. 새 코드가 옛 스키마 위에서 돌면 안 되기 때문이다.
 #     4. 다시 main의 최신인지 확인한다. 마이그레이션을 기다리는 사이에 새 커밋이 합쳐졌으면 서비스를
 #        바꾸지 않고 끝난다. 그 커밋의 CI가 서비스를 바꾼다. 마이그레이션은 앞으로만 가므로
-#        되돌리지 않는다.
+#        되돌리지 않는다. 그리고 3의 실행이 반영할 이미지로 돌았는지 확인한다. 반영끼리는 서로를
+#        기다리지 않으므로, 다른 반영이 Job의 이미지를 바꾼 직후에 실행이 시작됐을 수 있다.
 #     5. 서비스의 이미지를 바꾼다.
-#     6. 서비스를 조회해 주소와 서비스가 쓰는 이미지를 읽고, 그 이미지가 반영한 이미지인지와
-#        <주소>/api/health가 {"status":"ok"}를 답하는지 확인한다.
+#     6. 서비스를 조회해 주소, 서비스가 쓰는 이미지, 트래픽을 읽는다. 그 이미지가 반영한 이미지인지,
+#        트래픽을 모두 받는 리비전이 있고 그 리비전이 반영한 이미지로 도는지, <주소>/api/health가
+#        {"status":"ok"}를 답하는지 확인한다. 사람이 반영을 되돌리려고 이전 리비전으로 트래픽을
+#        옮겨 두었으면 새 리비전은 트래픽을 받지 않는다. 그때는 트래픽을 옮기지 않고 실패로 끝내며,
+#        트래픽을 최신 리비전으로 돌리는 명령을 알린다.
 #     7. 반영한 이미지와 주소를 출력한다.
 #
 #   종료 코드:
@@ -52,6 +56,9 @@ readonly PROJECT REGION SERVICE JOB
 
 readonly HEALTH_BODY='{"status":"ok"}'
 readonly TAB=$'\t'
+# 조회 결과를 나눌 때 탭 대신 쓰는 구분자. 탭은 read가 공백으로 보아 빈 칸을 건너뛰지만, 이 문자는
+# 공백이 아니라서 빈 칸도 자리를 지킨다.
+readonly SEP=$'\x1f'
 
 usage() {
   echo "사용법: GITHUB_SHA=<40자리 16진수> GITHUB_REPOSITORY=<소유자>/<저장소> $0 docker.io/<이름>/<저장소>:sha-\$GITHUB_SHA" >&2
@@ -130,13 +137,22 @@ if ! gcloud_run run jobs update "$JOB" --image "$IMAGE"; then
 fi
 
 echo "마이그레이션 Job ${JOB}을 실행하고 끝나기를 기다린다."
-if ! gcloud_run run jobs execute "$JOB" --wait; then
+# --format은 출력만 정한다. 그 실행이 돈 이미지를 표준 출력에 찍게 한다.
+if ! executed_image="$(gcloud_run run jobs execute "$JOB" --wait \
+  --format 'value(spec.template.spec.containers[0].image)')"; then
   fail "마이그레이션(Job ${JOB}의 실행)이 실패했다. 새 코드가 옛 스키마 위에서 돌지 않도록 서비스를 바꾸지 않는다."
 fi
 
 # --- 4. 다시 최신인지 확인 --------------------------------------------------------------------
 
 ensure_latest "마이그레이션은 끝났으며 되돌리지 않는다. 서비스는 그 커밋의 CI가 바꾼다."
+
+# 여기까지 왔으면 이 커밋이 아직 최신이다. 그런데 실행이 다른 이미지로 돌았다면, 옛 커밋의 반영이
+# 이 반영의 Job 갱신과 실행 사이에 Job의 이미지를 바꾼 것이다. 그러면 이 커밋의 마이그레이션이
+# 돌았다고 볼 수 없다.
+if [ "$executed_image" != "$IMAGE" ]; then
+  fail "마이그레이션 실행이 반영할 이미지(${IMAGE})가 아니라 '${executed_image}'로 돌았다. 다른 반영과 겹친 것으로 보인다. 새 코드가 옛 스키마 위에서 돌지 않도록 서비스를 바꾸지 않는다. 이 커밋의 CI를 다시 돌린다."
+fi
 
 # --- 5. 서비스 --------------------------------------------------------------------------------
 
@@ -147,21 +163,36 @@ fi
 
 # --- 6. 확인 ----------------------------------------------------------------------------------
 
-# value() 형식은 값을 탭으로 나눠 한 줄에 찍는다. 앞의 값(주소)이 비어도 자리가 밀리지 않도록
-# read 대신 첫 탭을 기준으로 나눈다.
+# value() 형식은 값을 탭으로 나눠 한 줄에 찍는다. 빈 값이 있어도 자리가 밀리지 않도록 탭의 수를
+# 확인하고, 탭을 공백이 아닌 구분자로 바꿔 나눈다. 트래픽은 첫 대상만 본다. 첫 대상이 100%를 받으면
+# 다른 대상은 트래픽을 받지 않는다.
 if ! described="$(gcloud_run run services describe "$SERVICE" \
-  --format 'value(status.url,spec.template.spec.containers[0].image)')"; then
+  --format 'value(status.url,spec.template.spec.containers[0].image,status.traffic[0].revisionName,status.traffic[0].percent)')"; then
   fail "서비스 ${SERVICE}를 조회하지 못했다."
 fi
-case "$described" in
-  *"$TAB"*) ;;
-  *) fail "서비스 ${SERVICE}의 조회 결과에서 주소와 이미지를 읽지 못했다." ;;
-esac
-url="${described%%"$TAB"*}"
-served_image="${described#*"$TAB"}"
+tabs="${described//[^$TAB]/}"
+if [ "${#tabs}" -ne 3 ]; then
+  fail "서비스 ${SERVICE}의 조회 결과에서 주소, 이미지, 트래픽을 읽지 못했다."
+fi
+IFS="$SEP" read -r url served_image traffic_revision traffic_percent <<<"${described//$TAB/$SEP}"
 
 if [ "$served_image" != "$IMAGE" ]; then
   fail "서비스 ${SERVICE}가 쓰는 이미지(${served_image})가 반영한 이미지(${IMAGE})와 다르다."
+fi
+
+# 템플릿의 이미지가 맞아도, 사람이 이전 리비전으로 트래픽을 옮겨 두었으면 새 리비전은 트래픽을 받지
+# 않는다. 그래서 트래픽을 모두 받는 리비전이 반영한 이미지로 도는지를 본다. 트래픽은 옮기지 않는다.
+# CI는 이미지 말고 다른 설정을 바꾸지 않으며, 트래픽을 옮겨 둔 것은 사람의 판단이기 때문이다.
+restore="되돌린 이유가 해결됐으면 사람이 'gcloud run services update-traffic ${SERVICE} --to-latest --project ${PROJECT} --region ${REGION}'으로 트래픽을 최신 리비전으로 돌린다. 이 스크립트는 트래픽을 옮기지 않는다."
+if [ -z "$traffic_revision" ] || [ "$traffic_percent" != "100" ]; then
+  fail "서비스 ${SERVICE}에 트래픽을 모두 받는 리비전이 없다(트래픽의 첫 대상: ${traffic_revision:-읽지 못함}, ${traffic_percent:-?}%). 새 코드가 서빙되는지 알 수 없다. ${restore}"
+fi
+if ! serving_image="$(gcloud_run run revisions describe "$traffic_revision" \
+  --format 'value(spec.containers[0].image)')"; then
+  fail "트래픽을 받는 리비전 ${traffic_revision}을 조회하지 못했다."
+fi
+if [ "$serving_image" != "$IMAGE" ]; then
+  fail "서비스 ${SERVICE}의 트래픽을 모두 받는 리비전 ${traffic_revision}이 반영한 이미지(${IMAGE})가 아니라 '${serving_image}'로 돈다. 이전 리비전으로 트래픽을 옮겨 둔 상태이면 새 코드가 서빙되지 않는다. ${restore}"
 fi
 case "$url" in
   https://?*) ;;

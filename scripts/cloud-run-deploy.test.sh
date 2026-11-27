@@ -78,6 +78,8 @@ JOB_IMAGE_FILE="$STATE/job-image"
 #                          있으면 그 값), 준비된 최신 리비전은 READY_REVISION(없으면
 #                          diegesis-be-00002-new), 트래픽의 첫 대상은 TRAFFIC_REVISION(없으면 준비된
 #                          최신 리비전)과 TRAFFIC_PERCENT(없으면 100)다.
+#   run revisions describe — 준비된 최신 리비전은 서비스가 쓰는 이미지로, 다른 리비전은
+#                          OTHER_REVISION_IMAGE로 돈다고 답한다.
 cat >"$STUB_BIN/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GCLOUD_LOG"
@@ -116,6 +118,18 @@ service_key() {
     *) return 1 ;;
   esac
 }
+revision_key() { # revision_key <리비전> <키>
+  case "$2" in
+    "spec.containers[0].image")
+      if [ "$1" = "$(ready_revision)" ]; then
+        printf '%s' "$(cat "$SERVICE_IMAGE_FILE")"
+      else
+        printf '%s' "$OTHER_REVISION_IMAGE"
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+}
 execution_key() {
   case "$1" in
     "spec.template.spec.containers[0].image") printf '%s' "${EXECUTION_IMAGE-$(cat "$JOB_IMAGE_FILE")}" ;;
@@ -146,6 +160,11 @@ case "${1:-} ${2:-} ${3:-}" in
     ;;
   "run services describe")
     print_value service_key "$format"
+    ;;
+  "run revisions describe")
+    revision="$4"
+    this_revision_key() { revision_key "$revision" "$1"; }
+    print_value this_revision_key "$format"
     ;;
 esac
 exit 0
@@ -197,7 +216,7 @@ run() {
   local envs=(PATH="$STUB_BIN:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" FAKE_URL="${FAKE_URL-$URL}"
     GCLOUD_LOG="$GCLOUD_LOG" GIT_LOG="$GIT_LOG" CURL_LOG="$CURL_LOG"
     MAIN_HEAD_FILE="$MAIN_HEAD_FILE" SERVICE_IMAGE_FILE="$SERVICE_IMAGE_FILE"
-    JOB_IMAGE_FILE="$JOB_IMAGE_FILE")
+    JOB_IMAGE_FILE="$JOB_IMAGE_FILE" OTHER_REVISION_IMAGE="$OLD_IMAGE")
   [ -n "${G_SHA+x}" ] && envs+=(GITHUB_SHA="$G_SHA")
   [ -n "${G_REPO+x}" ] && envs+=(GITHUB_REPOSITORY="$G_REPO")
   OUT=$(env -u GITHUB_SHA -u GITHUB_REPOSITORY "${envs[@]}" bash "$DEPLOY" "$@" 2>"$TMP/err")
@@ -233,7 +252,7 @@ check "가짜 curl이 먼저 잡힌다" "$STUB_BIN/curl" "$(PATH="$STUB_BIN:$PAT
 echo "TC-2.3.1 정상 — 마이그레이션 뒤에 서비스를 바꾼다"
 run "$IMAGE"
 check "종료 코드 0" 0 "$RC"
-check "gcloud를 네 번 부른다" 4 "$(count "$GCLOUD_LOG")"
+check "gcloud를 다섯 번 부른다" 5 "$(count "$GCLOUD_LOG")"
 contains "1: Job의 이미지를 바꾼다" "run jobs update diegesis-be-migrate " "$(nth_gcloud 1)"
 has_option "1: Job에 반영할 이미지를 준다" "$(nth_gcloud 1)" --image "$IMAGE"
 contains "2: Job을 실행한다" "run jobs execute diegesis-be-migrate " "$(nth_gcloud 2)"
@@ -244,10 +263,11 @@ has_option "3: 서비스에 반영할 이미지를 준다" "$(nth_gcloud 3)" --i
 contains "4: 서비스를 조회한다" "run services describe diegesis-be " "$(nth_gcloud 4)"
 contains "4: 서비스의 주소를 읽는다" "status.url" "$(nth_gcloud 4)"
 contains "4: 서비스가 쓰는 이미지를 읽는다" "spec.template.spec.containers[0].image" "$(nth_gcloud 4)"
-contains "4: 준비된 최신 리비전을 읽는다" "status.latestReadyRevisionName" "$(nth_gcloud 4)"
 contains "4: 트래픽을 받는 리비전을 읽는다" "status.traffic[0].revisionName" "$(nth_gcloud 4)"
 contains "4: 그 리비전이 받는 트래픽의 비율을 읽는다" "status.traffic[0].percent" "$(nth_gcloud 4)"
-for i in 1 2 3 4; do
+contains "5: 트래픽을 받는 리비전을 조회한다" "run revisions describe diegesis-be-00002-new " "$(nth_gcloud 5)"
+contains "5: 그 리비전이 도는 이미지를 읽는다" "spec.containers[0].image" "$(nth_gcloud 5)"
+for i in 1 2 3 4 5; do
   has_option "$i: 프로젝트는 diegesis-front" "$(nth_gcloud "$i")" --project diegesis-front
   has_option "$i: 리전은 asia-southeast1" "$(nth_gcloud "$i")" --region asia-southeast1
   contains "$i: 묻지 않고 실행한다(--quiet)" " --quiet " " $(nth_gcloud "$i") "
@@ -354,8 +374,9 @@ TRAFFIC_PERCENT=50 run "$IMAGE"
 check "새 리비전이 트래픽의 일부만 받으면 1" 1 "$RC"
 TRAFFIC_PERCENT="" run "$IMAGE"
 check "트래픽을 읽지 못하면 1" 1 "$RC"
-READY_REVISION="" run "$IMAGE"
-check "준비된 최신 리비전을 읽지 못하면 1" 1 "$RC"
+TRAFFIC_REVISION="" run "$IMAGE"
+check "트래픽을 받는 리비전을 읽지 못하면 1" 1 "$RC"
+check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
 
 echo "TC-2.3.5 입력이 틀리면 아무것도 부르지 않는다"
 rejected() { # rejected <설명> <표준 오류에 있어야 할 문구> — 직전의 run이 입력을 거절했는지
