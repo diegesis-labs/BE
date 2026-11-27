@@ -37,7 +37,10 @@
     {
       "step": 4,
       "name": "deploy-workflow",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-11-27T13:13:03+0900",
+      "summary": "`.github/workflows/ci.yml`에 `deploy` job을 더했다. `needs: [image]`, job 수준의 `if`로 main의 push에서만 돌고, 권한은 이 job에만 `contents: read`·`id-token: write`를 둔다. step은 checkout(persist-credentials: false) → GCP 등록 확인(env로 받은 GCP_WORKLOAD_IDENTITY_PROVIDER·GCP_DEPLOY_SERVICE_ACCOUNT가 비면 두 이름과 README의 운영 절차를 알리고 1) → `google-github-actions/auth@v3`(workload_identity_provider·service_account를 vars로, 키 없음) → `setup-gcloud@v3` → `scripts/cloud-run-deploy.sh \"docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}\"`(DOCKERHUB_IMAGE는 step의 env)이며, concurrency와 step의 if는 더하지 않았고 머리 주석을 지금의 규칙으로 고쳤다. `tests/infra/test_workflow.py`는 ALLOWED_VARS·리터럴 금지 목록에 두 variable을 더하고, 권한 테스트가 deploy만 정확히 그 권한을 갖게 하며, PR step 판단을 job 수준의 if까지 보는 `runs_only_on_main_push`로 바꾸고, TC-2.3.6(needs·if, auth가 deploy에만 하나·입력 둘·credentials_json 없음·checkout 뒤, 등록 확인을 bash로 돌려 빈 값 셋은 실패·둘 다 있으면 통과, 반영 step이 마지막·run 한 줄·인자·env, 반영 스크립트가 run에 한 번, deploy에 latest 없음, prod_env.py와 cloud-run-deploy.sh의 PROJECT·REGION·SERVICE·JOB 대조)을 더했다(43개, 반증 조건 넷 모두 빨강 확인)",
+      "completed_at": "2026-11-27T13:19:36+0900"
     },
     {
       "step": 5,

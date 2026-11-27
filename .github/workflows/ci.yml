@@ -1,5 +1,5 @@
-# 검사, compose 스모크, 컨테이너 이미지의 빌드와 Docker Hub push. 흐름과 GitHub에 등록하는 값의
-# 이름은 docs/INFRA.md 3.7절에 있다. tests/infra/test_workflow.py가 아래 규칙을 확인한다.
+# 검사, compose 스모크, 컨테이너 이미지의 빌드와 Docker Hub push, Cloud Run 반영. 흐름과 GitHub에
+# 등록하는 값의 이름은 docs/INFRA.md 3.7절에 있다. tests/infra/test_workflow.py가 아래 규칙을 확인한다.
 #
 # - main을 향한 PR과 main의 push에서만 돈다(docs/DECISIONS.md의 D-36). pull_request_target을 쓰지
 #   않는다. 그 트리거는 PR의 코드를 secrets가 있는 맥락에서 돌린다.
@@ -10,7 +10,13 @@
 # - Docker Hub의 사용자 이름, 토큰, 이미지 이름은 secrets와 variable에서만 읽는다. 저장소가 공개라서
 #   이 값을 파일에 적지 않는다(D-37). 이미지는 linux/amd64 하나만 올린다(D-37).
 # - continue-on-error를 쓰지 않는다. 실패한 검사가 초록으로 보이기 때문이다.
-# - 배포 환경에 새 이미지를 반영하는 단계는 배포할 곳이 정해진 뒤에 더한다(docs/INFRA.md 3.7절).
+# - deploy job은 main의 push에서 image job 뒤에 돌며, scripts/cloud-run-deploy.sh를 한 번 불러 Cloud
+#   Run의 마이그레이션 Job과 서비스의 이미지만 바꾼다. 다른 설정은 scripts/prod_env.py 한 곳에서
+#   정한다(docs/ADR.md의 ADR-034). 이미지는 그 커밋의 sha- 태그로 반영하고 latest를 쓰지 않는다.
+#   거의 동시에 두 번 합쳐지면 latest가 옛 커밋을 가리킬 수 있기 때문이다(docs/INFRA.md 3.7절).
+# - 권한 id-token: write는 deploy job에만 둔다. 이 권한이 있는 job은 GCP의 배포 권한을 얻을 수 있다.
+#   GCP에는 서비스 계정의 키 없이 Workload Identity Federation으로 인증한다. 공개 레포의 CI에 오래
+#   쓰는 자격 증명을 두지 않기 위해서다(ADR-034).
 
 name: CI
 
@@ -108,3 +114,50 @@ jobs:
           tags: |
             ${{ vars.DOCKERHUB_IMAGE }}:latest
             ${{ vars.DOCKERHUB_IMAGE }}:sha-${{ github.sha }}
+
+  # main의 push에서 올린 이미지를 Cloud Run에 반영한다(docs/ADR.md의 ADR-034). 조건은 job 수준에만
+  # 둔다. step에 조건을 달면 job은 초록인데 반영은 건너뛸 수 있기 때문이다. 이 job에 고정된
+  # concurrency 그룹을 두지 않는다. main의 push를 취소하지 않으며(ADR-014), 옛 커밋이 새 커밋을
+  # 덮어쓰지 않게 하는 일은 반영 스크립트가 반영 직전에 main의 최신인지 확인해서 한다.
+  deploy:
+    needs: [image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # 반영 스크립트를 쓰려고 받는다. auth가 작업 폴더에 만드는 자격 증명 파일을 지우지 않도록
+      # 인증보다 먼저 받는다.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # variable이 비어 있으면 auth가 알아보기 어려운 오류로 끝나므로, 인증하기 전에 무엇을
+      # 등록해야 하는지 알리고 멈춘다.
+      - name: GCP 등록 확인
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$GCP_WORKLOAD_IDENTITY_PROVIDER" ] || [ -z "$GCP_DEPLOY_SERVICE_ACCOUNT" ]; then
+            echo "::error::Actions variable GCP_WORKLOAD_IDENTITY_PROVIDER나 GCP_DEPLOY_SERVICE_ACCOUNT가 비어 있어서 Cloud Run에 반영할 수 없다."
+            echo "레포의 Settings > Secrets and variables > Actions에서 아래 둘을 등록한 뒤 이 실행을 다시 돌려라. 값을 얻는 절차는 README의 운영 절차에 있다."
+            echo "  variable GCP_WORKLOAD_IDENTITY_PROVIDER  Workload Identity Federation 공급자의 전체 이름(projects/<프로젝트 번호>/locations/global/workloadIdentityPools/<풀>/providers/<공급자>)"
+            echo "  variable GCP_DEPLOY_SERVICE_ACCOUNT      배포용 서비스 계정의 이메일(be-deploy@<프로젝트 ID>.iam.gserviceaccount.com)"
+            exit 1
+          fi
+
+      # 서비스 계정의 키 없이, 이 실행의 OIDC 토큰으로 배포용 서비스 계정이 된다.
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      # GITHUB_SHA와 GITHUB_REPOSITORY는 Actions가 넣어 주는 기본 환경변수를 그대로 쓴다.
+      - name: Cloud Run 반영
+        env:
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+        run: scripts/cloud-run-deploy.sh "docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}"
