@@ -610,6 +610,14 @@ LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 # 로컬의 값이 든 파일. compose에 `--env-file .env.local`로 넘겨 `${...}`를 채우는 파일이며,
 # compose.yaml과 같은 폴더(레포 최상위)에 있다(ADR-034).
 DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env.local"
+# 운영 모드가 기본으로 읽는 파일. 운영의 값의 원본이며 레포 최상위에 있다(ADR-034, ADR-035).
+PROD_DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env.prod"
+
+# 운영 모드의 고치는 방법에 쓰는 이름. 이 파일은 scripts/prod_env.py를 import하지 않으므로(그
+# 파일은 app/을 import한다) 서비스의 이름을 따로 적고, 같은 값인지는 테스트가 확인한다.
+PROD_SERVICE = "diegesis-be"
+PROD_ENV_SYNC = "uv run python -m scripts.prod_env"
+NEON_SQL_EDITOR = "Neon 콘솔의 SQL Editor"
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1
@@ -626,11 +634,34 @@ PSQL = "docker compose exec db psql -U diegesis -d diegesis"
 
 @dataclass(frozen=True)
 class CheckSettings:
-    """점검이 쓰는 주소. compose와 같은 방법으로 정한다(resolve_settings)."""
+    """점검이 쓰는 값.
 
+    로컬 모드는 resolve_settings가, 운영 모드는 resolve_prod_settings가 정한다.
+    """
+
+    # 대역 서버가 받을 주소. 서버의 FRONTEND_URL과 같아야 한다.
     frontend_url: str
-    api_port: int
-    db_port: int
+    backend_url: str
+    # 운영의 주소에는 데이터베이스의 사용자 이름과 비밀번호가 들어 있으므로 repr에 넣지 않는다.
+    database_url: str = field(repr=False)
+    # 사람에게 보여 줄 데이터베이스의 이름. 로컬은 `localhost:포트`, 운영은 호스트 이름만이다.
+    database_label: str
+    # 서버의 로그인 상태의 수명(LOGIN_SESSION_TTL_HOURS). 로그인 후의 expires_at을 이것으로 본다.
+    session_ttl: timedelta
+    # 운영 모드인가. 두 쿠키의 Secure의 판정과 고치는 방법의 안내가 이것으로 갈린다.
+    prod: bool
+
+    @classmethod
+    def local(cls, frontend_url: str, api_port: int, db_port: int) -> Self:
+        """compose로 띄운 서버와 데이터베이스를 보는 로컬 모드의 설정."""
+        return cls(
+            frontend_url=frontend_url,
+            backend_url=f"http://localhost:{api_port}",
+            database_url=f"postgresql://{DB_LOGIN}@localhost:{db_port}/{DB_NAME}",
+            database_label=f"localhost:{db_port}",
+            session_ttl=LOGIN_SESSION_TTL,
+            prod=False,
+        )
 
     @property
     def frontend_host(self) -> str:
@@ -641,12 +672,15 @@ class CheckSettings:
         return urlsplit(self.frontend_url).port or 80
 
     @property
-    def backend_url(self) -> str:
-        return f"http://localhost:{self.api_port}"
+    def api_port(self) -> int:
+        """백엔드의 주소의 포트."""
+        parts = urlsplit(self.backend_url)
+        return parts.port or (443 if parts.scheme == "https" else 80)
 
     @property
-    def database_url(self) -> str:
-        return f"postgresql://{DB_LOGIN}@localhost:{self.db_port}/{DB_NAME}"
+    def db_port(self) -> int:
+        """데이터베이스의 주소의 포트."""
+        return urlsplit(self.database_url).port or DEFAULT_DB_PORT
 
 
 def parse_dotenv(text: str) -> dict[str, str]:
@@ -713,17 +747,32 @@ def resolve_settings(environ: Mapping[str, str], dotenv: Mapping[str, str]) -> C
             "로컬 점검의 FRONTEND_URL은 http://localhost:포트나 http://127.0.0.1:포트 꼴이어야 "
             f"한다: {frontend_url!r}"
         )
-    return CheckSettings(
+    return CheckSettings.local(
         frontend_url=frontend_url,
         api_port=_port("API_PORT", _compose_value("API_PORT", environ, dotenv, "8080")),
         db_port=_port("DB_PORT", _compose_value("DB_PORT", environ, dotenv, "5432")),
     )
 
 
+def resolve_prod_settings(dotenv: Mapping[str, str], *, backend_url: str) -> CheckSettings:
+    """운영 모드의 설정. `--env-file`의 값(dotenv)과 `--backend-url`만 본다."""
+    raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class ProdArgs:
+    """운영 모드(`--prod`)의 두 값."""
+
+    env_file: Path
+    backend_url: str
+
+
 @dataclass(frozen=True)
 class Args:
     allowed_email: str
     denied_email: str
+    # 운영 모드이면 그 두 값, 로컬 모드이면 None.
+    prod: ProdArgs | None = None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -788,7 +837,9 @@ class PreflightProblem:
     fix: str  # 고치는 방법
 
 
-def health_problems(status: int | None, *, backend_url: str) -> list[PreflightProblem]:
+def health_problems(
+    status: int | None, *, backend_url: str, prod: bool = False
+) -> list[PreflightProblem]:
     """백엔드의 `GET /api/health`가 200인지. status가 None이면 닿지 못한 것이다."""
     if status == 200:
         return []
@@ -805,7 +856,7 @@ def health_problems(status: int | None, *, backend_url: str) -> list[PreflightPr
 
 
 def login_redirect_problems(
-    status: int | None, location: str | None, *, frontend_url: str
+    status: int | None, location: str | None, *, frontend_url: str, prod: bool = False
 ) -> list[PreflightProblem]:
     """`GET /api/auth/google/login`의 Location에서 redirect_uri와 client_id를 확인한다.
 
@@ -1370,6 +1421,11 @@ class BrowserWatch:
             sent=sent,
         )
 
+    @property
+    def login_state_cookie(self) -> SetCookie | None:
+        """이 점검에서 로그인 시작의 응답이 diegesis_oauth_state를 심은 Set-Cookie."""
+        return None
+
     def take_problems(self) -> list[str]:
         """지난 시점 뒤로 본 쿠키의 어긋남. 돌려준 것은 비운다."""
         problems = [mismatch.text() for mismatch in self._problems.values()]
@@ -1482,7 +1538,15 @@ def judge_allowed_before_login(now: Snapshot, *, email: str) -> list[str]:
 
 
 def judge_allowed_after_login(
-    now: Snapshot, *, before: Snapshot, email: str, login_at: datetime, frontend_url: str
+    now: Snapshot,
+    *,
+    before: Snapshot,
+    email: str,
+    login_at: datetime,
+    frontend_url: str,
+    prod: bool = False,
+    session_ttl: timedelta = LOGIN_SESSION_TTL,
+    state_cookie: SetCookie | None = None,
 ) -> list[str]:
     """점검 1의 로그인 후."""
     mismatches = _unchanged(

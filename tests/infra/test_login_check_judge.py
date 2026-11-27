@@ -645,7 +645,7 @@ class TestSettings:
 
     def test_defaults_are_compose_defaults(self) -> None:
         settings = resolve_settings({}, {})
-        assert settings == CheckSettings(
+        assert settings == CheckSettings.local(
             frontend_url=DEFAULT_FRONTEND_URL, api_port=8080, db_port=5432
         )
         assert settings.backend_url == "http://localhost:8080"
@@ -654,7 +654,9 @@ class TestSettings:
 
     def test_dotenv_when_no_environment(self) -> None:
         dotenv = {"FRONTEND_URL": "http://127.0.0.1:3000", "API_PORT": "8081", "DB_PORT": "5433"}
-        assert resolve_settings({}, dotenv) == CheckSettings("http://127.0.0.1:3000", 8081, 5433)
+        assert resolve_settings({}, dotenv) == CheckSettings.local(
+            "http://127.0.0.1:3000", 8081, 5433
+        )
 
     def test_environment_wins_over_dotenv(self) -> None:
         environ = {"API_PORT": "9000"}

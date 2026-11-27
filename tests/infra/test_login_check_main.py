@@ -56,7 +56,7 @@ API_PORT = 18080
 DB_PORT = 15432
 BACKEND = f"http://localhost:{API_PORT}"
 DATABASE = f"postgresql://diegesis:diegesis@localhost:{DB_PORT}/diegesis"
-SETTINGS = CheckSettings(frontend_url=FRONTEND, api_port=API_PORT, db_port=DB_PORT)
+SETTINGS = CheckSettings.local(frontend_url=FRONTEND, api_port=API_PORT, db_port=DB_PORT)
 
 PREFLIGHT_HEADER = "점검을 시작하기 전의 확인에서 어긋난 것이 있어, 점검을 시작하지 않고 끝낸다."
 

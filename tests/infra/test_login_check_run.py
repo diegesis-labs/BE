@@ -100,7 +100,7 @@ ARGV = ["--allowed-email", A, "--denied-email", B]
 FRONTEND = "http://localhost:5199"
 API_PORT = 18080
 DB_PORT = 15432
-SETTINGS = CheckSettings(frontend_url=FRONTEND, api_port=API_PORT, db_port=DB_PORT)
+SETTINGS = CheckSettings.local(frontend_url=FRONTEND, api_port=API_PORT, db_port=DB_PORT)
 
 # 가짜 시계. 대역 서버가 요청을 기록한 시각과 서버가 행을 만든 시각이 여기서 나온다. 지금과 멀리
 # 떨어진 고정된 시각에서 시작한다. 사람이 안내 하나를 따르는 데 STEP_GAP이 걸리고, 브라우저가 요청
@@ -1107,7 +1107,7 @@ def http_world(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[HttpWorld, Che
         target=backend.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
     )
     thread.start()
-    settings = CheckSettings(
+    settings = CheckSettings.local(
         frontend_url=world.frontend, api_port=backend.server_port, db_port=DB_PORT
     )
 
