@@ -29,7 +29,10 @@
     {
       "step": 3,
       "name": "deploy-script",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-11-27T13:01:08+0900",
+      "summary": "`scripts/cloud-run-deploy.sh`를 만들었다. `GITHUB_SHA=<40자리> GITHUB_REPOSITORY=<소유자>/<저장소> scripts/cloud-run-deploy.sh docker.io/<이름>/<저장소>:sha-$GITHUB_SHA`로 입력(인자 하나, 소문자 40자리 sha, 소유자/저장소, 이 커밋의 sha- 태그만; latest·다른 커밋은 2)을 확인하고, `git ls-remote …refs/heads/main`으로 최신인지 본 뒤(낡았으면 이유를 찍고 0, 조회 실패·빈 결과는 1) Job 이미지 갱신 → `jobs execute --wait`(실패하면 서비스를 바꾸지 않고 1) → 다시 최신 확인(낡았으면 0) → 서비스 이미지 갱신 → `services describe`로 status.url과 containers[0].image를 읽어 이미지가 다르면 1, `<주소>/api/health`(curl 시간 제한·재시도)가 `{\"status\":\"ok\"}`가 아니면 1로 끝난다. 모든 gcloud에 --project·--region·--quiet를 붙이고 갱신에는 --image만 넘기며, 상수 PROJECT·REGION·SERVICE·JOB을 prod_env.py와 같은 값으로 `NAME=\"값\"` 한 줄씩 둔다. `scripts/cloud-run-deploy.test.sh`가 PATH의 가짜 gcloud·git·curl로 TC-2.3.1~2.3.5와 조회 실패를 확인하고(145개), `test_shell_tests_are_collected`에 더했다",
+      "completed_at": "2026-11-27T13:10:15+0900"
     },
     {
       "step": 4,
