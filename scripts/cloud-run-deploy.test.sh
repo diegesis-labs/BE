@@ -13,7 +13,8 @@ set -u
 # 변수를 쓰지 않지만, 다른 셸 테스트와 같이 물려받은 것을 지우고 시작한다.
 unset HARNESS_RUN HARNESS_REVIEW HARNESS_FIX HARNESS_MODEL HARNESS_MAX_REVIEW_ROUNDS HARNESS_CHECK_CMD
 # 가짜 명령을 조종하는 변수다. 바깥에서 흘러든 값이 경우를 바꾸지 않게 지운다.
-unset JOB_UPDATE_FAIL EXECUTE_FAIL MAIN_AFTER_EXECUTE DESCRIBED_IMAGE CURL_FAIL CURL_BODY
+unset JOB_UPDATE_FAIL EXECUTE_FAIL EXECUTION_IMAGE MAIN_AFTER_EXECUTE DESCRIBED_IMAGE READY_REVISION \
+  TRAFFIC_REVISION TRAFFIC_PERCENT CURL_FAIL CURL_BODY
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="$SCRIPT_DIR/cloud-run-deploy.sh"
@@ -63,23 +64,73 @@ GIT_LOG="$STATE/git.log"
 CURL_LOG="$STATE/curl.log"
 MAIN_HEAD_FILE="$STATE/main-head"
 SERVICE_IMAGE_FILE="$STATE/service-image"
+JOB_IMAGE_FILE="$STATE/job-image"
 
-# 가짜 gcloud. 받은 인자를 호출마다 한 줄로 기록한다.
-#   run jobs update      — JOB_UPDATE_FAIL=1이면 실패한다.
+# 가짜 gcloud. 받은 인자를 호출마다 한 줄로 기록한다. --format 'value(키,...)'를 받으면 gcloud처럼
+# 키마다의 값을 탭으로 이어 한 줄에 답하며, 모르는 키를 받으면 실패한다.
+#   run jobs update      — --image의 값을 Job의 이미지로 기억한다. JOB_UPDATE_FAIL=1이면 실패한다.
 #   run jobs execute     — MAIN_AFTER_EXECUTE가 있으면 main의 최신을 그 값으로 바꾼다(실행을 기다리는
-#                          사이에 새 커밋이 합쳐진 경우). EXECUTE_FAIL=1이면 실패한다.
+#                          사이에 새 커밋이 합쳐진 경우). EXECUTE_FAIL=1이면 실패한다. 실행의 이미지는
+#                          Job의 이미지이며, EXECUTION_IMAGE가 있으면 그 값이다(다른 반영이 그 사이에
+#                          Job의 이미지를 바꾼 경우).
 #   run services update  — --image의 값을 서비스가 쓰는 이미지로 기억한다.
-#   run services describe — 주소와 서비스가 쓰는 이미지를 탭으로 나눠 답한다. DESCRIBED_IMAGE가
-#                          있으면 그 이미지를 답한다. FAKE_URL이 주소다.
+#   run services describe — 주소는 FAKE_URL, 템플릿의 이미지는 서비스가 쓰는 이미지(DESCRIBED_IMAGE가
+#                          있으면 그 값), 준비된 최신 리비전은 READY_REVISION(없으면
+#                          diegesis-be-00002-new), 트래픽의 첫 대상은 TRAFFIC_REVISION(없으면 준비된
+#                          최신 리비전)과 TRAFFIC_PERCENT(없으면 100)다.
 cat >"$STUB_BIN/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GCLOUD_LOG"
+option() { # option <이름> <인자...> — "--이름 값"이나 "--이름=값"의 값
+  local name="$1" prev="" a value=""
+  shift
+  for a in "$@"; do
+    [ "$prev" = "--$name" ] && value="$a"
+    case "$a" in "--$name="*) value="${a#--"$name"=}" ;; esac
+    prev="$a"
+  done
+  printf '%s' "$value"
+}
+print_value() { # print_value <키를 값으로 바꾸는 함수> <형식>
+  local keys="${2#value(}" out="" sep="" key value
+  keys="${keys%)}"
+  local IFS=','
+  for key in $keys; do
+    if ! value="$("$1" "$key")"; then
+      echo "가짜 gcloud가 모르는 키: $key" >&2
+      exit 3
+    fi
+    out="$out$sep$value"
+    sep=$'\t'
+  done
+  printf '%s\n' "$out"
+}
+ready_revision() { printf '%s' "${READY_REVISION-diegesis-be-00002-new}"; }
+service_key() {
+  case "$1" in
+    "status.url") printf '%s' "$FAKE_URL" ;;
+    "spec.template.spec.containers[0].image") printf '%s' "${DESCRIBED_IMAGE:-$(cat "$SERVICE_IMAGE_FILE")}" ;;
+    "status.latestReadyRevisionName") ready_revision ;;
+    "status.traffic[0].revisionName") printf '%s' "${TRAFFIC_REVISION-$(ready_revision)}" ;;
+    "status.traffic[0].percent") printf '%s' "${TRAFFIC_PERCENT-100}" ;;
+    *) return 1 ;;
+  esac
+}
+execution_key() {
+  case "$1" in
+    "spec.template.spec.containers[0].image") printf '%s' "${EXECUTION_IMAGE-$(cat "$JOB_IMAGE_FILE")}" ;;
+    *) return 1 ;;
+  esac
+}
+format="$(option format "$@")"
 case "${1:-} ${2:-} ${3:-}" in
   "run jobs update")
     if [ "${JOB_UPDATE_FAIL:-}" = "1" ]; then
       echo "ERROR: (gcloud.run.jobs.update) PERMISSION_DENIED" >&2
       exit 1
     fi
+    image="$(option image "$@")"
+    [ -n "$image" ] && printf '%s\n' "$image" >"$JOB_IMAGE_FILE"
     ;;
   "run jobs execute")
     [ -n "${MAIN_AFTER_EXECUTE:-}" ] && printf '%s\n' "$MAIN_AFTER_EXECUTE" >"$MAIN_HEAD_FILE"
@@ -87,17 +138,14 @@ case "${1:-} ${2:-} ${3:-}" in
       echo "ERROR: execution diegesis-be-migrate-xyz failed" >&2
       exit 1
     fi
+    [ -n "$format" ] && print_value execution_key "$format"
     ;;
   "run services update")
-    prev=""
-    for a in "$@"; do
-      [ "$prev" = "--image" ] && printf '%s\n' "$a" >"$SERVICE_IMAGE_FILE"
-      case "$a" in --image=*) printf '%s\n' "${a#--image=}" >"$SERVICE_IMAGE_FILE" ;; esac
-      prev="$a"
-    done
+    image="$(option image "$@")"
+    [ -n "$image" ] && printf '%s\n' "$image" >"$SERVICE_IMAGE_FILE"
     ;;
   "run services describe")
-    printf '%s\t%s\n' "$FAKE_URL" "${DESCRIBED_IMAGE:-$(cat "$SERVICE_IMAGE_FILE")}"
+    print_value service_key "$format"
     ;;
 esac
 exit 0
@@ -145,9 +193,11 @@ run() {
   rm -f "$GCLOUD_LOG" "$GIT_LOG" "$CURL_LOG"
   printf '%s\n' "${MAIN_HEAD-$SHA}" >"$MAIN_HEAD_FILE"
   printf '%s\n' "$OLD_IMAGE" >"$SERVICE_IMAGE_FILE"
+  printf '%s\n' "$OLD_IMAGE" >"$JOB_IMAGE_FILE"
   local envs=(PATH="$STUB_BIN:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" FAKE_URL="${FAKE_URL-$URL}"
     GCLOUD_LOG="$GCLOUD_LOG" GIT_LOG="$GIT_LOG" CURL_LOG="$CURL_LOG"
-    MAIN_HEAD_FILE="$MAIN_HEAD_FILE" SERVICE_IMAGE_FILE="$SERVICE_IMAGE_FILE")
+    MAIN_HEAD_FILE="$MAIN_HEAD_FILE" SERVICE_IMAGE_FILE="$SERVICE_IMAGE_FILE"
+    JOB_IMAGE_FILE="$JOB_IMAGE_FILE")
   [ -n "${G_SHA+x}" ] && envs+=(GITHUB_SHA="$G_SHA")
   [ -n "${G_REPO+x}" ] && envs+=(GITHUB_REPOSITORY="$G_REPO")
   OUT=$(env -u GITHUB_SHA -u GITHUB_REPOSITORY "${envs[@]}" bash "$DEPLOY" "$@" 2>"$TMP/err")
@@ -188,18 +238,22 @@ contains "1: Job의 이미지를 바꾼다" "run jobs update diegesis-be-migrate
 has_option "1: Job에 반영할 이미지를 준다" "$(nth_gcloud 1)" --image "$IMAGE"
 contains "2: Job을 실행한다" "run jobs execute diegesis-be-migrate " "$(nth_gcloud 2)"
 contains "2: Job이 끝나기를 기다린다" " --wait" " $(nth_gcloud 2) "
+contains "2: 그 실행이 돈 이미지를 읽는다" "spec.template.spec.containers[0].image" "$(nth_gcloud 2)"
 contains "3: 서비스의 이미지를 바꾼다" "run services update diegesis-be " "$(nth_gcloud 3)"
 has_option "3: 서비스에 반영할 이미지를 준다" "$(nth_gcloud 3)" --image "$IMAGE"
 contains "4: 서비스를 조회한다" "run services describe diegesis-be " "$(nth_gcloud 4)"
 contains "4: 서비스의 주소를 읽는다" "status.url" "$(nth_gcloud 4)"
 contains "4: 서비스가 쓰는 이미지를 읽는다" "spec.template.spec.containers[0].image" "$(nth_gcloud 4)"
+contains "4: 준비된 최신 리비전을 읽는다" "status.latestReadyRevisionName" "$(nth_gcloud 4)"
+contains "4: 트래픽을 받는 리비전을 읽는다" "status.traffic[0].revisionName" "$(nth_gcloud 4)"
+contains "4: 그 리비전이 받는 트래픽의 비율을 읽는다" "status.traffic[0].percent" "$(nth_gcloud 4)"
 for i in 1 2 3 4; do
   has_option "$i: 프로젝트는 diegesis-front" "$(nth_gcloud "$i")" --project diegesis-front
   has_option "$i: 리전은 asia-southeast1" "$(nth_gcloud "$i")" --region asia-southeast1
   contains "$i: 묻지 않고 실행한다(--quiet)" " --quiet " " $(nth_gcloud "$i") "
 done
 check "Job의 갱신은 이미지 말고 다른 설정을 넘기지 않는다" "--image --project --quiet --region " "$(flags "$(nth_gcloud 1)")"
-check "Job의 실행에는 기다림 말고 다른 옵션이 없다" "--project --quiet --region --wait " "$(flags "$(nth_gcloud 2)")"
+check "Job의 실행에는 기다림과 출력 형식 말고 다른 옵션이 없다" "--format --project --quiet --region --wait " "$(flags "$(nth_gcloud 2)")"
 check "서비스의 갱신은 이미지 말고 다른 설정을 넘기지 않는다" "--image --project --quiet --region " "$(flags "$(nth_gcloud 3)")"
 lacks "latest를 쓰지 않는다" "latest" "$(gcloud_calls)"
 check "main의 최신을 두 번 확인한다(시작할 때와 서비스를 바꾸기 전)" \
@@ -230,6 +284,20 @@ lacks "서비스를 조회하지 않는다" "run services describe" "$(gcloud_ca
 check "헬스체크를 부르지 않는다" "" "$(curl_calls)"
 check "다시 최신인지 확인하지 않는다" 1 "$(count "$GIT_LOG")"
 contains "마이그레이션이 실패했다고 알린다" "마이그레이션" "$ERR"
+
+echo "TC-2.3.2 마이그레이션이 반영할 이미지가 아닌 이미지로 돌았다(다른 반영과 겹침)"
+EXECUTION_IMAGE="$OLD_IMAGE" run "$IMAGE"
+check "실행의 이미지가 반영할 이미지와 다르면 1" 1 "$RC"
+lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
+check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
+contains "그때 실행이 돈 이미지를 알린다" "$OLD_IMAGE" "$ERR"
+EXECUTION_IMAGE="" run "$IMAGE"
+check "실행의 이미지를 읽지 못하면 1" 1 "$RC"
+lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
+EXECUTION_IMAGE="$OLD_IMAGE" MAIN_AFTER_EXECUTE="$OTHER" run "$IMAGE"
+check "그 사이에 더 새 커밋이 합쳐졌으면 건너뛰고 0" 0 "$RC"
+lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
+contains "그때 건너뛴 이유를 출력한다" "더 새 커밋" "$OUT$ERR"
 
 echo "TC-2.3.3 main에 더 새 커밋이 있다"
 MAIN_HEAD="$OTHER" run "$IMAGE"
@@ -276,6 +344,18 @@ contains "그때 서비스가 쓰는 이미지를 알린다" "$OLD_IMAGE" "$ERR"
 FAKE_URL="" run "$IMAGE"
 check "서비스의 주소를 읽지 못하면 1" 1 "$RC"
 check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
+TRAFFIC_REVISION="diegesis-be-00001-old" run "$IMAGE"
+check "트래픽이 이전 리비전에 고정되어 새 리비전이 트래픽을 받지 않으면 1" 1 "$RC"
+check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
+contains "그때 트래픽을 받는 리비전을 알린다" "diegesis-be-00001-old" "$ERR"
+contains "그때 트래픽을 최신 리비전으로 돌리는 명령을 알린다" "update-traffic diegesis-be --to-latest" "$ERR"
+lacks "그때 트래픽을 스스로 옮기지 않는다" "update-traffic" "$(gcloud_calls)"
+TRAFFIC_PERCENT=50 run "$IMAGE"
+check "새 리비전이 트래픽의 일부만 받으면 1" 1 "$RC"
+TRAFFIC_PERCENT="" run "$IMAGE"
+check "트래픽을 읽지 못하면 1" 1 "$RC"
+READY_REVISION="" run "$IMAGE"
+check "준비된 최신 리비전을 읽지 못하면 1" 1 "$RC"
 
 echo "TC-2.3.5 입력이 틀리면 아무것도 부르지 않는다"
 rejected() { # rejected <설명> <표준 오류에 있어야 할 문구> — 직전의 run이 입력을 거절했는지

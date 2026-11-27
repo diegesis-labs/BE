@@ -12,7 +12,10 @@
   `sha-<40자리>` 꼴이 아니면 아무것도 바꾸지 않고 0이 아닌 코드로 끝난다.
 
 그리고 조회가 실패했을 때 "없음"으로 읽지 않는 것, 바꾸는 명령이 실패했을 때 알리고 멈추는 것,
-다시 돌리면 이어서 끝까지 반영되는 것도 확인한다.
+다시 돌리면 이어서 끝까지 반영되는 것도 확인한다. 1차 리뷰에서 더한 것: 갱신한 서비스의 새 리비전이
+트래픽을 받지 않으면 알리고 1로 끝나는 것(COR-1), 서비스를 인증 없이 부를 수 있는 권한을 언제나 거는
+것(COR-3), 있는 서비스와 Job에도 정해진 설정을 다시 거는 것(BEH-1), 비밀번호의 인코딩하지 않은 `/`와
+`@`를 거절하는 것(SEC-4).
 
 실제 gcloud는 부르지 않는다. `FakeGcloud`가 받은 명령의 인자와 표준 입력을 순서대로 기록하고,
 들고 있는 상태(시크릿마다 버전의 값, 서비스와 Job이 있는지)대로 응답한다. 바꾸는 명령은 gcloud의
@@ -110,6 +113,10 @@ class FakeGcloud:
     `secrets`는 시크릿의 이름에서 버전마다의 값(버전 1부터 차례로)으로 가는 사전이다.
     `disabled`는 비활성(DISABLED)인 버전의 (시크릿의 이름, 번호)다. gcloud처럼 `versions list`는
     `--filter=state=ENABLED`가 있을 때만 그 버전을 빼고, `versions access`는 그 버전을 읽지 못한다.
+    서비스는 만들거나 갱신할 때마다 새 리비전이 생기며, `revision`이 준비된 최신 리비전의 번호다.
+    트래픽은 최신 리비전으로 가고, `pinned_revision`이 있으면 그 리비전으로 간다(사람이 이전
+    리비전으로 트래픽을 옮겨 둔 경우). `services describe`는 `--format=value(...)`의 키마다 값을
+    탭으로 이어 답한다.
     `fail_when`이 참을 돌려주는 명령은 상태를 바꾸지 않고 실패한다.
     """
 
@@ -117,6 +124,8 @@ class FakeGcloud:
     disabled: set[tuple[str, int]] = field(default_factory=set)
     service_exists: bool = False
     job_exists: bool = False
+    revision: int = 1
+    pinned_revision: str | None = None
     fail_when: Callable[[tuple[str, ...]], bool] | None = None
     calls: list[Call] = field(default_factory=list)
 
@@ -165,11 +174,21 @@ class FakeGcloud:
                     return _error(f"ERROR: secret {name} not found")
                 return _ok("bindings: []\n")
             case ["run", "services", "update", _]:
-                return _ok() if self.service_exists else _error("ERROR: service not found")
+                if not self.service_exists:
+                    return _error("ERROR: service not found")
+                self.revision += 1
+                return _ok()
+            case ["run", "services", "describe", _]:
+                if not self.service_exists:
+                    return _error("ERROR: service not found")
+                return _ok(self._describe(args))
+            case ["run", "services", "add-iam-policy-binding", _]:
+                return _ok("bindings: []\n") if self.service_exists else _error("ERROR: not found")
             case ["run", "jobs", "update", _]:
                 return _ok() if self.job_exists else _error("ERROR: job not found")
             case ["run", "deploy", _]:
                 self.service_exists = True
+                self.revision = 1
                 return _ok()
             case ["run", "jobs", "create", _]:
                 if self.job_exists:
@@ -178,6 +197,22 @@ class FakeGcloud:
                 return _ok()
             case _:
                 raise AssertionError(f"가짜 gcloud가 모르는 명령: {args}")
+
+    def ready_revision(self) -> str:
+        return f"{SERVICE}-{self.revision:05d}"
+
+    def _describe(self, args: tuple[str, ...]) -> str:
+        values = {
+            "status.latestReadyRevisionName": self.ready_revision(),
+            "status.traffic[0].revisionName": self.pinned_revision or self.ready_revision(),
+            "status.traffic[0].percent": "100",
+        }
+        form = flag(args, "format")
+        assert form is not None and form.startswith("value(") and form.endswith(")"), args
+        keys = form.removeprefix("value(").removesuffix(")").split(",")
+        unknown = [key for key in keys if key not in values]
+        assert not unknown, f"가짜 gcloud가 모르는 키: {unknown}"
+        return "\t".join(values[key] for key in keys) + "\n"
 
     def calls_of(self, *prefix: str) -> list[Call]:
         """명령의 단어가 `prefix`로 시작하는 호출."""
@@ -297,6 +332,16 @@ INVALID_FILES = [
         id="연결 풀러의 호스트",
     ),
     pytest.param(
+        _with("DATABASE_URL", DATABASE_URL.replace(DB_PASSWORD, "s3cr3t/db-password")),
+        "DATABASE_URL",
+        id="비밀번호에 인코딩하지 않은 /",
+    ),
+    pytest.param(
+        _with("DATABASE_URL", DATABASE_URL.replace(DB_PASSWORD, "s3cr3t@db-password")),
+        "DATABASE_URL",
+        id="비밀번호에 인코딩하지 않은 @",
+    ),
+    pytest.param(
         _with("FRONTEND_URL", "http://localhost:5173"), "FRONTEND_URL", id="http의 FRONTEND_URL"
     ),
     pytest.param(
@@ -328,8 +373,16 @@ def test_틀린_env_prod는_키의_이름을_알리고_아무것도_부르지_�
     assert bad_key in output
     assert fake.calls == []
     # 값은 출력하지 않는다. pydantic의 오류 메시지에는 입력값이 들어갈 수 있다.
-    for secret in (*SECRET_VALUES, "s3cr3t-ttl"):
+    for secret in (*SECRET_VALUES, "s3cr3t-ttl", "db-password"):
         assert secret not in output
+
+
+def test_퍼센트_인코딩한_비밀번호의_주소는_받는다(tmp_path: Path) -> None:
+    values = {**VALID, "DATABASE_URL": DATABASE_URL.replace(DB_PASSWORD, "s3cr3t%2Fdb%40password")}
+    env_file = write_env(tmp_path, values)
+    fake = FakeGcloud(secrets=existing_secrets(values), service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
 
 
 def test_틀린_것이_여럿이면_모두_알린다(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -676,6 +729,116 @@ def test_sha_태그가_아닌_image는_아무것도_부르지_않는다(
 
     assert fake.calls == []
     assert "--image" in output_of(capsys)
+
+
+# --- 1차 리뷰: 트래픽, 인증 없이 부를 권한, 다시 거는 설정 --------------------------------------
+
+
+def test_트래픽이_이전_리비전에_고정되어_있으면_새_값이_서빙되지_않는다고_알리고_1로_끝난다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 사람이 반영을 되돌리려고 이전 리비전으로 트래픽을 옮겨 두면, 갱신이 만든 새 리비전은 트래픽을
+    # 받지 않는다. 그런데도 "갱신"이라고 하면 새 값으로 돈다고 믿게 된다(1차 리뷰 COR-1).
+    env_file = write_env(tmp_path, VALID)
+    secrets = existing_secrets(VALID)
+    secrets[secret_name("GOOGLE_CLIENT_SECRET")] = ["old-google-value"]
+    old = f"{SERVICE}-00001"
+    fake = FakeGcloud(
+        secrets=secrets, service_exists=True, job_exists=True, revision=1, pinned_revision=old
+    )
+
+    assert run(env_file, fake) == 1
+
+    captured = capsys.readouterr()
+    update = only(fake.calls_of("run", "services", "update", SERVICE))
+    describe = only(fake.calls_of("run", "services", "describe", SERVICE))
+    assert fake.calls.index(update) < fake.calls.index(describe)
+    assert old in captured.err
+    assert fake.ready_revision() in captured.err
+    assert f"update-traffic {SERVICE} --to-latest" in captured.err
+    assert "반영했다" not in captured.out
+    # 시크릿과 Job은 끝까지 반영해서, 트래픽만 돌리면 새 값으로 돈다. 트래픽은 사람이 돌린다.
+    assert only(fake.calls_of("secrets", "versions", "add")).stdin == GOOGLE_SECRET
+    only(fake.calls_of("run", "jobs", "update", JOB))
+    assert fake.calls_of("run", "services", "update-traffic") == []
+
+
+def test_갱신한_서비스의_새_리비전이_트래픽을_받으면_그대로_끝난다(tmp_path: Path) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    describe = only(fake.calls_of("run", "services", "describe", SERVICE))
+    assert flag(describe.args, "region") == REGION
+
+
+@pytest.mark.parametrize("exists", [True, False], ids=["있는 서비스", "새로 만든 서비스"])
+def test_서비스를_인증_없이_부를_수_있는_권한을_언제나_건다(tmp_path: Path, exists: bool) -> None:
+    # `deploy --allow-unauthenticated`는 권한을 걸지 못해도 경고만 내고 0으로 끝난다. 그리고 다시
+    # 돌리면 갱신의 길로 가므로, 권한을 따로 걸지 않으면 아무도 고치지 않는다(1차 리뷰 COR-3).
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(
+        secrets=existing_secrets(VALID) if exists else {},
+        service_exists=exists,
+        job_exists=exists,
+    )
+
+    assert run(env_file, fake, "--image", IMAGE) == 0
+
+    binding = only(fake.calls_of("run", "services", "add-iam-policy-binding", SERVICE))
+    assert flag(binding.args, "member") == "allUsers"
+    assert flag(binding.args, "role") == "roles/run.invoker"
+    changed = fake.calls_of(*(("run", "services", "update") if exists else ("run", "deploy")))
+    assert fake.calls.index(only(changed)) < fake.calls.index(binding)
+
+
+def test_인증_없이_부를_권한을_걸지_못하면_알리고_1로_끝난다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(fail_when=failing_on("run", "services", "add-iam-policy-binding"))
+
+    assert run(env_file, fake, "--image", IMAGE) == 1
+
+    captured = capsys.readouterr()
+    assert "add-iam-policy-binding" in captured.err
+    assert FAILED_STDERR in captured.err
+    assert "반영했다" not in captured.out
+
+
+SERVICE_SETTING_FLAGS = (
+    "service-account",
+    "port",
+    "min-instances",
+    "max-instances",
+    "cpu",
+    "memory",
+)
+
+
+def test_있는_서비스와_Job에도_만들_때와_같은_설정을_다시_건다(tmp_path: Path) -> None:
+    # 설정은 이 스크립트 한 곳에서 정한다(ADR-034). 상수를 고치고 다시 돌리면 운영에 반영돼야 한다.
+    env_file = write_env(tmp_path, VALID)
+    created = FakeGcloud()
+    assert run(env_file, created, "--image", IMAGE) == 0
+    updated = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True, job_exists=True)
+    assert run(env_file, updated) == 0
+
+    deploy = only(created.calls_of("run", "deploy", SERVICE)).args
+    service = only(updated.calls_of("run", "services", "update", SERVICE)).args
+    for name in SERVICE_SETTING_FLAGS:
+        assert flag(deploy, name) is not None, name
+        assert flag(service, name) == flag(deploy, name), name
+    assert flag(service, "image") is None
+
+    create = only(created.calls_of("run", "jobs", "create", JOB))
+    job = only(updated.calls_of("run", "jobs", "update", JOB))
+    assert _job_command(job) == _job_command(create) == ["alembic", "upgrade", "head"]
+    for name in ("service-account", "max-retries", "task-timeout"):
+        assert flag(create.args, name) is not None, name
+        assert flag(job.args, name) == flag(create.args, name), name
+    assert flag(job.args, "image") is None
 
 
 # --- 조회와 바꾸는 명령의 실패 --------------------------------------------------------------

@@ -19,6 +19,9 @@
 - TC-2.4.4: 운영 모드의 설정 줄, 점검 전 확인의 출력, 데이터베이스에 닿지 못했을 때의 출력에
   `DATABASE_URL`의 사용자 이름과 비밀번호가 없다. 고치는 방법은 compose가 아니라 운영의 방법을
   안내한다.
+- 1차 리뷰: 비밀번호에 인코딩하지 않은 `/`가 든 주소로 접속하려 할 때 asyncpg의 `ValueError`가
+  비밀번호의 조각을 담은 채로 새지 않는다(SEC-4). 운영 모드의 점검 전 헬스체크는 콜드 스타트를
+  기다리며 몇 번 다시 묻는다(COR-4).
 
 Epic 1의 테스트 파일(`test_login_check*.py`)은 단언을 바꾸지 않고 그대로 통과해야 하므로(S2.4의
 "못 박을 것"), 운영 모드의 테스트는 이 파일에만 둔다. 네트워크, 데이터베이스, 대역 서버에 닿는
@@ -512,6 +515,23 @@ class TestConnectReadOnly:
         (call,) = connect_calls
         assert parse_qs(urlsplit(call.dsn).query) == {"sslmode": ["require"]}
         assert call.kwargs["server_settings"] == READ_ONLY
+
+    async def test_password_with_unencoded_slash_is_a_database_error_without_its_text(self) -> None:
+        # asyncpg는 비밀번호의 `/` 앞을 포트로 읽어 ValueError를 낸다. 그 메시지에는 비밀번호의
+        # 조각이 들어 있고, 점검 스크립트가 받는 예외 밖이라 traceback으로 찍힌다(1차 리뷰 SEC-4).
+        # asyncpg는 주소를 읽다가 실패하므로 어디에도 접속하지 않는다.
+        url = PROD_DATABASE.replace(DB_PASSWORD, "pw-head/pw-tail")
+
+        with pytest.raises(login_check.DATABASE_ERRORS) as caught:
+            await connect_read_only(url)
+
+        error = caught.value
+        for part in ("pw-head", "pw-tail"):
+            assert part not in str(error)
+            assert part not in repr(error)
+        # 원래의 예외를 이어 붙이지 않으므로 traceback에도 그 메시지가 나오지 않는다.
+        assert error.__cause__ is None
+        assert error.__suppress_context__
 
     async def test_local_address_is_passed_as_before(
         self, connect_calls: list[ConnectCall]
@@ -1155,6 +1175,8 @@ def fakes(monkeypatch: pytest.MonkeyPatch, env_prod: Path) -> Fakes:
         raise AssertionError("가짜를 거치지 않고 데이터베이스에 연결하려 했다")
 
     monkeypatch.setattr(login_check, "_http_get", fake_http_get)
+    # 운영 모드는 헬스체크를 몇 번 다시 묻는다. 테스트가 그 사이를 기다리지 않게 한다.
+    monkeypatch.setattr(login_check, "PROD_HEALTH_RETRY_SECONDS", 0, raising=False)
     monkeypatch.setattr(login_check, "precheck", fake_precheck)
     monkeypatch.setattr(login_check, "port_in_use", fake_port_in_use)
     monkeypatch.setattr(login_check, "run_checks", fake_run_checks)
@@ -1432,6 +1454,66 @@ class TestTlsFilesOfTheStandIn:
             for line in key.read_text(encoding="utf-8").splitlines():
                 if not line.startswith("-----"):
                     assert line not in out + err, "키 파일의 내용이 출력에 나왔다"
+
+
+class TestProdPreflightWaitsForColdStart:
+    """1차 리뷰 COR-4. 운영의 Cloud Run은 최소 인스턴스가 0이라, 잠든 뒤의 첫 요청은 인스턴스가 뜰
+    때까지 기다린다. 점검 전 확인의 시간 제한이 그보다 짧아도 곧바로 "닿지 못함"으로 끝내지 않는다.
+    """
+
+    def test_health_is_asked_again_until_the_backend_wakes_up(
+        self,
+        fakes: Fakes,
+        env_prod: Path,
+        certs: Certs,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        health_replies: Iterator[HttpReply] = iter([None, None, (200, None)])
+        paths: list[str] = []
+
+        def waking_http_get(backend_url: str, path: str) -> HttpReply:
+            paths.append(path)
+            return next(health_replies) if path == HEALTH_PATH else fakes.login
+
+        monkeypatch.setattr(login_check, "_http_get", waking_http_get)
+
+        code = main(prod_argv(env_prod, certs))
+
+        _, err = capsys.readouterr()
+        assert code == 0, err
+        assert paths == [HEALTH_PATH, HEALTH_PATH, HEALTH_PATH, LOGIN_PATH]
+        assert len(fakes.run_calls) == 1
+
+    def test_backend_that_never_answers_is_reported_after_a_few_tries(
+        self, fakes: Fakes, env_prod: Path, certs: Certs, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        fakes.health = None
+
+        code = main(prod_argv(env_prod, certs))
+
+        _, err = capsys.readouterr()
+        assert code == 3
+        tries = [call for call in fakes.http_calls if call[1] == HEALTH_PATH]
+        assert 2 <= len(tries) <= 5, tries
+        assert f"백엔드({PROD_BACKEND})의 GET {HEALTH_PATH}가 200이 아니다(닿지 못함)." in err
+        assert fakes.run_calls == []
+
+    async def test_local_mode_asks_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # 로컬 모드의 동작은 Epic 1과 같다(S2.4의 못 박을 것).
+        paths: list[str] = []
+
+        def unreachable(backend_url: str, path: str) -> HttpReply:
+            paths.append(path)
+            return None
+
+        monkeypatch.setattr(login_check, "_http_get", unreachable)
+        settings = CheckSettings.local(LOCAL_FRONTEND, 8080, 5432)
+
+        problems = await login_check.preflight(settings, Args(allowed_email=A, denied_email=B))
+
+        assert paths == [HEALTH_PATH]
+        assert problems
 
 
 # --- TC-2.4.3: HTTPS로 받고 HTTPS로 넘기는 대역 서버 ------------------------------------------
