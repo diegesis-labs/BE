@@ -1,7 +1,7 @@
 # 2-deploy 리뷰 처분 — 1차
 
 > `review-1.md`의 결함 19건(critical 0 · major 2 · minor 17)에 대한 처분. 2026-11-27.
-> 고친 것 15건, 기각 0건, 사람 판단 필요 4건.
+> 고친 것 15건, 기각 0건, 사람 판단 필요 4건. 사람 판단 4건은 2026-11-27에 사람이 모두 A안으로 정했고, 대화형 세션이 고쳐 "고쳤다"로 옮겼다(아래 "사람이 정한 것"). 그래서 지금은 고친 것 19건, 기각 0건, 사람 판단 필요 0건이다.
 
 ## 고쳤다
 
@@ -22,6 +22,10 @@
 | BEH-1 | minor | 있는 서비스와 Job의 갱신에도 `SERVICE_SETTINGS`와 `JOB_SETTINGS`를 건다. `--allow-unauthenticated`는 `services update`가 받지 않아 만들 때만 주고, 권한은 COR-3의 바인딩이 건다. 재현: `test_prod_env.py::test_있는_서비스와_Job에도_만들_때와_같은_설정을_다시_건다` | `48d0d31` `6cfc294` |
 | BEH-3 | minor | MANUAL 6·7번을 README처럼 `~/.diegesis-tls`와 그 경로로 고치고 `.gitignore`에 `*.pem`을 더했다. 재현: `tests/infra/test_gitignore.py` | `48d0d31` `6cfc294` `cce9c2a` |
 | BEH-5 | minor | ARCHITECTURE 9절에 ADR-034의 운영 환경(Cloud Run, Neon, Secret Manager, WIF) 행을, 8절의 `scripts/` 설명에 운영 반영·점검 스크립트를 더했다 | `cce9c2a` |
+| SEC-1 | major | (사람: A안) 주소는 `?ssl=require` 그대로 두고, `ssl`이 `require`·`verify-ca`·`verify-full`이면 그 값을 빼고 `ssl.create_default_context()`의 `SSLContext`를 asyncpg에 넘긴다. 서버와 마이그레이션 Job은 `app/core/database.py`의 `create_engine`, 점검 스크립트는 `connect_read_only`(`asyncpg_target`)가 한다. 재현: `tests/core/test_database_tls.py`, `tests/infra/test_login_check_prod.py::TestConnectReadOnly::test_tls_url_connects_with_a_context_that_verifies_the_server` | `904bedd` `2b9d4ab` `dbaca16` |
+| SEC-2 | minor | (사람: A안) README 3번에서 프로젝트 수준의 `roles/run.developer`를 빼고, 처음 배포 뒤의 7번에서 서비스 `diegesis-be`와 Job `diegesis-be-migrate`에만 준다. INFRA 3.7절에 규칙을 더했다. 실제 GCP의 바인딩은 아래 상세의 순서로 처음 배포 뒤에 바꾼다 | `dbaca16` |
+| SEC-3 | minor | (사람: A안) `.claude/settings.json`의 `deny`에 `~/**/.env`·`.env.local`·`.env.prod`의 읽기와 쓰기를 더하고, HARNESS 5절에 `GH_CONFIG_DIR`·`NEON_CONFIG_DIR`를 빈 폴더로 두고 토큰 환경변수를 지운 채 띄우는 명령을 적었다 | `15583b6` |
+| BEH-2 | minor | (사람: A안) 서비스가 없으면 `prod_env.py`가 Job을 `--image`의 이미지로 만들거나 바꾸고 `jobs execute --wait`로 마이그레이션한 뒤에야 서비스를 만든다. 실패하면 서비스를 만들지 않고 1로 끝나며, 다시 돌리면 마이그레이션부터 한다. 재현: `tests/infra/test_prod_env.py::test_처음_배포에서는_반영할_이미지로_마이그레이션을_마친_뒤에_서비스를_만든다`, `…Job만_있고_서비스가_없으면_…`, `…마이그레이션이_실패하면_서비스를_만들지_않고_1로_끝난다` | `b6d8ed6` `97318a5` `dbaca16` |
 
 ### COR-1 상세
 
@@ -42,12 +46,18 @@
 
 ## 사람 판단 필요
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
-|---|---|---|---|
-| SEC-1 | major | 운영 DB 연결(`ssl=require`)이 서버 인증서를 확인하지 않는다. 그 꼴은 ADR-034가 정했고 `prod_env.py`도 그것만 받는다. 고치려면 ADR-034를 바꿔야 한다 | A: 주소는 그대로 두고 앱과 점검 스크립트가 시스템 CA로 확인하는 SSLContext를 넘긴다 / B: 주소를 `ssl=verify-full&sslrootcert=<CA 묶음>`으로 바꾼다 / C: 위험을 받아들이고 ADR-034에 남긴다 |
-| SEC-2 | minor | `be-deploy`가 공유 프로젝트 전체의 `roles/run.developer`와 `be-run`의 actAs를 가져, 침해된 deploy job이 임의 이미지를 `be-run`으로 돌릴 수 있다. 같은 프로젝트의 프론트엔드 서비스도 바꿀 수 있다 | A: README 3번의 `run.developer`를 서비스·Job의 리소스 수준으로 좁힌다 / B: 프로젝트 수준을 두고 한계를 ADR-034와 INFRA에 적는다 |
-| SEC-3 | minor | deny 규칙 `Read(./.env.prod)`가 작업 폴더 기준이라, MANUAL대로 메인 체크아웃에 둔 `.env.prod`는 worktree의 무인 세션에서 막히지 않는다. 고칠 곳이 가드 파일(`.claude/settings.json`)이라 무인 처분이 고치지 않는다 | A: 홈 기준의 deny와 HARNESS 5절의 `neon`·`gh` 격리 안내를 더한다 / B: deny는 두고 HARNESS 5절의 문장을 실제 범위로 좁힌다 |
-| BEH-2 | minor | 처음 배포에서 `prod_env.py`가 서비스를 먼저 띄우고 Job은 만들기만 해서, 마이그레이션 전과 실패한 뒤에 새 코드가 빈 스키마 위에서 돈다(E2 못 박을 것 5). 누가 순서를 지킬지가 문서로 정해지지 않았다 | A: `prod_env.py`가 서비스를 처음 만들 때 마이그레이션을 먼저 실행한다 / B: 위험을 받아들이고 README 6번에 적는다 |
+없음. 처분 세션이 넘긴 4건은 사람이 정해 위의 "고쳤다"로 옮겼다.
+
+## 사람이 정한 것
+
+| ID | 정한 것 | 기록 |
+|---|---|---|
+| SEC-1 | A: 주소는 그대로 두고 앱과 점검 스크립트가 시스템 CA로 확인하는 SSLContext를 넘긴다 | ADR-036 |
+| SEC-2 | A: `be-deploy`의 `run.developer`를 백엔드의 서비스와 Job으로 좁힌다 | ADR-037 |
+| SEC-3 | A: 홈 기준의 deny와 HARNESS 5절의 `neon`·`gh` 격리 안내를 더한다 | ADR-037 |
+| BEH-2 | A: 처음 배포에서도 마이그레이션을 먼저 실행한다 | ADR-037 |
+
+아래 상세는 처분 세션이 사람에게 넘길 때 쓴 것이다. 고친 뒤에 알게 된 것은 각 상세의 "고친 뒤" 항목에 더했다.
 
 ### SEC-1 상세
 
@@ -55,11 +65,13 @@
 - A: 바뀌는 것은 ADR-034와 CONFIGURATION 3.2절의 `ssl=require`의 뜻, `app/core/database.py`의 엔진 생성(`connect_args`), `scripts/login_check.py`의 `connect_read_only`, 테스트다. 먼저 Neon의 인증서가 이미지의 CA 묶음과 macOS의 시스템 CA로 확인되는지 실측해야 한다. 무인 세션은 Neon에 닿지 않는다.
 - B: 운영 값이 CA 묶음의 경로에 묶인다. Cloud Run 컨테이너와 사람의 Mac에서 경로가 다르다. ADR-034, CONFIGURATION 3.2절, `prod_env.py`의 `ssl` 규칙, README 1번의 sed를 바꾼다.
 - C: 능동적인 중간자 위치가 있어야 하고, asyncpg가 `channel_binding`을 받지 않는다는 한계를 ADR-034의 결정이나 재검토 조건에 남긴다.
+- 고친 뒤: Neon의 인증서는 Mac(uv의 Python)과 운영 이미지(`sha-1e80154…`)의 컨테이너 안에서 모두 시스템 CA로 확인됐고, 빈 CA 저장소로는 `SSLCertVerificationError`로 실패했다. 새 코드로 `create_engine`과 `connect_read_only`가 실제 Neon에 접속되는 것도 확인했다. 연결 문자열은 `neon connection-string`의 파이프로만 넘기고 출력하지 않았다.
 
 ### SEC-2 상세
 
 - A는 같은 프로젝트의 다른 Cloud Run 리소스(프론트엔드)에 닿는 범위를 없앤다. 그래도 "이미지를 바꿀 수 있으면 `be-run`으로 코드를 돌린다"는 경로는 남는다. 리소스 수준의 바인딩은 서비스와 Job이 있어야 걸 수 있으므로 README의 순서가 처음 배포(6번) 뒤로 바뀐다. `jobs execute --wait`와 `services describe`가 리소스 수준 권한으로 되는지는 실제 GCP에서 확인해야 한다.
 - B를 고르면 ADR-034 후보 비교의 "CI가 아는 것: 이미지뿐이다"에 "정상 흐름에서"라는 한계를 붙인다. A와 B를 함께 할 수도 있다.
+- 고친 뒤: 지금의 운영 환경은 이미 README의 옛 3번대로 세워져 `be-deploy`가 프로젝트 수준의 `roles/run.developer`를 가진다. 처음 배포(README 6번) 뒤에 사람이 README 7번의 두 바인딩을 걸고, 프로젝트 수준의 바인딩을 뺀다(`gcloud projects remove-iam-policy-binding diegesis-front --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com --role roles/run.developer --condition=None`). 그다음 `be-deploy`의 권한으로 `jobs execute --wait`·`services describe`·`revisions describe`가 되는지 확인한다. 머지한 커밋의 `deploy` job도 그것을 확인한다.
 
 ### SEC-3 상세
 
@@ -69,11 +81,14 @@
 ### BEH-2 상세
 
 - A는 `step2.md`가 정한 "Job은 만들기만 하고 실행하지 않는다"와 S2.2의 `prod_env.py`의 역할을 넓힌다. Job은 이미 있는데 서비스만 없는 경우에 어느 이미지로 마이그레이션할지도 정해야 한다.
+- 고친 뒤: Job은 있는데 서비스가 없으면 Job의 이미지를 `--image`로 바꿔 실행한다. 있는 Job의 이미지는 반영할 이미지보다 옛것일 수 있기 때문이다. 서비스가 있으면 지금처럼 실행하지 않는다.
 - B는 E2의 "새 코드가 옛 스키마 위에서 돌면 안 된다"를 처음 배포에서는 받아들이는 결정이다. 처음 배포는 데이터도 허용 목록도 비어 있고 프론트엔드도 연결되지 않은 때다. 받아들인다면 README 6번과 MANUAL 4번에 "마이그레이션이 실패하면 고친 뒤 `scripts/cloud-run-deploy.sh`를 다시 돌린다"를 적고, 그 결정은 ADR-034에 남긴다.
 
 ## 커밋
 
 `f727ea4` 테스트(TST-1 · TST-2 · TST-3 · ARC-2) · `48d0d31` RED(COR-1 · COR-2 · COR-3 · COR-4 · SEC-4 · BEH-1 · BEH-3) · `6cfc294` 코드(COR-1 · COR-2 · COR-3 · COR-4 · SEC-4 · BEH-1 · BEH-3) · `cce9c2a` 문서(ARC-1 · ARC-2 · ARC-3 · ARC-5 · BEH-3 · BEH-5 · COR-1)
+
+사람이 정한 뒤(대화형 세션): `904bedd` RED(SEC-1) · `2b9d4ab` 코드(SEC-1) · `8cc1dc6` RED(읽기 전용) · `9acca00` 코드(읽기 전용) · `b6d8ed6` RED(BEH-2) · `97318a5` 코드(BEH-2) · `15583b6` 가드와 HARNESS(SEC-3) · `dbaca16` 문서(SEC-1 · SEC-2 · BEH-2 · SEC-3, ADR-036 · ADR-037)
 
 ## 검증
 
@@ -101,5 +116,6 @@
 
 - `docs/backlog/epic-2/E2-deploy.md`의 26행과 76행에도 "PostgreSQL 19"가 있다. DEVELOPMENT 1절의 버전 규칙에 같은 방식으로 걸린다. 리포트는 INFRA와 README만 짚어서 고치지 않았다.
 - `MANUAL.md`의 TC-2.4.5와 TC-2.4.6은 아직 체크되지 않았다. 리포트가 적은 그대로이며, 사람이 운영 로그인 점검을 돌려 체크한다.
+- (사람이 정한 뒤, 고쳤다) SEC-1을 실제 Neon에서 확인하다가, 점검 스크립트의 연결이 운영에서는 읽기 전용이 아님을 찾았다. asyncpg의 `server_settings`로 넘긴 `default_transaction_read_only=on`을 Neon의 프록시가 버려(`application_name`과 `options`만 넘긴다), 그 연결로 임시 테이블이 만들어졌다. 로컬의 PostgreSQL은 시작 파라미터를 받으므로 통합 테스트(`test_connection_is_read_only`)는 이것을 잡지 못했다. 접속한 뒤 `SET default_transaction_read_only = on`으로 걸게 고쳤고, 실제 Neon에서 그 연결이 쓰기를 거부함을 확인했다. 재현: `tests/infra/test_login_check_prod.py::TestConnectReadOnly::test_connection_stays_read_only_behind_neon_proxy`(가짜 연결이 그 프록시를 흉내 낸다). 기록은 ADR-036. 커밋 `8cc1dc6` `9acca00`.
 
-<!-- disposition: fixed=15 rejected=0 needs-human=4 -->
+<!-- disposition: fixed=19 rejected=0 needs-human=0 -->
