@@ -2,7 +2,7 @@
 
 `import app.main`과 `create_app()`은 설정을 읽지 않아야 한다. 테스트는 DATABASE_URL을 지우고
 작업 경로를 빈 임시 폴더로 옮겨서, 설정을 읽으려 하면 검증 오류가 나는 상태를 만든다.
-개발자의 `.env`에 DATABASE_URL이 있더라도 그것이 보이지 않게 하기 위해서다.
+개발자의 `.env.local`에 DATABASE_URL이 있더라도 그것이 보이지 않게 하기 위해서다.
 """
 
 import os

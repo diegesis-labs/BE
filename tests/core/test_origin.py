@@ -207,7 +207,10 @@ def test_head_and_options_are_not_checked(
 
 @pytest.fixture
 def no_settings_available(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """설정을 읽으려 하면 검증 오류가 나는 상태. 개발자의 `.env`와 셸의 값이 보이지 않게 한다."""
+    """설정을 읽으려 하면 검증 오류가 나는 상태.
+
+    개발자의 `.env.local`과 셸의 값이 보이지 않게 한다.
+    """
     monkeypatch.chdir(tmp_path)
     for name in SETTING_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)

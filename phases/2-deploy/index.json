@@ -2,13 +2,48 @@
   "project": "Diegesis BE",
   "phase": "2-deploy",
   "steps": [
-    { "step": 0, "name": "settings-env-file", "status": "pending" },
-    { "step": 1, "name": "env-local-tooling", "status": "pending" },
-    { "step": 2, "name": "prod-env-sync", "status": "pending" },
-    { "step": 3, "name": "deploy-script", "status": "pending" },
-    { "step": 4, "name": "deploy-workflow", "status": "pending" },
-    { "step": 5, "name": "login-check-prod-settings", "status": "pending" },
-    { "step": 6, "name": "login-check-prod-tls", "status": "pending" },
-    { "step": 7, "name": "deploy-docs", "status": "pending" }
-  ]
+    {
+      "step": 0,
+      "name": "settings-env-file",
+      "status": "completed",
+      "started_at": "2026-11-27T12:26:13+0900",
+      "summary": "설정 클래스의 env_file을 `.env.local` 하나로 바꾸고(.env와 .env.prod는 읽지 않음, ADR-034), .env.example의 안내를 고치고, TC-2.1.1(.env.local만 읽힘)과 TC-2.1.2(.env·.env.prod는 읽히지 않아 필수 값 네 개가 빠짐)의 테스트를 더하고, write_dotenv·developer_checkout과 테스트·앱 주석의 `.env`를 `.env.local`로 고쳤다"
+    },
+    {
+      "step": 1,
+      "name": "env-local-tooling",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "prod-env-sync",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "deploy-script",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "deploy-workflow",
+      "status": "pending"
+    },
+    {
+      "step": 5,
+      "name": "login-check-prod-settings",
+      "status": "pending"
+    },
+    {
+      "step": 6,
+      "name": "login-check-prod-tls",
+      "status": "pending"
+    },
+    {
+      "step": 7,
+      "name": "deploy-docs",
+      "status": "pending"
+    }
+  ],
+  "created_at": "2026-11-27T12:26:13+0900"
 }

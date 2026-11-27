@@ -1,6 +1,6 @@
 """데이터베이스 연결과 마이그레이션의 통합 테스트 (TC-0.2.1 ~ TC-0.2.4).
 
-tests/conftest.py의 fixture가 testcontainers로 띄운 컨테이너에만 접속한다. 개발자의 `.env`나
+tests/conftest.py의 fixture가 testcontainers로 띄운 컨테이너에만 접속한다. 개발자의 `.env.local`이나
 compose로 띄운 개발용 데이터베이스에는 접속하지 않는다(docs/DEVELOPMENT.md 4.3절).
 """
 
