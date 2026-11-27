@@ -224,8 +224,9 @@ def database_url_reasons(url: str) -> list[str]:
         return [*reasons, "주소로 읽을 수 없다"]
     # 사용자 이름과 비밀번호 뒤의 @는 한 번이어야 한다. 비밀번호에 인코딩하지 않은 /, ?, #가 있으면
     # 그 앞에서 주소의 호스트 부분이 끝나 @가 없어지고, @가 있으면 둘이 된다. 그러면 asyncpg와
-    # SQLAlchemy가 비밀번호의 조각을 포트나 호스트로 읽는다.
-    if parts.netloc.count("@") != 1:
+    # SQLAlchemy가 비밀번호의 조각을 포트나 호스트로 읽는다. @와 /가 함께 있으면 호스트 부분은 /에서
+    # 끝나 그 안의 @는 하나이므로, 주소 전체의 @도 센다(2차 리뷰 SEC-1).
+    if url.count("@") != 1 or parts.netloc.count("@") != 1:
         reasons.append(
             "사용자 이름과 비밀번호, 호스트를 나누지 못했다(@가 한 번이어야 한다). "
             "비밀번호의 /, @, ?, #는 퍼센트 인코딩한다"

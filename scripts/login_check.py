@@ -27,14 +27,16 @@ HTTPS로 넘긴다. 운영 모드에는 다음이 필요하다.
   값을 `uv run python -m scripts.prod_env`로 운영에 반영해 두었어야 한다.
 - 운영의 Google OAuth 클라이언트(Google 콘솔)에 돌아올 주소로 등록한
   `https://localhost:5173/api/auth/google/callback`
-- mkcert로 만든 `localhost`의 인증서와 개인 키. `mkcert -install`로 이 컴퓨터와 브라우저가
-  mkcert의 CA를 믿게 한 뒤, `mkcert localhost 127.0.0.1`로 `localhost+1.pem`과
-  `localhost+1-key.pem`을 만든다. 레포에 커밋하지 않는다.
+- mkcert로 만든 `localhost`의 인증서와 개인 키. 개인 키를 커밋하지 않도록 README의 "운영 로그인
+  점검하기"처럼 레포 밖의 `~/.diegesis-tls`에 만든다. `mkcert -install`로 이 컴퓨터와 브라우저가
+  mkcert의 CA를 믿게 한 뒤, `mkdir -p ~/.diegesis-tls`와
+  `(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)`로 `localhost+1.pem`과
+  `localhost+1-key.pem`을 만든다.
 - 운영의 허용 목록에 `user`로 넣은 계정 A와, 넣지 않은 계정 B
 
     uv run python scripts/login_check.py --prod \
         --backend-url https://<서비스 주소>.run.app \
-        --tls-cert localhost+1.pem --tls-key localhost+1-key.pem \
+        --tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem \
         --allowed-email <운영의 허용 목록에 넣은 계정 A> --denied-email <허용 목록에 없는 계정 B>
 
 운영 모드는 환경변수와 `.env.local`을 보지 않고, `--env-file`의 파일(기본값은 레포 최상위의
@@ -973,9 +975,19 @@ def _database_host(value: str) -> str:
     if not value.startswith(("postgresql+asyncpg://", "postgresql://")):
         raise ValueError("DATABASE_URL은 postgresql+asyncpg://나 postgresql://로 시작해야 한다.")
     try:
-        host = urlsplit(value).hostname
+        parts = urlsplit(value)
+        host = parts.hostname
     except ValueError:
-        host = None
+        parts, host = None, None
+    # 사용자 이름과 비밀번호 뒤의 @는 주소 전체에서도, 호스트 부분에서도 한 번이어야 한다.
+    # scripts/prod_env.py의 database_url_reasons와 같은 기준이다. 비밀번호에 인코딩하지 않은 /가
+    # 있으면 그 앞에서 호스트 부분이 끝나, 비밀번호의 조각이나 사용자 이름을 호스트로 읽는다.
+    # 그 값은 설정 줄과 점검 전 확인에 찍힌다(2차 리뷰 SEC-1).
+    if parts is not None and (value.count("@") != 1 or parts.netloc.count("@") != 1):
+        raise ValueError(
+            "DATABASE_URL에서 사용자 이름과 비밀번호, 호스트를 나누지 못했다(@가 한 번이어야 "
+            "한다). 비밀번호의 /, @, ?, #는 퍼센트 인코딩한다."
+        )
     if not host:
         raise ValueError("DATABASE_URL에서 데이터베이스의 호스트를 읽지 못했다.")
     return host
@@ -993,9 +1005,11 @@ def _session_ttl(value: str | None) -> timedelta:
 # 대역 서버의 인증서를 만드는 방법. 브라우저가 https://localhost의 대역 서버를 믿어야 하므로
 # mkcert로 만든다(ADR-035).
 MKCERT_FIX = (
-    "mkcert -install로 이 컴퓨터와 브라우저가 mkcert의 CA를 믿게 한 뒤, mkcert localhost "
-    "127.0.0.1로 만든 인증서(localhost+1.pem)와 개인 키(localhost+1-key.pem)를 --tls-cert와 "
-    "--tls-key로 준다."
+    "mkcert -install로 이 컴퓨터와 브라우저가 mkcert의 CA를 믿게 한 뒤, 개인 키를 커밋하지 않도록 "
+    "레포 밖의 폴더에서 인증서와 개인 키를 만든다(mkdir -p ~/.diegesis-tls, "
+    "(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)). 그 둘을 "
+    "--tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem으로 "
+    "준다. README의 '운영 로그인 점검하기'에 같은 순서가 있다."
 )
 
 
@@ -1083,13 +1097,15 @@ def _parser() -> argparse.ArgumentParser:
             "  - Google 콘솔의 운영 OAuth 클라이언트에 돌아올 주소로 등록한\n"
             "    https://localhost:5173/api/auth/google/callback\n"
             "  - mkcert의 인증서. mkcert -install로 이 컴퓨터와 브라우저가 mkcert의 CA를 믿게\n"
-            "    한 뒤, mkcert localhost 127.0.0.1로 localhost+1.pem과 localhost+1-key.pem을\n"
-            "    만든다.\n"
+            "    한 뒤, 개인 키를 커밋하지 않도록 레포 밖의 폴더에 만든다.\n"
+            "      mkdir -p ~/.diegesis-tls\n"
+            "      (cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)\n"
             "  - 운영의 허용 목록에 user로 넣은 계정 A와, 넣지 않은 계정 B\n\n"
             "운영 모드의 실행 예:\n"
             "  uv run python scripts/login_check.py --prod \\\n"
             "      --backend-url https://<서비스 주소>.run.app \\\n"
-            "      --tls-cert localhost+1.pem --tls-key localhost+1-key.pem \\\n"
+            "      --tls-cert ~/.diegesis-tls/localhost+1.pem "
+            "--tls-key ~/.diegesis-tls/localhost+1-key.pem \\\n"
             "      --allowed-email <운영의 허용 목록에 넣은 계정 A> "
             "--denied-email <허용 목록에 없는 계정 B>\n\n"
             "종료 코드:\n"
@@ -1441,6 +1457,11 @@ async def connect_read_only(database_url: str) -> asyncpg.Connection:
     asyncpg는 주소를 읽지 못하면 ValueError를 내며, 그 메시지에는 주소의 조각이 들어 있다.
     비밀번호에 인코딩하지 않은 `/`가 있으면 비밀번호의 앞부분을 포트로 읽다가 그 조각을 메시지에
     담는다. 그래서 그 예외를 이어 붙이지 않고 DatabaseUrlError로 바꾼다.
+
+    인증서 확인의 실패(`ssl.SSLCertVerificationError`)와 asyncpg의 설정 오류
+    (`ClientConfigurationError`)도 ValueError의 하위 클래스다. 이것들은 바꾸지 않고 그대로 낸다.
+    둘 다 DATABASE_ERRORS(OSError, InterfaceError)로 잡히며, 사람은 예외의 이름으로 무엇을 고칠지
+    안다(2차 리뷰 COR-1).
     """
     try:
         return await asyncpg.connect(
@@ -1448,6 +1469,8 @@ async def connect_read_only(database_url: str) -> asyncpg.Connection:
             timeout=10,
             server_settings={"default_transaction_read_only": "on"},
         )
+    except asyncpg.InterfaceError, OSError:
+        raise
     except ValueError:
         raise DatabaseUrlError("데이터베이스의 주소를 읽지 못했다") from None
 
