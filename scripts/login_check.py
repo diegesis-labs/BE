@@ -5,6 +5,8 @@
 
 ## 실행 방법
 
+### 로컬 모드
+
 compose로 서버를 띄우고, 허용 목록에 계정 A를 `user`로 넣은 뒤 실행한다.
 
     uv run python scripts/login_check.py --allowed-email <허용 목록에 넣은 계정 A> \
@@ -15,11 +17,24 @@ compose로 서버를 띄우고, 허용 목록에 계정 A를 `user`로 넣은 �
 `docker compose --env-file .env.local ...`로 띄우면 같은 파일을 읽는다(ADR-034). 대역 서버는 서버가
 쓰는 것과 같은 `FRONTEND_URL`에 떠야 하기 때문이다(E1 T1.7.3).
 
-## 운영 모드
+### 운영 모드
 
 `--prod`를 주면 운영의 백엔드(Cloud Run)와 데이터베이스(Neon)를 상대로 같은 점검을 한다(ADR-035).
+대역 서버는 이 컴퓨터의 `https://localhost:5173`에서 HTTPS로 받고, `/api` 요청을 운영의 백엔드로
+HTTPS로 넘긴다. 운영 모드에는 다음이 필요하다.
 
-    uv run python scripts/login_check.py --prod --backend-url <Cloud Run 서비스의 https 주소> \
+- 값을 채운 `.env.prod`. `FRONTEND_URL`은 `https://localhost:5173`이고, 그 값과 Google 클라이언트의
+  값을 `uv run python -m scripts.prod_env`로 운영에 반영해 두었어야 한다.
+- 운영의 Google OAuth 클라이언트(Google 콘솔)에 돌아올 주소로 등록한
+  `https://localhost:5173/api/auth/google/callback`
+- mkcert로 만든 `localhost`의 인증서와 개인 키. `mkcert -install`로 이 컴퓨터와 브라우저가
+  mkcert의 CA를 믿게 한 뒤, `mkcert localhost 127.0.0.1`로 `localhost+1.pem`과
+  `localhost+1-key.pem`을 만든다. 레포에 커밋하지 않는다.
+- 운영의 허용 목록에 `user`로 넣은 계정 A와, 넣지 않은 계정 B
+
+    uv run python scripts/login_check.py --prod \
+        --backend-url https://<서비스 주소>.run.app \
+        --tls-cert localhost+1.pem --tls-key localhost+1-key.pem \
         --allowed-email <운영의 허용 목록에 넣은 계정 A> --denied-email <허용 목록에 없는 계정 B>
 
 운영 모드는 환경변수와 `.env.local`을 보지 않고, `--env-file`의 파일(기본값은 레포 최상위의
@@ -74,6 +89,12 @@ docs/backlog/epic-1/testcase.md의 "로컬 로그인 점검의 테이블 상태"
   운영의 데이터를 지우거나 바꾸지 않는다.
 - 데이터베이스의 주소(`DATABASE_URL`)는 출력하지 않는다. 운영의 주소에는 사용자 이름과 비밀번호가
   들어 있으므로, 출력에는 호스트 이름만 쓰고 예외는 이름만 쓴다.
+- 운영 모드도 같은 규칙을 지킨다. Neon을 읽기 전용 트랜잭션으로만 읽고, 쿠키의 값과 운영의 자격
+  증명(`DATABASE_URL`, 대역 서버의 개인 키 파일의 내용)을 출력하지 않으며, 검사와 CI에서 실행하지
+  않는다. 브라우저를 자동화하지 않는 것, 게스트 창, 기록한 뒤 응답하는 것도 로컬 모드와 같다.
+- 운영 모드의 대역 서버와 점검 전 확인은 백엔드의 인증서와 호스트 이름을 확인하고, 확인하지 못하면
+  넘기지 않는다(대역 서버는 502, 점검 전 확인은 닿지 못함). 믿을 수 없는 서버로 브라우저의 쿠키를
+  넘기면 안 되기 때문이다. 인증서의 확인을 끄는 옵션은 두지 않는다.
 - 브라우저를 자동화하는 도구를 쓰지 않고, 사람이 연 브라우저에 연결하지도 않는다. Google은 자동화로
   조종되는 브라우저의 로그인을 막는다(ADR-031).
 - 쿠키의 값은 헤더를 읽는 자리에서 바로 SHA-256으로 바꾸고, 값 자체는 어디에도 담지 않는다. 쿠키의
@@ -88,10 +109,12 @@ Run의 서버)를 바깥에서 보는 도구다. 서버의 코드를 끌어오�
 `FrontendStandIn`은 프론트엔드의 개발 서버(Vite)를 흉내 낸다. `FRONTEND_URL`의 주소에서 요청을
 받아, `/api`로 시작하는 요청은 백엔드로 넘기고 그 밖의 경로에는 대역의 화면을 낸다. 화면에는 지금의
 주소와, 프론트엔드가 하는 일을 대신하는 세 버튼(Google로 로그인, 내 정보 확인, 로그아웃)이 있다.
-백엔드로 넘길 때 하는 일은 다음과 같다.
+로컬 모드에서는 HTTP로 받아 http의 백엔드로 넘기고, 운영 모드에서는 mkcert의 인증서로 HTTPS로 받아
+https의 백엔드로 넘긴다. 백엔드로 넘길 때 하는 일은 다음과 같다.
 
-- `Host`는 백엔드의 `호스트:포트`로 바꾼다. 프론트엔드의 개발 서버가 `changeOrigin: true`로 하는
-  일이다(ADR-025). 그래서 돌아올 주소를 요청의 Host로 만드는 결함이 로컬에서도 드러난다(ADR-026).
+- `Host`는 백엔드의 `호스트[:포트]`로 바꾸며, 기본 포트(http의 80, https의 443)이면 포트를 붙이지
+  않는다. 프론트엔드의 개발 서버가 `changeOrigin: true`로 하는 일이다(ADR-025). 그래서 돌아올 주소를
+  요청의 Host로 만드는 결함이 로컬에서도 드러난다(ADR-026).
 - `Origin`, `Referer`, `Cookie`를 포함한 나머지 헤더와 메서드, 경로와 쿼리, 본문은 그대로 넘긴다.
   백엔드의 출처 확인과 로그인 상태가 이 값을 본다. 연결 하나에만 해당하는 hop-by-hop 헤더만 뺀다.
 - 백엔드의 응답은 리디렉션을 따라가지 않고 상태 코드, 헤더, 본문을 그대로 돌려준다. `Set-Cookie`가
@@ -99,8 +122,16 @@ Run의 서버)를 바깥에서 보는 도구다. 서버의 코드를 끌어오�
   지우는 것과 로그인 상태의 쿠키를 심는 것을 함께 보내므로, 합치거나 하나를 빠뜨리면 브라우저의
   상태가 실제 프론트엔드와 달라진다.
 
-백엔드와는 `http.client`로 통신한다. `http.client`는 리디렉션을 따라가지 않고, 응답 헤더를 받은
-그대로(같은 이름이 여러 번 와도 따로따로) 돌려준다.
+백엔드와는 `http.client`로 통신한다(https의 백엔드는 `HTTPSConnection`). `http.client`는
+리디렉션을 따라가지 않고, 응답 헤더를 받은 그대로(같은 이름이 여러 번 와도 따로따로) 돌려준다.
+
+운영 모드의 HTTPS는 다음과 같이 다룬다.
+
+- https의 백엔드로는 `ssl.create_default_context()`로 인증서와 호스트 이름을 확인하며 넘긴다.
+  확인하지 못하면 요청을 한 바이트도 보내지 않고 502와 이유를 돌려주며, 그 요청과 응답도 기록한다.
+- HTTPS로 받을 때 TLS 핸드셰이크는 연결마다의 스레드에서 한다. 연결을 받는 루프에서 하면 브라우저가
+  미리 열어 두고 아무것도 보내지 않는 연결 하나가 대역 서버 전체를 멈추기 때문이다. 핸드셰이크가
+  실패하거나 제한 시간이 지나면 그 연결만 닫는다.
 """
 
 import argparse
@@ -113,11 +144,12 @@ import itertools
 import json
 import os
 import socket
+import ssl
 import sys
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -160,28 +192,61 @@ BACKEND_TIMEOUT_SECONDS = 30
 # 요청을 받는 스레드가 멈추라는 신호를 확인하는 간격. stop()이 이만큼 안에 돌아온다.
 SHUTDOWN_POLL_SECONDS = 0.05
 
+# HTTPS로 받는 대역 서버가 연결 하나의 TLS 핸드셰이크를 기다리는 시간의 상한. 브라우저가 미리 열어
+# 두고 쓰지 않는 연결은 이만큼 지나면 닫는다. 핸드셰이크는 연결마다의 스레드에서 하므로, 기다리는
+# 동안에도 다른 연결의 요청을 받는다.
+TLS_HANDSHAKE_TIMEOUT_SECONDS = 30
+
 
 @dataclass(frozen=True)
 class _Backend:
     url: str
+    https: bool
     host: str
     port: int
-    netloc: str
+    # 넘기는 요청의 Host. 백엔드의 `호스트[:포트]`이며, 기본 포트(http의 80, https의 443)이면
+    # 포트를 붙이지 않는다. 브라우저와 프론트엔드의 개발 서버가 Host를 적는 모양이다.
+    host_header: str
 
     @classmethod
-    def parse(cls, url: str) -> Self:
-        """`http://호스트:포트` 꼴의 주소만 받는다. 경로, 쿼리, 사용자 정보가 붙으면 거절한다."""
+    def parse(cls, url: str, *, https: bool = False) -> Self:
+        """`http://호스트:포트`(https이면 `https://호스트[:포트]`) 꼴의 주소만 받는다.
+
+        어느 스킴을 받을지는 대역 서버를 만드는 쪽이 정한다(로컬 모드는 http만, 운영 모드는
+        https만). 다른 스킴이거나 경로, 쿼리, 사용자 정보가 붙으면 거절한다.
+        """
+        scheme, default_port = ("https", 443) if https else ("http", 80)
         parts = urlsplit(url)
         if (
-            parts.scheme != "http"
+            parts.scheme != scheme
             or not parts.hostname
             or parts.username is not None
             or parts.path not in ("", "/")
             or parts.query
             or parts.fragment
         ):
-            raise ValueError(f"backend_url은 http://호스트:포트 꼴이어야 한다: {url!r}")
-        return cls(url=url, host=parts.hostname, port=parts.port or 80, netloc=parts.netloc)
+            raise ValueError(f"backend_url은 {scheme}://호스트:포트 꼴이어야 한다: {url!r}")
+        host_header = parts.netloc
+        if parts.port == default_port:
+            host_header = host_header.rsplit(":", 1)[0]
+        return cls(
+            url=url,
+            https=https,
+            host=parts.hostname,
+            port=parts.port or default_port,
+            host_header=host_header,
+        )
+
+
+def _verifying_context() -> ssl.SSLContext:
+    """백엔드에 HTTPS로 보낼 때의 기본 컨텍스트. 이 컴퓨터가 믿는 CA로 인증서를 확인하고, 주소의
+    호스트 이름이 인증서에 있는지 확인한다.
+
+    http.client에 맡기지 않고 직접 만든다. 맡기면 바꿔 끼울 수 있는
+    `ssl._create_default_https_context`를 따르기 때문이다. 확인을 끄는 길은 두지 않는다. 믿을 수
+    없는 서버로 브라우저의 쿠키를 넘기면 안 된다(ADR-035).
+    """
+    return ssl.create_default_context()
 
 
 def _dropped_headers(connection_values: list[str]) -> frozenset[str]:
@@ -388,10 +453,17 @@ class _StandInServer(ThreadingHTTPServer):
         address: tuple[str, int],
         backend: _Backend,
         observe: Callable[[Exchange], None] | None,
+        *,
+        tls: ssl.SSLContext | None,
+        backend_tls: ssl.SSLContext | None,
     ) -> None:
         super().__init__(address, _StandInHandler)
         self.backend = backend
         self.observe = observe
+        # 서버 쪽 TLS 설정. 있으면 HTTPS로, 없으면 HTTP로 받는다.
+        self.tls = tls
+        # https의 백엔드로 넘길 때 백엔드의 인증서를 확인하는 클라이언트 쪽 컨텍스트.
+        self.backend_tls = backend_tls
         # 요청을 받은 순번과 기록을 남긴 순번을 매기는 카운터. 요청은 스레드마다 따로 받는다.
         self._ticks = itertools.count(1)
         self._lock = threading.Lock()
@@ -407,6 +479,33 @@ class _StandInServer(ThreadingHTTPServer):
             return
         with self._lock:
             self.observe(make(next(self._ticks)))
+
+    def finish_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any
+    ) -> None:
+        """연결 하나를 처리한다. ThreadingMixIn이 연결마다의 스레드에서 부른다.
+
+        HTTPS로 받으면 TLS 핸드셰이크를 여기서 한다. 연결을 받는 루프(get_request)에서 하면,
+        브라우저가 미리 열어 두고 아무것도 보내지 않는 연결 하나가 그 루프를 붙잡아 대역 서버 전체가
+        멈춘다. 표준 라이브러리의 HTTPSServer가 그렇게 하므로 쓰지 않는다. 핸드셰이크가 실패하거나
+        제한 시간이 지나면 그 연결만 닫으며, 그 연결은 기록하지도 백엔드로 넘기지도 않는다.
+        """
+        if self.tls is None:
+            super().finish_request(request, client_address)
+            return
+        assert isinstance(request, socket.socket)
+        request.settimeout(TLS_HANDSHAKE_TIMEOUT_SECONDS)
+        try:
+            connection = self.tls.wrap_socket(request, server_side=True)
+        except OSError:
+            # 실패한 핸드셰이크의 소켓은 wrap_socket이 닫았다. ssl.SSLError도 OSError다.
+            return
+        try:
+            # 핸드셰이크 뒤에는 HTTP로 받을 때처럼 제한 시간 없이 요청을 읽는다.
+            connection.settimeout(None)
+            super().finish_request(connection, client_address)
+        finally:
+            self.shutdown_request(connection)
 
 
 class _StandInHandler(BaseHTTPRequestHandler):
@@ -472,12 +571,23 @@ class _StandInHandler(BaseHTTPRequestHandler):
             return
 
         dropped = _dropped_headers(self.headers.get_all("Connection") or [])
-        conn = http.client.HTTPConnection(
-            backend.host, backend.port, timeout=BACKEND_TIMEOUT_SECONDS
-        )
+        conn: http.client.HTTPConnection
+        if backend.https:
+            # 연결할 때 백엔드의 인증서와 호스트 이름을 확인한다. 확인하지 못하면 요청을 한 바이트도
+            # 보내지 않는다.
+            conn = http.client.HTTPSConnection(
+                backend.host,
+                backend.port,
+                timeout=BACKEND_TIMEOUT_SECONDS,
+                context=server.backend_tls,
+            )
+        else:
+            conn = http.client.HTTPConnection(
+                backend.host, backend.port, timeout=BACKEND_TIMEOUT_SECONDS
+            )
         try:
             conn.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
-            conn.putheader("Host", backend.netloc)
+            conn.putheader("Host", backend.host_header)
             for name, value in self.headers.items():
                 if name.lower() != "host" and name.lower() not in dropped:
                     conn.putheader(name, value)
@@ -486,6 +596,14 @@ class _StandInHandler(BaseHTTPRequestHandler):
             status, reason = response.status, response.reason
             headers = response.getheaders()
             content = response.read()
+        except ssl.SSLCertVerificationError as exc:
+            # 믿을 수 없는 서버로 브라우저의 쿠키를 넘기면 안 된다(ADR-035).
+            self._plain(
+                502,
+                f"백엔드({backend.url})의 인증서를 확인하지 못해 넘기지 않았다: "
+                f"{exc.verify_message}",
+            )
+            return
         except (OSError, http.client.HTTPException) as exc:
             self._plain(502, f"백엔드({backend.url})에 닿지 못했다: {type(exc).__name__}")
             return
@@ -539,6 +657,11 @@ class FrontendStandIn:
 
     `observe`를 주면 요청과 응답 하나마다 `Exchange`를 하나 넘긴다. 요청을 받는 스레드에서 부르므로,
     `observe`는 오래 걸리지 않아야 하고 다른 스레드에서 불려도 안전해야 한다.
+
+    `tls`(서버 쪽 TLS 설정)를 주면 HTTPS로, 주지 않으면 HTTP로 받는다. `backend_https`가 참이면
+    `backend_url`은 `https://호스트[:포트]`여야 하고 백엔드로 HTTPS로 넘기며, 거짓이면
+    `http://호스트:포트`여야 한다. https의 백엔드는 `backend_tls`(기본값은 `_verifying_context()`)로
+    인증서와 호스트 이름을 확인하며, 확인하지 못하면 넘기지 않고 502를 돌려준다.
     """
 
     def __init__(
@@ -548,10 +671,19 @@ class FrontendStandIn:
         listen_port: int,
         backend_url: str,
         observe: Callable[[Exchange], None] | None = None,
+        tls: ssl.SSLContext | None = None,
+        backend_https: bool = False,
+        backend_tls: ssl.SSLContext | None = None,
     ) -> None:
+        if backend_tls is not None and not backend_https:
+            raise ValueError("backend_tls는 https의 백엔드(backend_https=True)에만 쓴다.")
         self._address = (listen_host, listen_port)
-        self._backend = _Backend.parse(backend_url)
+        self._backend = _Backend.parse(backend_url, https=backend_https)
         self._observe = observe
+        self._tls = tls
+        self._backend_tls: ssl.SSLContext | None = None
+        if backend_https:
+            self._backend_tls = backend_tls if backend_tls is not None else _verifying_context()
         self._server: _StandInServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -559,7 +691,13 @@ class FrontendStandIn:
         """포트를 잡고 백그라운드 스레드에서 요청을 받기 시작한다."""
         if self._server is not None:
             raise RuntimeError("대역 서버가 이미 떠 있다.")
-        server = _StandInServer(self._address, self._backend, self._observe)
+        server = _StandInServer(
+            self._address,
+            self._backend,
+            self._observe,
+            tls=self._tls,
+            backend_tls=self._backend_tls,
+        )
         thread = threading.Thread(
             target=server.serve_forever,
             kwargs={"poll_interval": SHUTDOWN_POLL_SECONDS},
@@ -668,6 +806,9 @@ class CheckSettings:
     session_ttl: timedelta
     # 운영 모드인가. 두 쿠키의 Secure의 판정과 고치는 방법의 안내가 이것으로 갈린다.
     prod: bool
+    # 운영 모드의 대역 서버가 HTTPS로 받을 때의 서버 쪽 TLS 설정(stand_in_tls_context). 로컬 모드는
+    # None이며 HTTP로 받는다. SSLContext는 값으로 견줄 수 없으므로 설정끼리 견줄 때 뺀다.
+    tls: ssl.SSLContext | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def local(cls, frontend_url: str, api_port: int, db_port: int) -> Self:
@@ -844,6 +985,35 @@ def _session_ttl(value: str | None) -> timedelta:
     return timedelta(hours=int(value))
 
 
+# 대역 서버의 인증서를 만드는 방법. 브라우저가 https://localhost의 대역 서버를 믿어야 하므로
+# mkcert로 만든다(ADR-035).
+MKCERT_FIX = (
+    "mkcert -install로 이 컴퓨터와 브라우저가 mkcert의 CA를 믿게 한 뒤, mkcert localhost "
+    "127.0.0.1로 만든 인증서(localhost+1.pem)와 개인 키(localhost+1-key.pem)를 --tls-cert와 "
+    "--tls-key로 준다."
+)
+
+
+def stand_in_tls_context(cert: Path, key: Path) -> ssl.SSLContext:
+    """운영 모드의 대역 서버가 HTTPS로 받을 때 쓰는 서버 쪽 TLS 설정.
+
+    파일을 읽지 못하거나 인증서와 개인 키가 짝이 아니면 고치는 방법을 담은 ValueError를 낸다.
+    이유에는 파일의 경로와 예외의 이름만 담고, 키 파일의 내용은 담지 않는다.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        context.load_cert_chain(cert, key)
+    except OSError as error:
+        # ssl.SSLError도 OSError다. 그 reason은 OpenSSL의 이유 코드(KEY_VALUES_MISMATCH 등)다.
+        reason = getattr(error, "reason", None)
+        name = type(error).__name__ + (f"({reason})" if isinstance(reason, str) else "")
+        raise ValueError(
+            f"대역 서버의 인증서(--tls-cert {cert})와 개인 키(--tls-key {key})를 읽지 못했거나 "
+            f"둘이 짝이 아니다: {name}. {MKCERT_FIX}"
+        ) from None
+    return context
+
+
 def resolve_prod_settings(dotenv: Mapping[str, str], *, backend_url: str) -> CheckSettings:
     """운영 모드의 설정. `--env-file`의 값(dotenv)과 `--backend-url`만 본다.
 
@@ -864,10 +1034,13 @@ def resolve_prod_settings(dotenv: Mapping[str, str], *, backend_url: str) -> Che
 
 @dataclass(frozen=True)
 class ProdArgs:
-    """운영 모드(`--prod`)의 두 값."""
+    """운영 모드(`--prod`)의 값."""
 
     env_file: Path
     backend_url: str
+    # 대역 서버가 HTTPS로 받을 때 쓰는 인증서와 개인 키(mkcert로 만든 localhost의 것).
+    tls_cert: Path
+    tls_key: Path
 
 
 @dataclass(frozen=True)
@@ -890,13 +1063,30 @@ def _parser() -> argparse.ArgumentParser:
             "화면에서 계정을 고른다. 스크립트는 시점마다 세 테이블과, 대역 서버가 본 브라우저의\n"
             "상태를 출력하고 testcase.md의 표와 대조한다.\n\n"
             "--prod를 주면 운영 모드다(ADR-035). 운영의 백엔드(--backend-url) 앞에 대역 서버를\n"
-            "띄우고, Neon을 읽기 전용으로 읽어 같은 표로 대조하되 두 쿠키에 Secure가 붙어야 한다."
+            "띄우고, Neon을 읽기 전용으로 읽어 같은 표로 대조하되 두 쿠키에 Secure가 붙어야 한다.\n"
+            "대역 서버는 --tls-cert와 --tls-key의 인증서로 https://localhost:5173에서 HTTPS로\n"
+            "받고, 백엔드의 인증서를 확인하며 HTTPS로 넘긴다. 확인하지 못하면 넘기지 않는다."
         ),
         epilog=(
             "FRONTEND_URL, API_PORT, DB_PORT는 환경변수, 레포 최상위의 .env.local, compose의\n"
             "기본값의 순서로 정한다. compose에도 --env-file .env.local로 같은 파일을 넘긴다.\n"
             "운영 모드는 환경변수를 보지 않고 --env-file의 파일(기본값은 레포 최상위의 .env.prod)\n"
             "에서 FRONTEND_URL, DATABASE_URL, LOGIN_SESSION_TTL_HOURS를 읽는다.\n\n"
+            "운영 모드에 필요한 것:\n"
+            "  - 값을 채운 .env.prod(FRONTEND_URL은 https://localhost:5173). 그 값을\n"
+            f"    {PROD_ENV_SYNC}로 운영에 반영해 두었어야 한다.\n"
+            "  - Google 콘솔의 운영 OAuth 클라이언트에 돌아올 주소로 등록한\n"
+            "    https://localhost:5173/api/auth/google/callback\n"
+            "  - mkcert의 인증서. mkcert -install로 이 컴퓨터와 브라우저가 mkcert의 CA를 믿게\n"
+            "    한 뒤, mkcert localhost 127.0.0.1로 localhost+1.pem과 localhost+1-key.pem을\n"
+            "    만든다.\n"
+            "  - 운영의 허용 목록에 user로 넣은 계정 A와, 넣지 않은 계정 B\n\n"
+            "운영 모드의 실행 예:\n"
+            "  uv run python scripts/login_check.py --prod \\\n"
+            "      --backend-url https://<서비스 주소>.run.app \\\n"
+            "      --tls-cert localhost+1.pem --tls-key localhost+1-key.pem \\\n"
+            "      --allowed-email <운영의 허용 목록에 넣은 계정 A> "
+            "--denied-email <허용 목록에 없는 계정 B>\n\n"
             "종료 코드:\n"
             "  0  스크립트가 판정하는 칸이 모든 시점에서 표와 같다. display_name이 계정 A의\n"
             "     Google 이름인지는 사람이 출력을 보고 대조한다.\n"
@@ -935,6 +1125,21 @@ def _parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="운영의 백엔드 주소(Cloud Run 서비스의 https 주소). --prod에서 반드시 준다.",
     )
+    parser.add_argument(
+        "--tls-cert",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "대역 서버의 인증서(mkcert localhost 127.0.0.1이 만든 localhost+1.pem). "
+            "--prod에서 반드시 준다."
+        ),
+    )
+    parser.add_argument(
+        "--tls-key",
+        type=Path,
+        metavar="PATH",
+        help="대역 서버의 개인 키(localhost+1-key.pem). --prod에서 반드시 준다.",
+    )
     return parser
 
 
@@ -950,13 +1155,25 @@ def parse_args(argv: Sequence[str] | None = None) -> Args:
         parser.error("--allowed-email과 --denied-email은 서로 다른 계정이어야 한다.")
     env_file: Path | None = namespace.env_file
     backend_url: str | None = namespace.backend_url
+    tls_cert: Path | None = namespace.tls_cert
+    tls_key: Path | None = namespace.tls_key
     if not namespace.prod:
-        if env_file is not None or backend_url is not None:
-            parser.error("--env-file과 --backend-url은 --prod와 함께만 쓴다.")
+        if any(value is not None for value in (env_file, backend_url, tls_cert, tls_key)):
+            parser.error("--env-file, --backend-url, --tls-cert, --tls-key는 --prod와 함께만 쓴다.")
         return Args(allowed_email=allowed, denied_email=denied)
     if backend_url is None:
         parser.error("--prod에는 운영의 백엔드 주소(--backend-url)가 필요하다.")
-    prod = ProdArgs(env_file=env_file or PROD_DOTENV_PATH, backend_url=backend_url)
+    if tls_cert is None or tls_key is None:
+        parser.error(
+            "--prod에는 대역 서버의 인증서(--tls-cert)와 개인 키(--tls-key)가 필요하다. "
+            "mkcert localhost 127.0.0.1로 만든다."
+        )
+    prod = ProdArgs(
+        env_file=env_file or PROD_DOTENV_PATH,
+        backend_url=backend_url,
+        tls_cert=tls_cert,
+        tls_key=tls_key,
+    )
     return Args(allowed_email=allowed, denied_email=denied, prod=prod)
 
 
@@ -2094,15 +2311,27 @@ class CheckAbortedError(Exception):
         self.found = tuple(found)
 
 
-def _http_get(backend_url: str, path: str) -> tuple[int, str | None] | None:
+def _http_get(
+    backend_url: str, path: str, *, context: ssl.SSLContext | None = None
+) -> tuple[int, str | None] | None:
     """백엔드에 GET을 보내 상태 코드와 Location을 돌려준다. 닿지 못하면 None.
 
-    리디렉션을 따라가지 않는다. 응답의 Set-Cookie와 본문은 읽기만 하고 버린다.
+    https의 주소에는 HTTPS로 보내며, context(기본값은 대역 서버와 같은 `_verifying_context()`)로
+    인증서와 호스트 이름을 확인한다. 확인하지 못하면 닿지 못한 것(None)으로 본다. 리디렉션을
+    따라가지 않는다. 응답의 Set-Cookie와 본문은 읽기만 하고 버린다.
     """
     parts = urlsplit(backend_url)
-    conn = http.client.HTTPConnection(
-        parts.hostname or "localhost", parts.port or 80, timeout=PREFLIGHT_TIMEOUT_SECONDS
-    )
+    host = parts.hostname or "localhost"
+    conn: http.client.HTTPConnection
+    if parts.scheme == "https":
+        conn = http.client.HTTPSConnection(
+            host,
+            parts.port or 443,
+            timeout=PREFLIGHT_TIMEOUT_SECONDS,
+            context=context if context is not None else _verifying_context(),
+        )
+    else:
+        conn = http.client.HTTPConnection(host, parts.port or 80, timeout=PREFLIGHT_TIMEOUT_SECONDS)
     try:
         conn.request("GET", path)
         response = conn.getresponse()
@@ -2400,12 +2629,28 @@ async def run_checks(settings: CheckSettings, args: Args) -> list[str]:
         with contextlib.suppress(RuntimeError):
             loop.call_soon_threadsafe(exchanges.put_nowait, exchange)
 
-    stand_in = FrontendStandIn(
-        listen_host=settings.frontend_host,
-        listen_port=settings.frontend_port,
-        backend_url=settings.backend_url,
-        observe=observe,
-    )
+    if settings.prod:
+        # 운영 모드의 대역 서버는 HTTPS로 받고, 백엔드로 HTTPS로 넘기며 그 인증서를 확인한다
+        # (ADR-035). 백엔드의 컨텍스트는 넘기지 않는다. 대역 서버의 기본값이 인증서를 확인한다.
+        if settings.tls is None:
+            raise ValueError(
+                "운영 모드의 대역 서버에는 TLS 설정(--tls-cert, --tls-key)이 필요하다."
+            )
+        stand_in = FrontendStandIn(
+            listen_host=settings.frontend_host,
+            listen_port=settings.frontend_port,
+            backend_url=settings.backend_url,
+            observe=observe,
+            tls=settings.tls,
+            backend_https=True,
+        )
+    else:
+        stand_in = FrontendStandIn(
+            listen_host=settings.frontend_host,
+            listen_port=settings.frontend_port,
+            backend_url=settings.backend_url,
+            observe=observe,
+        )
     try:
         stand_in.start()
     except OSError as error:
@@ -2438,7 +2683,9 @@ def _settings(args: Args) -> CheckSettings:
         if not path.is_file():
             raise ValueError(f"운영의 값이 든 파일이 없다: {path}")
         dotenv = parse_dotenv(path.read_text(encoding="utf-8"))
-        return resolve_prod_settings(dotenv, backend_url=args.prod.backend_url)
+        settings = resolve_prod_settings(dotenv, backend_url=args.prod.backend_url)
+        tls = stand_in_tls_context(args.prod.tls_cert, args.prod.tls_key)
+        return replace(settings, tls=tls)
     dotenv = parse_dotenv(DOTENV_PATH.read_text(encoding="utf-8")) if DOTENV_PATH.exists() else {}
     return resolve_settings(os.environ, dotenv)
 

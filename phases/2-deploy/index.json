@@ -53,7 +53,10 @@
     {
       "step": 6,
       "name": "login-check-prod-tls",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-11-27T13:45:08+0900",
+      "summary": "점검 스크립트의 운영 모드가 HTTPS로 받고 HTTPS로 넘기게 했다. `--tls-cert`·`--tls-key`를 `ProdArgs`에 더하고(--prod에 없거나 로컬 모드에서 주면 2), `stand_in_tls_context`가 `_settings`에서 서버 쪽 SSLContext를 만들어 `CheckSettings.tls`(repr·비교 제외)에 담으며(읽지 못하거나 짝이 아니면 경로와 예외 이름, `mkcert -install`·`mkcert localhost 127.0.0.1`의 고치는 방법만 보이고 3), `FrontendStandIn`은 `tls`·`backend_https`·`backend_tls`(기본값 `ssl.create_default_context()`)를 받는다. `_StandInServer.finish_request`가 TLS 핸드셰이크를 연결마다의 스레드에서 하고(제한 30초, 실패하면 그 연결만 닫음), `_Backend.parse(url, https=)`는 스킴을 만드는 쪽이 정하고 `host_header`에서 기본 포트를 뺀다. https의 백엔드로는 `HTTPSConnection`으로 넘기며 인증서를 확인하지 못하면(`SSLCertVerificationError`) 넘기지 않고 502와 이유를 기록하고, `_http_get`도 https에 같은 기본 컨텍스트(주입 가능)로 확인하며 실패하면 None이다. `run_checks`는 운영 모드에서만 `tls`와 `backend_https=True`를 넘기고(로컬의 인자는 그대로, tls가 없으면 ValueError), 독스트링·description·epilog에 운영 모드에 필요한 것과 실행 예, 지키는 것을 더했다. `tests/infra/test_login_check_prod.py`가 openssl로 임시 CA·서명 인증서·자체 서명·다른 이름의 인증서를 만들어(못 찾으면 실패) TC-2.4.3(HTTPS 전달과 헤더·본문·Set-Cookie 보존, 믿을 수 없는 백엔드는 502·미전달, 기본 컨텍스트, 빈 연결, 실패한 핸드셰이크, `_http_get`)과 인자·main의 2·3, run_checks의 배선, 안내를 확인한다(138개, 반증 조건 셋과 hostname만 끄기·_http_get 확인 끄기 변이 모두 빨강 확인)",
+      "completed_at": "2026-11-27T14:04:17+0900"
     },
     {
       "step": 7,

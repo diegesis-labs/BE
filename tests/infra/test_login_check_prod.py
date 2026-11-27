@@ -176,8 +176,12 @@ def leaf_extensions(names: str, *, signed_by_ca: bool) -> str:
     )
 
 
-def openssl(folder: Path, *args: str) -> None:
-    """openssl 명령 하나를 실행한다. 찾지 못하거나 실패하면 테스트를 실패시킨다(건너뛰지 않는다)."""
+def openssl(folder: Path, command: str, *extra: str) -> None:
+    """openssl 명령 하나를 folder에서 실행한다. 찾지 못하거나 실패하면 테스트를 실패시킨다.
+
+    command는 공백으로 나눈다. 파일의 이름에는 공백이 없고, 공백이 든 인자는 extra로 준다.
+    """
+    args = [*command.split(), *extra]
     executable = shutil.which("openssl")
     if executable is None:
         pytest.fail(
@@ -192,11 +196,8 @@ def openssl(folder: Path, *args: str) -> None:
 
 
 def new_key_and_request(folder: Path, name: str, common_name: str) -> None:
-    openssl(
-        folder,
-        "req", "-new", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", f"{name}-key.pem", "-out", f"{name}.csr", "-subj", f"/CN={common_name}",
-    )  # fmt: skip
+    command = f"req -new -newkey rsa:2048 -nodes -keyout {name}-key.pem -out {name}.csr"
+    openssl(folder, command, "-subj", f"/CN={common_name}")
 
 
 def write_extensions(folder: Path, name: str, text: str) -> str:
@@ -232,12 +233,12 @@ def certs(tmp_path_factory: pytest.TempPathFactory) -> Certs:
     folder = tmp_path_factory.mktemp("tls")
 
     new_key_and_request(folder, "ca", "login_check test CA")
+    extensions = write_extensions(folder, "ca", CA_EXTENSIONS)
     openssl(
         folder,
-        "x509", "-req", "-in", "ca.csr", "-signkey", "ca-key.pem", "-days", "2",
-        "-extfile", write_extensions(folder, "ca", CA_EXTENSIONS), "-extensions", "ext",
-        "-out", "ca.pem",
-    )  # fmt: skip
+        "x509 -req -in ca.csr -signkey ca-key.pem -days 2 "
+        f"-extfile {extensions} -extensions ext -out ca.pem",
+    )
 
     signed = (
         ("localhost", "localhost", LOCALHOST_NAMES, 2),
@@ -248,19 +249,19 @@ def certs(tmp_path_factory: pytest.TempPathFactory) -> Certs:
         extensions = write_extensions(folder, name, leaf_extensions(names, signed_by_ca=True))
         openssl(
             folder,
-            "x509", "-req", "-in", f"{name}.csr", "-CA", "ca.pem", "-CAkey", "ca-key.pem",
-            "-set_serial", str(serial), "-days", "2",
-            "-extfile", extensions, "-extensions", "ext", "-out", f"{name}.pem",
-        )  # fmt: skip
+            f"x509 -req -in {name}.csr -CA ca.pem -CAkey ca-key.pem -set_serial {serial} -days 2 "
+            f"-extfile {extensions} -extensions ext -out {name}.pem",
+        )
 
     new_key_and_request(folder, "self-signed", "localhost")
-    extensions = leaf_extensions(LOCALHOST_NAMES, signed_by_ca=False)
+    extensions = write_extensions(
+        folder, "self-signed", leaf_extensions(LOCALHOST_NAMES, signed_by_ca=False)
+    )
     openssl(
         folder,
-        "x509", "-req", "-in", "self-signed.csr", "-signkey", "self-signed-key.pem",
-        "-days", "2", "-extfile", write_extensions(folder, "self-signed", extensions),
-        "-extensions", "ext", "-out", "self-signed.pem",
-    )  # fmt: skip
+        "x509 -req -in self-signed.csr -signkey self-signed-key.pem -days 2 "
+        f"-extfile {extensions} -extensions ext -out self-signed.pem",
+    )
 
     return Certs(
         folder=folder,
@@ -1621,12 +1622,12 @@ def assert_forwarded(
     sent: Headers,
     body: bytes,
     backend: HttpsBackend,
-    stand_in: FrontendStandIn,
+    stand_in_port: int,
 ) -> None:
     """가짜 백엔드가 받은 요청이, 대역 서버가 받은 요청에서 Host만 바꾼 것인지 확인한다."""
     assert (received.method, received.target, received.body) == (method, target, body)
     assert only(received.headers, "Host") == backend.netloc
-    assert only(received.headers, "Host") != f"localhost:{stand_in.port}"
+    assert only(received.headers, "Host") != f"localhost:{stand_in_port}"
     for name in ("Origin", "Referer", "Cookie"):
         sent_values = [value for key, value in sent if key == name]
         received_values = [value for key, value in received.headers if key.lower() == name.lower()]
@@ -1651,8 +1652,9 @@ class TestHttpsStandIn:
     ) -> None:
         target = "/api/auth/google/callback?code=x&state=s"
         with tls_stand_in(https_backend.url, certs, backend_tls=certs.trusting()) as (stand_in, _):
-            sent = callback_headers(stand_in.port)
-            reply = send_https(stand_in.port, "GET", target, sent, context=certs.trusting())
+            port = stand_in.port
+            sent = callback_headers(port)
+            reply = send_https(port, "GET", target, sent, context=certs.trusting())
 
         (received,) = https_backend.requests()
         assert_forwarded(
@@ -1662,7 +1664,7 @@ class TestHttpsStandIn:
             sent=sent,
             body=b"",
             backend=https_backend,
-            stand_in=stand_in,
+            stand_in_port=port,
         )
         assert_relayed(reply)
 
@@ -1673,9 +1675,10 @@ class TestHttpsStandIn:
             stand_in,
             observed,
         ):
-            sent = logout_headers(stand_in.port)
+            port = stand_in.port
+            sent = logout_headers(port)
             reply = send_https(
-                stand_in.port, "POST", LOGOUT_PATH, sent, LOGOUT_BODY, context=certs.trusting()
+                port, "POST", LOGOUT_PATH, sent, LOGOUT_BODY, context=certs.trusting()
             )
 
         (received,) = https_backend.requests()
@@ -1686,7 +1689,7 @@ class TestHttpsStandIn:
             sent=sent,
             body=LOGOUT_BODY,
             backend=https_backend,
-            stand_in=stand_in,
+            stand_in_port=port,
         )
         assert_relayed(reply)
         # 대역 서버의 기록도 로컬 모드와 같다. 백엔드가 보낸 Set-Cookie를 순서대로 모두 담는다.
@@ -1745,7 +1748,9 @@ class TestHttpsStandIn:
         self, certs: Certs, https_backend: HttpsBackend
     ) -> None:
         # 브라우저는 연결을 미리 열어 두고 아무것도 보내지 않기도 한다. 그 연결의 핸드셰이크를
-        # 기다리는 동안에도 다른 연결의 요청을 받아야 한다.
+        # 기다리는 동안에도 다른 연결의 요청을 받아야 한다. 연결을 받는 루프에서 핸드셰이크를 하면
+        # 핸드셰이크의 제한 시간이 지날 때까지 응답이 오지 않으므로, 그보다 짧게 기다린다.
+        assert REPLY_TIMEOUT_SECONDS < login_check.TLS_HANDSHAKE_TIMEOUT_SECONDS
         with (
             tls_stand_in(https_backend.url, certs, backend_tls=certs.trusting()) as (stand_in, _),
             socket.create_connection((LOOPBACK, stand_in.port)),
