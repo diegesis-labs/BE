@@ -24,6 +24,7 @@ def test_shell_tests_are_collected():
         "harness-run.test.sh",
         "harness-pr.test.sh",
         "execute-smoke.test.sh",
+        "cloud-run-deploy.test.sh",
     } <= names
 
 
