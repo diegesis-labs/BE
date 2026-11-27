@@ -13,7 +13,9 @@
     {
       "step": 1,
       "name": "env-local-tooling",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-11-27T12:32:17+0900",
+      "summary": "점검 스크립트의 DOTENV_PATH를 레포 최상위의 `.env.local`로, COMPOSE_UP을 `docker compose --env-file .env.local up --build -d --wait`로 바꾸고 안내 문구의 `.env`를 고쳤고(TC-2.1.3), compose 스모크의 (5)가 이미지 안의 `.env`·`.env.local`·`.env.prod` 세 이름만 찾게 넓혔으며(TC-2.1.4, `.env.example` 같은 견본은 통과), `.dockerignore` 테스트에 `.env.prod`를 더하고, README의 compose 명령에 `--env-file .env.local`과 그 파일이 없을 때의 안내를 붙이고 compose.yaml·test_compose.py의 주석을 `.env.local`로 맞췄다"
     },
     {
       "step": 2,

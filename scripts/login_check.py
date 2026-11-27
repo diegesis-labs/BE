@@ -11,8 +11,9 @@ compose로 서버를 띄우고, 허용 목록에 계정 A를 `user`로 넣은 �
         --denied-email <허용 목록에 없는 계정 B>
 
 `FRONTEND_URL`, `API_PORT`, `DB_PORT`는 compose와 같은 방법으로 정한다. 환경변수가 있으면 그것을,
-없으면 레포 최상위의 `.env`를, 그것도 없으면 compose의 기본값을 쓴다. 대역 서버는 서버가 쓰는 것과
-같은 `FRONTEND_URL`에 떠야 하기 때문이다(E1 T1.7.3).
+없으면 레포 최상위의 `.env.local`을, 그것도 없으면 compose의 기본값을 쓴다. compose도 서버를
+`docker compose --env-file .env.local ...`로 띄우면 같은 파일을 읽는다(ADR-034). 대역 서버는 서버가
+쓰는 것과 같은 `FRONTEND_URL`에 떠야 하기 때문이다(E1 T1.7.3).
 
 ## 사람이 하는 일
 
@@ -606,15 +607,17 @@ DB_LOGIN = "diegesis:diegesis"
 DB_NAME = "diegesis"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
-# compose가 `${...}`를 채우려고 읽는 파일. compose.yaml과 같은 폴더(레포 최상위)에 있다.
-DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env"
+# 로컬의 값이 든 파일. compose에 `--env-file .env.local`로 넘겨 `${...}`를 채우는 파일이며,
+# compose.yaml과 같은 폴더(레포 최상위)에 있다(ADR-034).
+DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env.local"
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1
 EXIT_PREFLIGHT = 3
 EXIT_ABORTED = 4
 
-COMPOSE_UP = "docker compose up --build -d --wait"
+# compose는 이름이 `.env`인 파일만 저절로 읽으므로 `.env.local`은 옵션으로 넘긴다.
+COMPOSE_UP = "docker compose --env-file .env.local up --build -d --wait"
 PSQL = "docker compose exec db psql -U diegesis -d diegesis"
 
 
@@ -647,7 +650,7 @@ class CheckSettings:
 
 
 def parse_dotenv(text: str) -> dict[str, str]:
-    """`.env`의 `이름=값` 줄을 읽는다. 빈 줄과 `#`으로 시작하는 줄은 건너뛴다.
+    """`.env.local`의 `이름=값` 줄을 읽는다. 빈 줄과 `#`으로 시작하는 줄은 건너뛴다.
 
     값을 따옴표로 감쌌으면 닫는 따옴표까지가 값이고, 그 뒤(줄 끝 주석 등)는 compose처럼 버린다.
     감싸지 않았으면 ` #` 뒤의 줄 끝 주석을 뺀다.
@@ -674,8 +677,8 @@ def parse_dotenv(text: str) -> dict[str, str]:
 def _compose_value(
     name: str, environ: Mapping[str, str], dotenv: Mapping[str, str], default: str
 ) -> str:
-    # compose는 셸의 환경변수를 `.env`보다 먼저 보고, `${이름:-기본값}`은 비어 있는 값도
-    # 기본값으로 바꾼다.
+    # compose는 셸의 환경변수를 `--env-file`로 받은 파일보다 먼저 보고, `${이름:-기본값}`은
+    # 비어 있는 값도 기본값으로 바꾼다.
     value = environ[name] if name in environ else dotenv.get(name, "")
     return value or default
 
@@ -736,8 +739,8 @@ def _parser() -> argparse.ArgumentParser:
             "상태를 출력하고 testcase.md의 표와 대조한다."
         ),
         epilog=(
-            "FRONTEND_URL, API_PORT, DB_PORT는 환경변수, 레포 최상위의 .env, compose의 기본값의\n"
-            "순서로 정한다.\n\n"
+            "FRONTEND_URL, API_PORT, DB_PORT는 환경변수, 레포 최상위의 .env.local, compose의\n"
+            "기본값의 순서로 정한다. compose에도 --env-file .env.local로 같은 파일을 넘긴다.\n\n"
             "종료 코드:\n"
             "  0  스크립트가 판정하는 칸이 모든 시점에서 표와 같다. display_name이 계정 A의\n"
             "     Google 이름인지는 사람이 출력을 보고 대조한다.\n"
@@ -795,7 +798,7 @@ def health_problems(status: int | None, *, backend_url: str) -> list[PreflightPr
             problem=f"백엔드({backend_url})의 GET {HEALTH_PATH}가 200이 아니다({seen}).",
             fix=(
                 f"README의 '로컬에서 서버 띄우기'대로 compose로 서버를 띄운다({COMPOSE_UP}). "
-                "API_PORT를 바꿔서 띄웠다면 같은 값을 이 스크립트에도 준다(환경변수나 .env)."
+                "API_PORT를 바꿔서 띄웠다면 같은 값을 이 스크립트에도 준다(환경변수나 .env.local)."
             ),
         )
     ]
@@ -806,8 +809,8 @@ def login_redirect_problems(
 ) -> list[PreflightProblem]:
     """`GET /api/auth/google/login`의 Location에서 redirect_uri와 client_id를 확인한다.
 
-    서버와 이 스크립트의 `FRONTEND_URL`이 다르거나, `.env`에 Google 클라이언트의 값을 넣지 않고
-    compose를 띄웠으면 Google 화면까지 가서야 실패하므로 점검을 시작하기 전에 본다. Location의
+    서버와 이 스크립트의 `FRONTEND_URL`이 다르거나, `.env.local`에 Google 클라이언트의 값을 넣지
+    않고 compose를 띄웠으면 Google 화면까지 가서야 실패하므로 점검을 시작하기 전에 본다. Location의
     나머지(state, nonce, code_challenge)는 보지도 출력하지도 않는다.
     """
     restart = f"고친 뒤에는 서버가 새 값을 받도록 compose로 다시 띄운다({COMPOSE_UP})."
@@ -834,7 +837,8 @@ def login_redirect_problems(
                     f"(지금: {actual}, 기대한 값: {expected})."
                 ),
                 fix=(
-                    "서버와 이 스크립트의 FRONTEND_URL이 다르다. 레포 최상위의 .env와 환경변수의 "
+                    "서버와 이 스크립트의 FRONTEND_URL이 다르다. 레포 최상위의 .env.local과 "
+                    "환경변수의 "
                     f"FRONTEND_URL을 {frontend_url}로 맞춘다. {restart}"
                 ),
             )
@@ -845,8 +849,9 @@ def login_redirect_problems(
             PreflightProblem(
                 problem="서버가 Google에 보내는 client_id가 비어 있다.",
                 fix=(
-                    "레포 최상위의 .env에 GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을 넣는다"
-                    "(cp .env.example .env). compose는 이 두 값을 .env에서 서버에 넘긴다. "
+                    "레포 최상위의 .env.local에 GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을 "
+                    "넣는다(cp .env.example .env.local). compose는 --env-file .env.local로 받은 "
+                    "이 두 값을 서버에 넘긴다. "
                     f"{restart}"
                 ),
             )
@@ -1816,7 +1821,7 @@ async def preflight(settings: CheckSettings, args: Args) -> list[PreflightProble
                 ),
                 fix=(
                     f"compose로 띄웠는지 확인한다({COMPOSE_UP}). DB_PORT를 바꿔서 띄웠다면 "
-                    "같은 값을 이 스크립트에도 준다(환경변수나 .env)."
+                    "같은 값을 이 스크립트에도 준다(환경변수나 .env.local)."
                 ),
             )
         )

@@ -923,7 +923,7 @@ class TestExitCodeWithRealLayer:
     def checks_pass_preflight(
         self, world: FakeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        dotenv = tmp_path / ".env"
+        dotenv = tmp_path / ".env.local"
         dotenv.write_text(
             f"FRONTEND_URL={FRONTEND}\nAPI_PORT={API_PORT}\nDB_PORT={DB_PORT}\n", encoding="utf-8"
         )

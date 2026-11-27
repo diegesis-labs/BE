@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # docker compose로 데이터베이스, 마이그레이션, 서버를 실제로 띄워서 가장 기본적인 동작을 확인하고 내린다.
-# 확인하는 것은 docs/backlog/epic-0/testcase.md의 TC-0.5.1 다섯 가지다. 하나라도 어긋나면 무엇이
+# 확인하는 것은 docs/backlog/epic-0/testcase.md의 TC-0.5.1 다섯 가지이며, (5)가 이미지에서 찾는
+# 파일의 이름은 docs/backlog/epic-2/testcase.md의 TC-2.1.4를 따른다. 하나라도 어긋나면 무엇이
 # 어긋났는지와 compose 로그의 끝부분을 찍고 0이 아닌 코드로 끝난다.
 #
 #   scripts/compose-smoke.sh     인자를 받지 않는다.
@@ -13,8 +14,9 @@
 #   compose는 -p로 넘긴 이름을 COMPOSE_PROJECT_NAME보다 먼저 쓴다.
 # - 이미지는 compose로만 빌드한다(docs/DECISIONS.md의 D-41).
 # - 호스트 포트는 0으로 넘겨 Docker가 비어 있는 포트를 고르게 한다. 개발용 compose와 부딪히지 않는다.
-# - 개발자의 `.env`를 compose의 변수로 읽지 않는다(--env-file /dev/null). 그 안의 값이 스모크를
-#   바꾸지 못하게 하기 위해서다.
+# - compose의 변수로 아무 파일도 읽지 않는다(--env-file /dev/null). 개발자의 `.env`나 `.env.local`에
+#   든 값이 스모크를 바꾸지 못하게 하기 위해서다. CI에는 `.env.local`이 없으므로, 스모크는 그 파일과
+#   Google의 값 없이도 통과해야 한다.
 # - macOS(bash 3.2, BSD 도구)와 Linux(GNU 도구)에서 모두 돈다. sed -i, date, mktemp, stat처럼
 #   둘의 동작이 다른 명령을 쓰지 않는다.
 
@@ -35,18 +37,23 @@ readonly DB_USER="diegesis"
 readonly DB_NAME="diegesis"
 readonly VECTOR_QUERY="SELECT extversion FROM pg_extension WHERE extname = 'vector'"
 readonly HEALTH_BODY='{"status":"ok"}'
-# 인자로 받은 폴더 아래의 모든 .env 파일의 경로를 한 줄에 하나씩 찍는다. 커널이 만드는 가상 파일
+# 인자로 받은 폴더 아래에서 이름이 .env, .env.local, .env.prod인 파일의 경로를 한 줄에 하나씩
+# 찍는다. 앞의 것은 compose가 저절로 읽는 이름이고, 뒤의 둘은 로컬과 운영의 값이 든 파일이다
+# (docs/ADR.md의 ADR-034). 이 세 이름만 찾는다. 설치된 라이브러리 안에 든 .env.example 같은 견본은
+# 비밀값이 아니므로, .env.으로 시작하는 모든 이름으로 넓히지 않는다. 커널이 만드는 가상 파일
 # 시스템(proc, sys, dev)은 이미지의 내용이 아니므로 건너뛴다.
 readonly ENV_FILE_SEARCH='
 import os
 import sys
 
 root = sys.argv[1]
+names = (".env", ".env.local", ".env.prod")
 virtual = {os.path.join(root, name) for name in ("proc", "sys", "dev")}
 for top, dirs, files in os.walk(root):
     dirs[:] = [name for name in dirs if os.path.join(top, name) not in virtual]
-    if ".env" in files:
-        print(os.path.join(top, ".env"))
+    for name in names:
+        if name in files:
+            print(os.path.join(top, name))
 '
 
 # 모든 worktree가 같은 프로젝트 이름을 쓰므로, 스모크 두 개가 겹치면 서로의 컨테이너와 볼륨을 지운다.
@@ -196,11 +203,13 @@ for uid in $api_uids; do
 done
 ok "(4) api 컨테이너의 프로세스가 root가 아니다(Uid: ${api_uids})"
 
-# (5) api 이미지 안에 .env 파일이 없다. 작업 폴더만이 아니라 파일 시스템 전체를 본다. 서버 프로세스의
-# 사용자로는 root만 읽을 수 있는 폴더(/root 등)를 볼 수 없으므로 root로 찾는다.
+# (5) api 이미지 안에 비밀값 파일(.env, .env.local, .env.prod)이 없다. 작업 폴더만이 아니라 파일
+# 시스템 전체를 본다. 서버 프로세스의 사용자로는 root만 읽을 수 있는 폴더(/root 등)를 볼 수 없으므로
+# root로 찾는다.
 env_files=$(compose exec -T --user 0 api python -c "$ENV_FILE_SEARCH" /) \
-  || fail "(5) api 컨테이너에서 .env 파일을 찾지 못했다"
-[ -z "$env_files" ] || fail "(5) api 이미지 안에 .env 파일이 있다: ${env_files}"
-ok "(5) api 이미지 안에 .env 파일이 없다"
+  || fail "(5) api 컨테이너에서 비밀값 파일(.env, .env.local, .env.prod)을 찾는 명령이 실패했다"
+[ -z "$env_files" ] \
+  || fail "(5) api 이미지 안에 비밀값 파일(.env, .env.local, .env.prod)이 있다: ${env_files}"
+ok "(5) api 이미지 안에 비밀값 파일(.env, .env.local, .env.prod)이 없다"
 
 echo "스모크 통과: 다섯 가지를 모두 확인했다"

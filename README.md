@@ -22,8 +22,10 @@ scripts/check.sh    # 린트, 서식, 타입, 테스트를 검사합니다.
 docker compose로 데이터베이스, 마이그레이션, 서버를 함께 띄웁니다. 아래 명령은 레포의 최상위 폴더에서 실행하며, 포트를 바꾸는 명령을 빼면 macOS의 터미널과 Windows의 PowerShell에서 똑같이 쓸 수 있습니다.
 
 ```bash
-docker compose up --build -d --wait   # 이미지를 빌드하고 데이터베이스, 마이그레이션, 서버를 띄운 뒤 서버가 응답할 때까지 기다립니다.
+docker compose --env-file .env.local up --build -d --wait   # 이미지를 빌드하고 데이터베이스, 마이그레이션, 서버를 띄운 뒤 서버가 응답할 때까지 기다립니다.
 ```
+
+`--env-file .env.local`은 compose가 레포 최상위의 `.env.local`에서 값을 읽게 합니다. compose는 이름이 `.env`인 파일만 저절로 읽기 때문입니다. `.env.local`이 아직 없으면 compose가 그 파일을 찾지 못해 실패하므로, 그때에는 `--env-file .env.local`을 빼고 띄우며 서버는 기본값으로 뜹니다.
 
 처음 띄울 때, 그리고 코드를 바꾼 뒤에 이 명령을 씁니다. `--build`가 지금 레포에 있는 코드로 이미지를 다시 빌드하므로, 코드를 바꾼 뒤에 이 옵션을 빼면 바꾸기 전의 코드로 서버가 뜹니다. 처음 띄울 때에는 베이스 이미지를 받고 의존성을 설치하느라 몇 분이 걸립니다.
 
@@ -61,19 +63,19 @@ docker compose down -v        # 서버와 데이터베이스를 내리고, 데�
 
 ```bash
 # macOS의 터미널(zsh, bash)
-API_PORT=8081 DB_PORT=5433 docker compose up --build -d --wait   # 서버를 8081 포트로, 데이터베이스를 5433 포트로 띄웁니다.
+API_PORT=8081 DB_PORT=5433 docker compose --env-file .env.local up --build -d --wait   # 서버를 8081 포트로, 데이터베이스를 5433 포트로 띄웁니다.
 ```
 
 ```powershell
 # Windows의 PowerShell
-$env:API_PORT="8081"; $env:DB_PORT="5433"; docker compose up --build -d --wait   # 서버를 8081 포트로, 데이터베이스를 5433 포트로 띄웁니다.
+$env:API_PORT="8081"; $env:DB_PORT="5433"; docker compose --env-file .env.local up --build -d --wait   # 서버를 8081 포트로, 데이터베이스를 5433 포트로 띄웁니다.
 ```
 
 포트를 바꿨다면 위에서 확인한 주소의 `8080`도 바꾼 값으로 고쳐서 엽니다. 컨테이너끼리는 Docker 안의 주소로 닿으므로, 포트를 바꾸더라도 서버의 설정은 고치지 않아도 됩니다. 그리고 macOS의 터미널에서는 이렇게 넘긴 값이 그 명령 한 번에만 적용되므로 다시 띄울 때에도 같이 적어야 하며, PowerShell에서는 그 창을 닫을 때까지 값이 유지됩니다.
 
 ### 알아 둘 것
 
-- **compose는 `.env`에서 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 세 값만 서버에 넘깁니다.** `DATABASE_URL` 같은 나머지 값은 넘기지 않으므로, `.env`가 없어도 서버는 뜨지만 Google 로그인은 되지 않습니다. 자세한 것은 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#2-처음-시작할-때) 2절에 있습니다.
+- **compose는 `--env-file .env.local`로 받은 `.env.local`에서 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 세 값만 서버에 넘깁니다.** `DATABASE_URL` 같은 나머지 값은 넘기지 않으므로, `.env.local` 없이 띄워도 서버는 뜨지만 Google 로그인은 되지 않습니다. 자세한 것은 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#2-처음-시작할-때) 2절에 있습니다.
 - **이미지는 compose로만 빌드합니다.** `docker build`를 직접 쓰지 않습니다. `docker build`로 만든 이미지가 로컬 이미지 저장소에 실리는지는 각자의 Docker builder 설정에 따라 다르지만, compose는 그 설정과 관계없이 이미지를 싣기 때문입니다([docs/ADR.md](docs/ADR.md#adr-015-로컬-실행-구성과-헬스체크)의 ADR-015). 자세한 규칙은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#1-개발-환경-준비) 1절에 있습니다.
 - **CPU 아키텍처에 맞춰 따로 설정할 것은 없습니다.** compose는 각자의 컴퓨터에서 그 컴퓨터의 CPU 아키텍처로 이미지를 빌드하므로, Apple Silicon Mac과 Windows에서 같은 명령을 그대로 쓰면 됩니다. Docker Hub에는 CI가 `linux/amd64` 이미지만 올리지만, 그 이미지는 배포 환경에서 받는 것이므로 로컬 개발에는 받지 않습니다([docs/ADR.md](docs/ADR.md#adr-014-ci-검사와-컨테이너-이미지)의 ADR-014).
 
@@ -142,16 +144,16 @@ SELECT email, role, created_at FROM allowed_emails ORDER BY created_at;
 
 아래 명령은 레포의 최상위 폴더에서 실행합니다. 명령의 `a@example.com`과 `b@example.com`은 계정 A와 계정 B의 이메일로 바꿉니다.
 
-**1. `.env`를 만듭니다.** 견본을 복사한 뒤 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 채웁니다. `FRONTEND_URL`은 `http://localhost:5173` 그대로 둡니다. 서버가 만드는 돌아올 주소와 대역 서버가 뜨는 주소가 모두 이 값을 따르기 때문입니다. `.env`는 커밋하지 않습니다.
+**1. `.env.local`을 만듭니다.** 견본을 복사한 뒤 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 채웁니다. `FRONTEND_URL`은 `http://localhost:5173` 그대로 둡니다. 서버가 만드는 돌아올 주소와 대역 서버가 뜨는 주소가 모두 이 값을 따르기 때문입니다. `.env.local`은 커밋하지 않습니다.
 
 ```bash
-cp .env.example .env   # 견본을 복사해 .env를 만듭니다.
+cp .env.example .env.local   # 견본을 복사해 .env.local을 만듭니다.
 ```
 
-**2. compose로 서버를 띄웁니다.** `.env`를 바꾼 뒤에는 이 명령으로 다시 띄워야 서버가 새 값을 받습니다. 8080이나 5432 포트를 다른 프로그램이 쓰고 있으면 [포트가 이미 쓰이고 있을 때](#포트가-이미-쓰이고-있을-때)대로 띄우고, 4번의 점검 스크립트에도 같은 `API_PORT`와 `DB_PORT`를 환경변수로 넘깁니다.
+**2. compose로 서버를 띄웁니다.** `.env.local`을 바꾼 뒤에는 이 명령으로 다시 띄워야 서버가 새 값을 받습니다. 8080이나 5432 포트를 다른 프로그램이 쓰고 있으면 [포트가 이미 쓰이고 있을 때](#포트가-이미-쓰이고-있을-때)대로 띄우고, 4번의 점검 스크립트에도 같은 `API_PORT`와 `DB_PORT`를 환경변수로 넘깁니다.
 
 ```bash
-docker compose up --build -d --wait   # 데이터베이스, 마이그레이션, 서버를 띄웁니다. 서버는 .env의 세 값을 받습니다.
+docker compose --env-file .env.local up --build -d --wait   # 데이터베이스, 마이그레이션, 서버를 띄웁니다. 서버는 .env.local의 세 값을 받습니다.
 ```
 
 **3. 계정 A를 허용 목록에 `user`로 넣습니다.** 계정 B는 넣지 않습니다. 이 SQL의 뜻과 다른 SQL은 [허용 목록에 사람 넣고 빼기](#허용-목록에-사람-넣고-빼기)에 있습니다.
@@ -234,7 +236,7 @@ phases/         # harness가 실행한 작업의 기록
 .claude/        # Claude Code의 설정, 명령, 스킬
 compose.yaml    # 로컬에서 데이터베이스, 마이그레이션, 서버를 함께 띄우는 설정
 Dockerfile      # 서버의 컨테이너 이미지를 만드는 방법
-.dockerignore   # 이미지를 빌드할 때 넘기지 않을 파일. .env 같은 비밀값을 여기서 뺀다.
+.dockerignore   # 이미지를 빌드할 때 넘기지 않을 파일. .env.local과 .env.prod 같은 비밀값을 여기서 뺀다.
 alembic.ini     # 마이그레이션 도구(Alembic)의 설정
 ```
 
