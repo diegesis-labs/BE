@@ -21,7 +21,9 @@
     {
       "step": 2,
       "name": "prod-env-sync",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-11-27T12:45:26+0900",
+      "summary": "`scripts/prod_env.py`를 만들었다. `python -m scripts.prod_env [--env-file PATH] [--image docker.io/<이름>/<저장소>:sha-<40자리>]`로 `.env.prod`를 `parse_dotenv`로 읽어 필수 키·빈 값·Cloud Run 예약 이름(PORT, K_*, CLOUD_RUN_*)·설정 클래스에 없는 키·DATABASE_URL의 꼴(asyncpg, ssl=require, sslmode·channel_binding·-pooler 없음)·https의 FRONTEND_URL과 init 인자만 읽는 Settings 하위 클래스의 검증을 gcloud를 부르기 전에 확인하고(틀리면 키와 이유만 출력하고 2), 서비스·Job·시크릿을 list 조회로만 판단해(조회 실패는 1) 시크릿을 만들고 바뀐 값만 `versions add --data-file=-`의 표준 입력으로 올리고 be-run에 secretAccessor를 준 뒤, 서비스와 Job에 같은 숫자 버전의 `--set-secrets`를 걸거나 없으면 `--image`와 정해진 설정으로 만든다. 상수 PROJECT·REGION·SERVICE·JOB·RUNTIME_SERVICE_ACCOUNT·SECRET_PREFIX를 모듈 최상위에 두고, gcloud는 주입한 Runner로만 부른다. `tests/infra/test_prod_env.py`가 가짜 실행기로 TC-2.2.1~2.2.5와 조회·변경 실패, 재실행을 확인한다(56개)"
     },
     {
       "step": 3,

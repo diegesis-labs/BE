@@ -498,8 +498,8 @@ def test_서비스와_Job에_같은_숫자_버전의_참조를_걸고_이미지�
     assert fake.calls_of("run", "jobs", "execute") == []
 
     lines = output_of(capsys).splitlines()
-    assert any(SERVICE in line and "갱신" in line for line in lines)
-    assert any(JOB in line and "갱신" in line for line in lines)
+    assert any("서비스" in line and SERVICE in line and "갱신" in line for line in lines)
+    assert any("Job" in line and JOB in line and "갱신" in line for line in lines)
 
 
 def test_둘_다_있으면_image를_받아도_이미지를_바꾸지_않고_알린다(

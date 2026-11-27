@@ -1,17 +1,136 @@
-"""운영의 값을 `.env.prod`에서 읽어 확인하고, Secret Manager에 올려 Cloud Run에 거는 스크립트(껍데기)."""
+"""운영의 값을 `.env.prod`에서 읽어 확인하고, Secret Manager에 올려 Cloud Run에 거는 스크립트.
 
-from collections.abc import Sequence
+운영의 값은 레포 최상위의 `.env.prod`가 원본이다. 이 스크립트가 키마다 Secret Manager의 시크릿
+`diegesis-be-<키>`에 값을 올리고, Cloud Run의 서비스 `diegesis-be`와 마이그레이션 Job
+`diegesis-be-migrate`에 버전을 고정한 참조로 건다. 서비스와 Job의 설정(서비스 계정, 포트, 인스턴스
+수, 시크릿의 참조)을 정하는 곳은 이 스크립트 하나다(docs/ADR.md의 ADR-034,
+docs/backlog/epic-2/E2-deploy.md의 S2.2).
+
+## 실행 방법
+
+레포 최상위에서 `python -m`으로 실행한다.
+
+    uv run python -m scripts.prod_env                      # 레포 최상위의 .env.prod를 반영한다
+    uv run python -m scripts.prod_env --env-file PATH      # 다른 파일을 반영한다
+    uv run python -m scripts.prod_env --image docker.io/<이름>/diegesis-be:sha-<40자리 16진수>
+
+`python scripts/prod_env.py`로 실행하지 않는다. 이 스크립트는 설정 클래스(`app.core.config`)와
+`.env` 파일을 읽는 함수(`scripts.login_check`)를 import하는데, 파일의 경로로 실행하면 import 경로의
+맨 앞이 `scripts/` 폴더가 되어 레포 최상위의 `app`과 `scripts`를 찾지 못한다. `python -m`은 작업
+폴더인 레포 최상위를 import 경로에 넣는다.
+
+`--image`는 서비스나 Job이 없어서 만들어야 할 때만 쓰인다. 이미 있는 서비스와 Job의 이미지는 바꾸지
+않는다. 이미지를 바꾸는 것은 `main`의 CI다.
+
+사람이 자기 컴퓨터에서 gcloud에 로그인한 뒤 실행한다. CI와 무인 세션(harness)은 실행하지 않는다.
+운영의 리소스를 바꾸기 때문이다.
+
+## 하는 일
+
+1. `.env.prod`를 확인한다. 필수 키와 빈 값, Cloud Run이 정하는 이름, 설정 클래스에 없는 이름,
+   `DATABASE_URL`과 `FRONTEND_URL`의 꼴, 그리고 설정 클래스가 그 값들을 받는지를 본다. 설정
+   클래스는 `.env.prod`의 값만 보며, 환경변수와 작업 폴더의 `.env.local`은 보지 않는다.
+2. `--image`가 `sha-<커밋>` 태그인지 확인한다. 1과 2에서는 gcloud를 부르지 않는다.
+3. 서비스, Job, 시크릿이 있는지와 시크릿마다 최신 버전의 번호와 값을 조회한다. "없음"은 성공한
+   조회의 빈 결과로만 판단한다. 인증이 만료되어 실패한 조회를 "없음"으로 읽으면 이미 있는 것을
+   다시 만들려 들기 때문이다.
+4. 키마다 시크릿을 만들고(없으면), 값이 바뀌었으면 새 버전을 올리고, 런타임 서비스 계정에 읽기
+   권한을 준다.
+5. 서비스와 Job에 같은 `--set-secrets` 목록을 건다. 마이그레이션도 설정 클래스로 값을 읽으므로
+   필수 값이 빠지면 실패하기 때문이다(compose.yaml의 `migrate`). 없으면 정해진 설정으로 만든다.
+
+같은 명령을 다시 돌리면 끊긴 곳부터 이어서 끝까지 반영된다. 이미 있는 것은 만들지 않고, 값이 같은
+시크릿에는 새 버전을 올리지 않는다.
+
+## 종료 코드
+
+- 0: 반영했다.
+- 1: gcloud 명령이 실패했다. 실패한 명령의 인자와 표준 오류를 보여 준다.
+- 2: `.env.prod`나 명령의 인자가 틀렸거나, 서비스나 Job이 없는데 `--image`가 없다. 아무것도 바꾸지
+  않았다.
+
+## 지키는 것
+
+- 비밀값(`.env.prod`의 값)은 gcloud의 표준 입력으로만 넘긴다. 명령의 인자, 임시 파일, 출력, 예외의
+  메시지에 담지 않는다. 명령의 인자는 프로세스 목록과 셸의 기록에 남는다. 시크릿의 값을 조회한
+  명령의 표준 출력은 비교에만 쓰고, 실패한 명령을 알릴 때에도 표준 출력은 보여 주지 않는다.
+- 설정 클래스의 검증 오류는 그대로 출력하지 않는다. pydantic의 오류에는 입력값이 들어갈 수 있다.
+- gcloud를 부르는 곳은 실행기(`Runner`) 하나다. 테스트는 가짜 실행기로 부르는 명령을 확인한다.
+- 모든 gcloud 명령에 `--project`를, Cloud Run 명령에는 `--region`도 붙인다. 사람의 gcloud 기본
+  설정에 기대지 않는다.
+- 시크릿은 숫자 버전으로 참조하며 `latest`를 참조하지 않는다.
+"""
+
+import argparse
+import re
+import shlex
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import parse_qs, urlsplit
 
+from pydantic import ValidationError
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
+
+from app.core.config import Settings
+from scripts.login_check import parse_dotenv
+
+# 운영의 리소스 이름. 배포 스크립트(scripts/cloud-run-deploy.sh)도 같은 이름을 쓴다(E2 S2.3).
 PROJECT = "diegesis-front"
 REGION = "asia-southeast1"
 SERVICE = "diegesis-be"
 JOB = "diegesis-be-migrate"
 RUNTIME_SERVICE_ACCOUNT = "be-run@diegesis-front.iam.gserviceaccount.com"
-SECRET_PREFIX = "diegesis-be-"
+SECRET_PREFIX = "diegesis-be-"  # 시크릿의 이름은 SECRET_PREFIX + 키 (예: diegesis-be-DATABASE_URL)
 DEFAULT_ENV_FILE = Path(__file__).resolve().parent.parent / ".env.prod"
+
+SECRET_ACCESSOR_ROLE = "roles/secretmanager.secretAccessor"
+
+# 서비스를 만들 때의 설정(ADR-034). 프론트엔드의 호스팅이 /api 요청을 넘기므로 인증 없이 부를 수
+# 있게 둔다. 포트는 서버의 기본값(docs/CONFIGURATION.md 3.1절)과 같다.
+SERVICE_SETTINGS = (
+    f"--service-account={RUNTIME_SERVICE_ACCOUNT}",
+    "--port=8080",
+    "--allow-unauthenticated",
+    "--min-instances=0",
+    "--max-instances=3",
+    "--cpu=1",
+    "--memory=512Mi",
+)
+# Job을 만들 때의 설정. 명령은 compose의 `migrate`와 같다. 마이그레이션이 실패하면 다시 시도하지
+# 않고 실패로 끝나야, 배포 스크립트가 서비스를 바꾸지 않는다.
+JOB_SETTINGS = (
+    f"--service-account={RUNTIME_SERVICE_ACCOUNT}",
+    "--command=alembic",
+    "--args=upgrade,head",
+    "--max-retries=0",
+    "--task-timeout=300s",
+)
+
+# 설정 클래스의 필드에 대응하는 환경변수의 이름. 이름에서 필드의 이름으로 간다.
+SETTING_KEYS = {name.upper(): name for name in Settings.model_fields}
+# 기본값이 없는 필드. 설정 클래스에 필수 값을 더하면 여기에도 저절로 들어간다.
+REQUIRED_KEYS = tuple(
+    name.upper() for name, info in Settings.model_fields.items() if info.is_required()
+)
+# Cloud Run이 컨테이너에 넣는 이름. 서비스의 환경변수로 둘 수 없다.
+RESERVED_NAMES = frozenset({"PORT"})
+RESERVED_PREFIXES = ("K_", "CLOUD_RUN_")
+
+DATABASE_URL_SCHEME = "postgresql+asyncpg://"
+# Neon이 주는 주소에 붙어 있지만 asyncpg가 받지 않는 인자(ADR-034).
+UNSUPPORTED_DATABASE_PARAMS = ("sslmode", "channel_binding")
+
+IMAGE_PATTERN = re.compile(
+    r"docker\.io/[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*:sha-[0-9a-f]{40}"
+)
+IMAGE_FORM = "docker.io/<이름>/<저장소>:sha-<40자리 소문자 16진수>"
+
+# `versions add`가 새 버전의 번호를 표준 출력에 내지 않았을 때 표준 오류에서 찾는다.
+CREATED_VERSION_PATTERN = re.compile(r"Created version \[(\d+)\]")
 
 
 @dataclass(frozen=True)
@@ -26,8 +145,355 @@ class Runner(Protocol):
 
 
 def subprocess_runner(args: Sequence[str], *, stdin: str | None = None) -> CommandResult:
-    raise NotImplementedError
+    """명령을 실행한다. `stdin`이 있으면 표준 입력으로 넘기고, 없으면 빈 표준 입력을 준다."""
+    try:
+        completed = subprocess.run(
+            list(args),
+            input=stdin,
+            stdin=None if stdin is not None else subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except FileNotFoundError:
+        return CommandResult(returncode=127, stdout="", stderr=f"명령을 찾을 수 없다: {args[0]}")
+    return CommandResult(completed.returncode, completed.stdout, completed.stderr)
+
+
+# --- 파일 확인 ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Problem:
+    """`.env.prod`에서 틀린 것. 값은 담지 않고 키의 이름과 이유만 담는다."""
+
+    key: str
+    reason: str
+
+
+class _FileValuesSettings(Settings):
+    """init 인자로 받은 값만 읽는 설정 클래스.
+
+    설정 클래스는 환경변수와 작업 폴더의 `.env.local`도 읽는다. 그러면 `.env.prod`에 빠진 값을
+    그것들이 채우거나 맞는 값을 그것들이 틀리게 만들어, 확인의 결과가 이 컴퓨터의 상태에 따라
+    달라진다. 그래서 값을 읽는 곳을 init 인자 하나로 좁힌다. 검증은 설정 클래스의 것을 그대로 쓴다.
+    """
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings,)
+
+
+def is_reserved(key: str) -> bool:
+    return key in RESERVED_NAMES or key.startswith(RESERVED_PREFIXES)
+
+
+def database_url_reasons(url: str) -> list[str]:
+    """운영의 `DATABASE_URL`이 ADR-034의 꼴이 아닌 이유들. 이유에 값을 담지 않는다."""
+    reasons: list[str] = []
+    if not url.startswith(DATABASE_URL_SCHEME):
+        reasons.append(f"{DATABASE_URL_SCHEME}로 시작해야 한다")
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return [*reasons, "주소로 읽을 수 없다"]
+    query = parse_qs(parts.query, keep_blank_values=True)
+    if query.get("ssl") != ["require"]:
+        reasons.append("질의 문자열에 ssl=require가 있어야 한다")
+    for name in UNSUPPORTED_DATABASE_PARAMS:
+        if name in query:
+            reasons.append(f"질의 문자열에 {name}을 두지 않는다. asyncpg가 받지 않는 인자다")
+    if not host:
+        reasons.append("호스트가 없다")
+    elif "-pooler" in host:
+        reasons.append("연결 풀러(-pooler)의 주소가 아니라 직접 연결의 주소를 쓴다")
+    return reasons
+
+
+def settings_problems(values: Mapping[str, str]) -> list[Problem]:
+    """설정 클래스가 `values`(`.env.prod`의 값)를 받는지. 받지 않는 키와 오류의 종류만 돌려준다."""
+    fields = {
+        SETTING_KEYS[key]: value
+        for key, value in values.items()
+        if key in SETTING_KEYS and not is_reserved(key)
+    }
+    try:
+        _FileValuesSettings.model_validate(fields)
+    except ValidationError as error:
+        problems: list[Problem] = []
+        for detail in error.errors(include_input=False, include_url=False):
+            location = detail["loc"]
+            key = str(location[0]).upper() if location else "설정"
+            reason = f"설정 클래스가 받지 않는 값이다(오류의 종류: {detail['type']})"
+            problems.append(Problem(key, reason))
+        return problems
+    return []
+
+
+def check_values(values: Mapping[str, str]) -> list[Problem]:
+    """`.env.prod`의 값에서 틀린 것을 모두 찾는다. gcloud를 부르지 않는다."""
+    problems = [Problem(key, "필수 키가 없다") for key in REQUIRED_KEYS if key not in values]
+    for key, value in values.items():
+        if is_reserved(key):
+            problems.append(Problem(key, "Cloud Run이 정하는 이름이라 둘 수 없다"))
+        elif key not in SETTING_KEYS:
+            problems.append(Problem(key, "설정 클래스에 없는 이름이다. 오타인지 확인한다"))
+        elif not value:
+            problems.append(Problem(key, "값이 비어 있다"))
+    if database_url := values.get("DATABASE_URL"):
+        problems += [Problem("DATABASE_URL", r) for r in database_url_reasons(database_url)]
+    if (frontend_url := values.get("FRONTEND_URL")) and not frontend_url.startswith("https://"):
+        problems.append(Problem("FRONTEND_URL", "https://로 시작해야 한다"))
+    # 위에서 이미 틀린 키는 설정 클래스의 확인에서 다시 알리지 않는다.
+    found = {problem.key for problem in problems}
+    problems += [problem for problem in settings_problems(values) if problem.key not in found]
+    return problems
+
+
+# --- gcloud ---------------------------------------------------------------------------------
+
+
+class CommandError(Exception):
+    """gcloud 명령이 실패했다. 명령의 인자와 표준 오류만 담고, 표준 출력은 담지 않는다."""
+
+    def __init__(self, args: Sequence[str], stderr: str) -> None:
+        self.command = shlex.join(args)
+        self.stderr = stderr
+        super().__init__(self.command)
+
+
+def _gcloud(*args: str) -> list[str]:
+    return ["gcloud", *args, f"--project={PROJECT}", "--quiet"]
+
+
+def _gcloud_run(*args: str) -> list[str]:
+    return _gcloud("run", *args, f"--region={REGION}")
+
+
+def _call(runner: Runner, args: Sequence[str], *, stdin: str | None = None) -> CommandResult:
+    result = runner(args, stdin=stdin)
+    if result.returncode != 0:
+        raise CommandError(args, result.stderr)
+    return result
+
+
+def _listed(runner: Runner, args: Sequence[str]) -> set[str]:
+    """한 줄에 하나씩 나오는 이름의 목록을 조회한다. 실패하면 CommandError를 낸다."""
+    return {line.strip() for line in _call(runner, args).stdout.splitlines() if line.strip()}
+
+
+def _run_resource_exists(runner: Runner, kind: str, name: str) -> bool:
+    filters = (f"--filter=metadata.name={name}", "--format=value(metadata.name)")
+    return name in _listed(runner, _gcloud_run(kind, "list", *filters))
+
+
+@dataclass(frozen=True)
+class SecretState:
+    exists: bool
+    # 사용할 수 있는 버전 가운데 가장 최신의 번호. 버전이 없으면 None이다.
+    latest: int | None
+    # 그 버전의 값이 `.env.prod`의 값과 같은지. 조회한 값 자체는 들고 있지 않는다.
+    matches: bool
+
+
+def _secret_states(runner: Runner, values: Mapping[str, str]) -> dict[str, SecretState]:
+    listed = _listed(
+        runner,
+        _gcloud(
+            "secrets", "list", f"--filter=name~{SECRET_PREFIX}", "--format=value(name.basename())"
+        ),
+    )
+    existing = {name for name in listed if name.startswith(SECRET_PREFIX)}
+    states: dict[str, SecretState] = {}
+    for key, value in values.items():
+        name = SECRET_PREFIX + key
+        if name not in existing:
+            states[key] = SecretState(exists=False, latest=None, matches=False)
+            continue
+        versions = _listed(
+            runner,
+            _gcloud(
+                "secrets",
+                "versions",
+                "list",
+                name,
+                "--filter=state=ENABLED",
+                "--format=value(name.basename())",
+            ),
+        )
+        latest = max((int(version) for version in versions if version.isdigit()), default=None)
+        if latest is None:
+            states[key] = SecretState(exists=True, latest=None, matches=False)
+            continue
+        accessed = _call(
+            runner, _gcloud("secrets", "versions", "access", str(latest), f"--secret={name}")
+        )
+        states[key] = SecretState(exists=True, latest=latest, matches=accessed.stdout == value)
+    return states
+
+
+def _add_version(runner: Runner, name: str, value: str) -> int:
+    """값을 표준 입력으로 넘겨 새 버전을 올리고, 그 번호를 돌려준다."""
+    args = _gcloud(
+        "secrets", "versions", "add", name, "--data-file=-", "--format=value(name.basename())"
+    )
+    result = _call(runner, args, stdin=value)
+    number = result.stdout.strip()
+    if number.isdigit():
+        return int(number)
+    if created := CREATED_VERSION_PATTERN.search(result.stderr):
+        return int(created.group(1))
+    raise CommandError(args, "새 버전의 번호를 gcloud의 출력에서 찾지 못했다")
+
+
+def _require_image(image: str | None) -> str:
+    # 서비스나 Job이 없으면 시크릿을 바꾸기 전에 --image를 요구했으므로, 여기서는 언제나 있다.
+    if image is None:
+        raise RuntimeError("서비스나 Job을 만들려면 --image가 있어야 한다")
+    return image
+
+
+def sync(values: Mapping[str, str], image: str | None, runner: Runner) -> int:
+    """확인을 마친 값을 Secret Manager와 Cloud Run에 반영한다. gcloud가 실패하면 CommandError."""
+    has_service = _run_resource_exists(runner, "services", SERVICE)
+    has_job = _run_resource_exists(runner, "jobs", JOB)
+    missing = [
+        label
+        for label, exists in ((f"서비스 {SERVICE}", has_service), (f"Job {JOB}", has_job))
+        if not exists
+    ]
+    if missing and image is None:
+        print(
+            f"{', '.join(missing)}이(가) 없다. 만들려면 --image {IMAGE_FORM}로 이미지를 준다. "
+            "아무것도 바꾸지 않았다.",
+            file=sys.stderr,
+        )
+        return 2
+
+    states = _secret_states(runner, values)
+    versions: dict[str, int] = {}
+    actions: dict[str, str] = {}
+    for key, value in values.items():
+        name = SECRET_PREFIX + key
+        state = states[key]
+        if not state.exists:
+            _call(runner, _gcloud("secrets", "create", name, "--replication-policy=automatic"))
+        if state.latest is not None and state.matches:
+            versions[key] = state.latest
+            actions[key] = f"그대로 버전 {state.latest}"
+        else:
+            versions[key] = _add_version(runner, name, value)
+            actions[key] = f"새 버전 {versions[key]}"
+        member = f"--member=serviceAccount:{RUNTIME_SERVICE_ACCOUNT}"
+        role = f"--role={SECRET_ACCESSOR_ROLE}"
+        _call(runner, _gcloud("secrets", "add-iam-policy-binding", name, member, role))
+
+    set_secrets = "--set-secrets=" + ",".join(
+        f"{key}={SECRET_PREFIX}{key}:{version}" for key, version in versions.items()
+    )
+    if has_service:
+        _call(runner, _gcloud_run("services", "update", SERVICE, set_secrets))
+        service_action = "갱신"
+    else:
+        image_arg = f"--image={_require_image(image)}"
+        _call(runner, _gcloud_run("deploy", SERVICE, image_arg, *SERVICE_SETTINGS, set_secrets))
+        service_action = "만듦"
+    if has_job:
+        _call(runner, _gcloud_run("jobs", "update", JOB, set_secrets))
+        job_action = "갱신"
+    else:
+        image_arg = f"--image={_require_image(image)}"
+        _call(runner, _gcloud_run("jobs", "create", JOB, image_arg, *JOB_SETTINGS, set_secrets))
+        job_action = "만듦 (실행하지 않았다)"
+
+    print("반영했다.")
+    print("시크릿:")
+    for key, action in actions.items():
+        print(f"  {key}: {action} ({SECRET_PREFIX}{key})")
+    print(f"서비스 {SERVICE}: {service_action}")
+    print(f"Job {JOB}: {job_action}")
+    if image is not None and not missing:
+        print(
+            "서비스와 Job이 모두 있어서 --image로 받은 이미지는 쓰지 않았다. "
+            "이미지를 바꾸는 것은 main의 CI다."
+        )
+    return 0
+
+
+# --- 진입점 ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Args:
+    env_file: Path
+    image: str | None
+
+
+def parse_args(argv: Sequence[str] | None) -> Args:
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.prod_env",
+        description=(
+            ".env.prod를 확인하고 Secret Manager에 올린 뒤, "
+            "Cloud Run의 서비스와 마이그레이션 Job에 버전을 고정한 참조로 건다."
+        ),
+    )
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=DEFAULT_ENV_FILE,
+        help="반영할 파일. 기본값은 레포 최상위의 .env.prod다.",
+    )
+    parser.add_argument(
+        "--image",
+        help=f"서비스나 Job이 없을 때 만들 이미지({IMAGE_FORM}). 있는 것의 이미지는 바꾸지 않는다.",
+    )
+    namespace = parser.parse_args(argv)
+    return Args(env_file=namespace.env_file, image=namespace.image)
 
 
 def main(argv: Sequence[str] | None = None, *, runner: Runner = subprocess_runner) -> int:
-    raise NotImplementedError
+    args = parse_args(argv)
+
+    try:
+        text = args.env_file.read_text(encoding="utf-8")
+    except OSError, UnicodeDecodeError:
+        print(f"{args.env_file}를 읽지 못했다. 아무것도 바꾸지 않았다.", file=sys.stderr)
+        return 2
+    values = parse_dotenv(text)
+    if problems := check_values(values):
+        print(f"{args.env_file}에 틀린 것이 있어 아무것도 바꾸지 않았다.", file=sys.stderr)
+        for problem in problems:
+            print(f"  {problem.key}: {problem.reason}", file=sys.stderr)
+        return 2
+
+    if args.image is not None and not IMAGE_PATTERN.fullmatch(args.image):
+        print(
+            f"--image는 {IMAGE_FORM} 꼴이어야 한다. latest는 받지 않는다. 아무것도 바꾸지 않았다.",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        return sync(values, args.image, runner)
+    except CommandError as error:
+        print(
+            "gcloud 명령이 실패해서 멈췄다. 같은 명령을 다시 돌리면 이어서 반영한다.",
+            file=sys.stderr,
+        )
+        print(f"명령: {error.command}", file=sys.stderr)
+        print(f"표준 오류:\n{error.stderr}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
