@@ -19,8 +19,9 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 맨 앞이 `scripts/` 폴더가 되어 레포 최상위의 `app`과 `scripts`를 찾지 못한다. `python -m`은 작업
 폴더인 레포 최상위를 import 경로에 넣는다.
 
-`--image`는 서비스나 Job이 없어서 만들어야 할 때만 쓰인다. 이미 있는 서비스와 Job의 이미지는 바꾸지
-않는다. 이미지를 바꾸는 것은 `main`의 CI다.
+`--image`는 서비스나 Job이 없어서 만들어야 할 때만 쓰인다. 서비스가 있으면 서비스와 Job의 이미지를
+바꾸지 않는다. 이미지를 바꾸는 것은 `main`의 CI다. 서비스가 없는 처음 배포에서는 Job도 그
+이미지로 맞춰 마이그레이션을 실행한다(하는 일 5).
 
 사람이 자기 컴퓨터에서 gcloud에 로그인한 뒤 실행한다. CI와 무인 세션(harness)은 실행하지 않는다.
 운영의 리소스를 바꾸기 때문이다.
@@ -39,7 +40,10 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 5. 서비스와 Job에 같은 `--set-secrets` 목록을 건다. 마이그레이션도 설정 클래스로 값을 읽으므로
    필수 값이 빠지면 실패하기 때문이다(compose.yaml의 `migrate`). 없으면 정해진 설정으로 만들고,
    있으면 정해진 설정을 다시 건다. 설정을 정하는 곳이 이 스크립트 하나이므로, 상수를 고치고 다시
-   돌리면 운영에 반영된다.
+   돌리면 운영에 반영된다. 서비스가 없으면(처음 배포) Job을 `--image`의 이미지로 만들거나 바꾸고,
+   마이그레이션을 실행해 성공한 뒤에야 서비스를 만든다. 서비스를 먼저 띄우면 마이그레이션 전이나
+   마이그레이션이 실패한 뒤에 새 코드가 빈 스키마 위에서 돌기 때문이다(E2의 못 박을 것 5). 서비스가
+   있으면 마이그레이션은 실행하지 않는다. 그것은 CI의 반영 스크립트가 한다.
 6. 서비스를 인증 없이 부를 수 있는 권한(`allUsers`의 `roles/run.invoker`)을 건다. `gcloud run deploy
    --allow-unauthenticated`는 이 권한을 걸지 못해도 경고만 내고 0으로 끝나며, `services update`는
    그 옵션을 받지 않는다. 그래서 만들 때와 갱신할 때 모두 따로 건다.
@@ -53,8 +57,9 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 ## 종료 코드
 
 - 0: 반영했다.
-- 1: gcloud 명령이 실패했다. 실패한 명령의 인자와 표준 오류를 보여 준다. 또는 시크릿과 Job까지
-  반영했지만 서비스의 새 리비전이 트래픽을 모두 받지 않는다(하는 일 7).
+- 1: gcloud 명령이 실패했다. 실패한 명령의 인자와 표준 오류를 보여 준다. 처음 배포의
+  마이그레이션이 실패했으면 서비스는 만들지 않았다. 또는 시크릿과 Job까지 반영했지만 서비스의 새
+  리비전이 트래픽을 모두 받지 않는다(하는 일 7).
 - 2: `.env.prod`나 명령의 인자가 틀렸거나, 서비스나 Job이 없는데 `--image`가 없다. 아무것도 바꾸지
   않았다.
 
@@ -401,6 +406,13 @@ def _traffic_problem(runner: Runner) -> str | None:
     return f"새 리비전({ready or '읽지 못함'})이 트래픽을 모두 받지 않는다(지금: {serving})"
 
 
+def _allow_unauthenticated(runner: Runner) -> None:
+    """서비스를 인증 없이 부를 수 있는 권한을 건다(모듈 독스트링의 6)."""
+    member = f"--member={INVOKER_MEMBER}"
+    role = f"--role={INVOKER_ROLE}"
+    _call(runner, _gcloud_run("services", "add-iam-policy-binding", SERVICE, member, role))
+
+
 def _require_image(image: str | None) -> str:
     # 서비스나 Job이 없으면 시크릿을 바꾸기 전에 --image를 요구했으므로, 여기서는 언제나 있다.
     if image is None:
@@ -449,8 +461,36 @@ def sync(values: Mapping[str, str], image: str | None, runner: Runner) -> int:
     if has_service:
         _call(runner, _gcloud_run("services", "update", SERVICE, *SERVICE_SETTINGS, set_secrets))
         service_action = "갱신"
+        _allow_unauthenticated(runner)
+        traffic_problem = _traffic_problem(runner)
+        if has_job:
+            _call(runner, _gcloud_run("jobs", "update", JOB, *JOB_SETTINGS, set_secrets))
+            job_action = "갱신"
+        else:
+            image_arg = f"--image={_require_image(image)}"
+            _call(runner, _gcloud_run("jobs", "create", JOB, image_arg, *JOB_SETTINGS, set_secrets))
+            job_action = "만듦 (실행하지 않았다)"
     else:
+        # 처음 배포. 반영할 이미지로 마이그레이션을 먼저 마치고, 성공한 뒤에야 서비스를 만든다.
+        # 서비스를 먼저 띄우면 새 코드가 빈 스키마 위에서 돈다(모듈 독스트링의 5, ADR-034).
         image_arg = f"--image={_require_image(image)}"
+        if has_job:
+            # 있는 Job의 이미지는 반영할 이미지보다 옛것일 수 있으므로 이미지도 바꾼다.
+            job_args = ("jobs", "update", JOB, image_arg, *JOB_SETTINGS, set_secrets)
+            job_action = "갱신, 마이그레이션을 실행했다"
+        else:
+            job_args = ("jobs", "create", JOB, image_arg, *JOB_SETTINGS, set_secrets)
+            job_action = "만듦, 마이그레이션을 실행했다"
+        _call(runner, _gcloud_run(*job_args))
+        try:
+            _call(runner, _gcloud_run("jobs", "execute", JOB, "--wait"))
+        except CommandError:
+            print(
+                f"마이그레이션(Job {JOB}의 실행)이 실패해서 서비스 {SERVICE}를 만들지 않았다. "
+                "마이그레이션을 고친 뒤 같은 명령을 다시 돌리면, 마이그레이션부터 다시 한다.",
+                file=sys.stderr,
+            )
+            raise
         _call(
             runner,
             _gcloud_run(
@@ -463,17 +503,8 @@ def sync(values: Mapping[str, str], image: str | None, runner: Runner) -> int:
             ),
         )
         service_action = "만듦"
-    member = f"--member={INVOKER_MEMBER}"
-    role = f"--role={INVOKER_ROLE}"
-    _call(runner, _gcloud_run("services", "add-iam-policy-binding", SERVICE, member, role))
-    traffic_problem = _traffic_problem(runner) if has_service else None
-    if has_job:
-        _call(runner, _gcloud_run("jobs", "update", JOB, *JOB_SETTINGS, set_secrets))
-        job_action = "갱신"
-    else:
-        image_arg = f"--image={_require_image(image)}"
-        _call(runner, _gcloud_run("jobs", "create", JOB, image_arg, *JOB_SETTINGS, set_secrets))
-        job_action = "만듦 (실행하지 않았다)"
+        _allow_unauthenticated(runner)
+        traffic_problem = None
 
     if traffic_problem is not None:
         print(
