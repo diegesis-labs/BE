@@ -16,7 +16,9 @@ test_login_check_judge.py가 확인한다. 이 파일은 그 둘을 `main`까지
 `run_checks`)는 monkeypatch로 가짜로 바꾸고, 불린 인자를 기록한다. 데이터베이스에 연결하는 가장
 아래의 함수(`connect_read_only`)는 불리면 테스트가 실패하게 바꾼다. 가짜를 거치지 않고
 데이터베이스에 닿는 길이 생겨도 개발용 데이터베이스에 닿지 않고 바로 드러나게 하기 위해서다. 설정은
-임시 폴더의 `.env`에서 읽게 해서, 개발자의 `.env`와 환경변수가 결과를 바꾸지 않게 한다.
+임시 폴더의 `.env.local`에서 읽게 해서, 개발자의 `.env.local`과 환경변수가 결과를 바꾸지 않게 한다.
+
+점검 스크립트가 값을 읽는 파일과 서버를 띄우라는 안내의 compose 명령(TC-2.1.3)도 이 파일이 확인한다.
 """
 
 import asyncio
@@ -38,6 +40,8 @@ from scripts.login_check import (
     CheckAbortedError,
     CheckSettings,
     PrecheckProblem,
+    health_problems,
+    login_redirect_problems,
     main,
     preflight,
 )
@@ -46,7 +50,7 @@ A = "reader-a@example.com"
 B = "outsider-b@example.com"
 ARGV = ["--allowed-email", A, "--denied-email", B]
 
-# compose의 기본값과 다른 값을 써서, `.env`에서 읽은 값이 그대로 각 확인에 쓰이는지 본다.
+# compose의 기본값과 다른 값을 써서, `.env.local`에서 읽은 값이 그대로 각 확인에 쓰이는지 본다.
 FRONTEND = "http://localhost:5199"
 API_PORT = 18080
 DB_PORT = 15432
@@ -116,8 +120,8 @@ class Fakes:
 
 @pytest.fixture
 def dotenv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """`main`이 읽는 `.env`. 세 값의 환경변수는 지워서 이 파일의 값이 쓰이게 한다."""
-    path = tmp_path / ".env"
+    """`main`이 읽는 `.env.local`. 세 값의 환경변수는 지워서 이 파일의 값이 쓰이게 한다."""
+    path = tmp_path / ".env.local"
     path.write_text(
         f"FRONTEND_URL={FRONTEND}\nAPI_PORT={API_PORT}\nDB_PORT={DB_PORT}\n", encoding="utf-8"
     )
@@ -180,7 +184,10 @@ def shown_sql(sql: str) -> str:
 
 
 def assert_all_checks_ran(fakes: Fakes) -> None:
-    """점검을 시작하기 전의 네 확인을 모두 했다. 각 확인은 `.env`의 값과 명령의 인자를 썼다."""
+    """점검을 시작하기 전의 네 확인을 모두 했다.
+
+    각 확인은 `.env.local`의 값과 명령의 인자를 썼다.
+    """
     assert fakes.http_calls == [(BACKEND, HEALTH_PATH), (BACKEND, LOGIN_PATH)]
     assert fakes.precheck_calls == [(DATABASE, A, B)]
     assert fakes.port_calls == [("localhost", 5199)]
@@ -382,3 +389,73 @@ class TestResultOfChecks:
         assert len(fakes.run_calls) == 1
         assert "점검을 끝내지 못했다. 5분 안에 돌아오지 않았다." in err
         assert "=== 결과" not in out
+
+
+# --- TC-2.1.3: 점검 스크립트가 읽는 파일과 compose 명령의 안내 --------------------------------
+# compose는 이름이 `.env`인 파일만 저절로 읽으므로, 로컬의 파일이 `.env.local`이 된 뒤에는 서버를
+# `docker compose --env-file .env.local ...`로 띄운다. 점검 스크립트도 compose와 같은 값을 쓰도록
+# 같은 파일을 읽어야 한다(ADR-034). 안내는 COMPOSE_UP 상수와 비교하지 않고 글자 그대로 본다. 상수를
+# `.env.local` 없는 명령으로 되돌려도 상수와의 비교는 통과하기 때문이다.
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+COMPOSE_UP_WITH_ENV_LOCAL = "docker compose --env-file .env.local up --build -d --wait"
+# `.env.local`이나 `.env.example`이 아닌 `.env` 그 자체. 뒤에 한글 조사가 붙어도 맞는다.
+BARE_DOTENV = re.compile(r"\.env(?![.A-Za-z0-9_])")
+
+
+def assert_guides_env_local(fix: str) -> None:
+    """서버를 (다시) 띄우라는 고치는 방법이 `--env-file .env.local`을 붙인 compose 명령을 보인다."""
+    assert COMPOSE_UP_WITH_ENV_LOCAL in fix, fix
+    assert "docker compose up" not in fix, fix
+    assert not BARE_DOTENV.search(fix), f"`.env.local`이 아니라 `.env`를 가리킨다: {fix}"
+
+
+class TestReadsEnvLocalAndGuidesComposeWithIt:
+    """TC-2.1.3. 읽는 파일은 레포 최상위의 `.env.local`이다.
+
+    서버를 (다시) 띄우라는 안내의 compose 명령에는 `--env-file .env.local`이 있다.
+    """
+
+    def test_dotenv_path_is_env_local_at_repo_root(self) -> None:
+        # 이 테스트는 `dotenv` fixture를 쓰지 않으므로 모듈에 적힌 그대로의 경로를 본다.
+        assert login_check.DOTENV_PATH == REPO_ROOT / ".env.local"
+
+    def test_server_down_fix_guides_compose_with_env_local(self) -> None:
+        (problem,) = health_problems(None, backend_url=BACKEND)
+
+        assert_guides_env_local(problem.fix)
+
+    def test_login_redirect_fixes_guide_compose_with_env_local(self) -> None:
+        not_redirecting = login_redirect_problems(500, None, frontend_url=FRONTEND)
+        wrong_settings = login_redirect_problems(
+            302,
+            google_location(client_id="", redirect_uri=BACKEND + CALLBACK_PATH),
+            frontend_url=FRONTEND,
+        )
+
+        assert len(not_redirecting) == 1
+        assert len(wrong_settings) == 2
+        for problem in [*not_redirecting, *wrong_settings]:
+            assert_guides_env_local(problem.fix)
+        # Google의 두 값을 넣을 파일은 `.env.local`이다.
+        client_id_fix = wrong_settings[1].fix
+        assert "cp .env.example .env.local" in client_id_fix
+        assert "최상위의 .env.local에 GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을" in client_id_fix
+
+    def test_database_unreachable_fix_guides_compose_with_env_local(
+        self, fakes: Fakes, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        fakes.precheck_error = ConnectionRefusedError(61, "Connection refused")
+
+        code = main(ARGV)
+
+        err = capsys.readouterr().err
+        assert code == 3
+        (fix,) = [line for line in err.splitlines() if "compose로 띄웠는지" in line]
+        assert_guides_env_local(fix)
+
+    def test_help_says_settings_come_from_env_local(self) -> None:
+        epilog = login_check._parser().epilog or ""
+
+        assert "레포 최상위의 .env.local" in epilog
+        assert not BARE_DOTENV.search(epilog), epilog

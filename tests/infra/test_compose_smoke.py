@@ -1,4 +1,4 @@
-"""`scripts/compose-smoke.sh`와 `.gitattributes`의 테스트 (TC-0.5.5, TC-0.5.1의 판정).
+"""`scripts/compose-smoke.sh`와 `.gitattributes`의 테스트 (TC-0.5.5, TC-0.5.1의 판정, TC-2.1.4).
 
 스크립트를 실제로 돌려서 다섯 가지를 확인하는 것(TC-0.5.1)은 스크립트 자신이 한다.
 이 파일은 Docker 없이 돈다. 스크립트의 내용을 읽고(주석 줄은 뺀다), 가짜 `docker`를 앞세워
@@ -106,7 +106,7 @@ def run_script(tmp_path: Path, bin_dir: Path, *args: str, env: dict[str, str] | 
 # 환경변수(FAKE_*)로 그 출력을 바꿔서 확인 하나를 어긋나게 한다.
 # api 컨테이너에서 도는 파이썬 코드 가운데 uid를 읽는 것 밖의 코드는 가짜 이미지의 파일 시스템
 # (FAKE_IMAGE_ROOT)에서 실제로 돌린다. 작업 폴더는 그 아래의 app이고, 인자로 넘긴 "/"는
-# 가짜 이미지의 최상위로 바꾼다. 그래서 .env를 만드는 위치로 (5)를 어긋나게 할 수 있다.
+# 가짜 이미지의 최상위로 바꾼다. 그래서 비밀값 파일을 만드는 위치로 (5)를 어긋나게 할 수 있다.
 FAKE_STACK_PORT = "49153"
 FAKE_STACK_DOCKER = f"""#!{sys.executable}
 import os
@@ -404,28 +404,33 @@ def test_script_fails_when_one_check_does_not_hold(
     assert "스모크 통과" not in run.output
 
 
-def test_script_fails_when_env_file_is_in_workdir(tmp_path: Path) -> None:
+# (5)가 이미지에서 찾는 비밀값 파일의 이름. 로컬의 값은 `.env.local`, 운영의 값은 `.env.prod`에
+# 있고, `.env`는 compose가 저절로 읽는 이름이다(TC-2.1.4, ADR-034).
+SECRET_ENV_NAMES = [".env", ".env.local", ".env.prod"]
+
+
+@pytest.mark.parametrize("name", SECRET_ENV_NAMES)
+def test_script_fails_when_env_file_is_in_workdir(tmp_path: Path, name: str) -> None:
     image_root = make_fake_image(tmp_path)
-    (image_root / "app" / ".env").write_text("DATABASE_URL=x\n", encoding="utf-8")
+    (image_root / "app" / name).write_text("DATABASE_URL=x\n", encoding="utf-8")
 
     run = run_against_fake_stack(tmp_path, image_root)
 
     assert run.returncode != 0, run.output
     assert "스모크 실패: (5)" in run.output, run.output
+    assert f"app/{name}" in run.output, f"어디에서 {name}을 찾았는지 알리지 않는다"
     assert "스모크 통과" not in run.output
 
 
-@pytest.mark.parametrize(
-    "location",
-    [
-        "app/app/.env",
-        "usr/local/lib/python3/.env",
-        "root/.env",
-    ],
-)
-def test_script_fails_when_env_file_is_anywhere_in_image(tmp_path: Path, location: str) -> None:
-    # TC-0.5.1 (5)는 작업 폴더가 아니라 api 이미지 전체에 .env가 없는지를 본다.
+@pytest.mark.parametrize("name", SECRET_ENV_NAMES)
+@pytest.mark.parametrize("folder", ["app/app", "usr/local/lib/python3", "root"])
+def test_script_fails_when_env_file_is_anywhere_in_image(
+    tmp_path: Path, folder: str, name: str
+) -> None:
+    # TC-0.5.1 (5)는 작업 폴더가 아니라 api 이미지 전체에 비밀값 파일이 없는지를 본다.
+    # TC-2.1.4: `.env`라는 이름만 찾으면 `.env.local`과 `.env.prod`의 경우에 통과해 버린다.
     image_root = make_fake_image(tmp_path)
+    location = f"{folder}/{name}"
     env_file = image_root / location
     env_file.parent.mkdir(parents=True, exist_ok=True)
     env_file.write_text("DATABASE_URL=x\n", encoding="utf-8")
@@ -434,8 +439,47 @@ def test_script_fails_when_env_file_is_anywhere_in_image(tmp_path: Path, locatio
 
     assert run.returncode != 0, run.output
     assert "스모크 실패: (5)" in run.output, run.output
-    assert location in run.output, "어디에서 .env를 찾았는지 알리지 않는다"
+    assert location in run.output, f"어디에서 {name}을 찾았는지 알리지 않는다"
     assert "스모크 통과" not in run.output
+
+
+def test_script_reports_every_env_file_it_finds(tmp_path: Path) -> None:
+    # 한 폴더에 여러 비밀값 파일이 있으면 하나만 알리고 나머지를 놓치지 않는다.
+    image_root = make_fake_image(tmp_path)
+    for name in SECRET_ENV_NAMES:
+        (image_root / "root" / name).parent.mkdir(parents=True, exist_ok=True)
+        (image_root / "root" / name).write_text("DATABASE_URL=x\n", encoding="utf-8")
+
+    run = run_against_fake_stack(tmp_path, image_root)
+
+    assert run.returncode != 0, run.output
+    found = [line.strip() for line in run.output.splitlines() if "root/.env" in line]
+    for name in SECRET_ENV_NAMES:
+        assert any(line.endswith(f"root/{name}") for line in found), (name, run.output)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "usr/local/lib/python3/site-packages/somepackage/.env.example",
+        "usr/local/lib/python3/site-packages/somepackage/.env.sample",
+        "app/app/.envrc",
+    ],
+)
+def test_script_passes_when_only_sample_env_files_are_in_image(
+    tmp_path: Path, location: str
+) -> None:
+    # 세 이름만 찾는다. 설치된 라이브러리 안의 `.env.example` 같은 견본은 비밀값이 아니므로,
+    # `.env`로 시작하는 모든 이름으로 넓히면 스모크가 까닭 없이 실패한다.
+    image_root = make_fake_image(tmp_path)
+    sample = image_root / location
+    sample.parent.mkdir(parents=True, exist_ok=True)
+    sample.write_text("DATABASE_URL=\n", encoding="utf-8")
+
+    run = run_against_fake_stack(tmp_path, image_root)
+
+    assert run.returncode == 0, run.output
+    assert "확인: (5)" in run.output, run.output
 
 
 def test_env_file_search_runs_as_root(tmp_path: Path) -> None:
