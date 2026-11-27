@@ -25,19 +25,20 @@ GITHUB_SHA=<SHA> GITHUB_REPOSITORY=diegesis-labs/BE scripts/cloud-run-deploy.sh 
 
 **5. 운영의 허용 목록.** Neon 콘솔의 SQL Editor에서 README의 "허용 목록에 사람 넣고 빼기"의 SQL로 계정 A를 `user`로 넣는다. 계정 B는 넣지 않는다.
 
-**6. 인증서.** mkcert로 이 컴퓨터가 믿는 `localhost`의 인증서를 만든다. `mkcert -install`은 이 컴퓨터의 신뢰 저장소에 mkcert의 CA를 더한다. 인증서와 키는 커밋하지 않는다.
+**6. 인증서.** mkcert로 이 컴퓨터가 믿는 `localhost`의 인증서를 만든다. `mkcert -install`은 이 컴퓨터의 신뢰 저장소에 mkcert의 CA를 더한다. 인증서와 개인 키는 커밋하지 않도록 README처럼 레포 밖의 `~/.diegesis-tls`에 만든다.
 
 ```bash
 brew install mkcert
 mkcert -install
-mkcert localhost 127.0.0.1   # localhost+1.pem과 localhost+1-key.pem을 만든다
+mkdir -p ~/.diegesis-tls
+(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)   # localhost+1.pem과 localhost+1-key.pem을 만든다
 ```
 
 **7. 점검 스크립트.** 프론트엔드의 개발 서버가 5173 포트를 쓰고 있으면 끄고 실행한다. 점검 전 상태가 아래 표의 "로그인 전"과 다르면 스크립트는 점검을 시작하지 않고 상태를 맞추는 SQL을 보여 준 뒤 끝난다. 그 SQL을 Neon의 SQL Editor에서 실행하고 다시 돌린다.
 
 ```bash
 uv run python scripts/login_check.py --prod --env-file <MAIN>/.env.prod \
-    --backend-url <BACKEND> --tls-cert localhost+1.pem --tls-key localhost+1-key.pem \
+    --backend-url <BACKEND> --tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem \
     --allowed-email <A> --denied-email <B>
 ```
 

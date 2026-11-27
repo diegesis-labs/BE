@@ -215,7 +215,7 @@ uv run python scripts/login_check.py --allowed-email a@example.com --denied-emai
 **1. Neon 프로젝트를 만듭니다.** 조직 ID는 `neon orgs list`로, 프로젝트 ID는 만든 뒤의 출력이나 `neon projects list`로 봅니다.
 
 ```bash
-neon projects create --name diegesis --region-id aws-ap-southeast-1 --pg-version 19 --org-id <Neon 조직 ID>   # 싱가포르에 PostgreSQL 19 프로젝트를 만듭니다.
+neon projects create --name diegesis --region-id aws-ap-southeast-1 --pg-version 19 --org-id <Neon 조직 ID>   # 싱가포르에 로컬과 같은 버전의 PostgreSQL 프로젝트를 만듭니다.
 ```
 
 그다음 연결 문자열을 `neon connection-string`으로 얻어 `.env.prod`의 `DATABASE_URL`로 넣습니다. 연결 문자열에는 비밀번호가 들어 있으므로 화면에 띄우지 않고, 아래 명령으로 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#32-데이터베이스) 3.2절의 꼴로 바꿔 `.env.prod`의 끝에 바로 더합니다. 이 명령은 `postgresql://`을 `postgresql+asyncpg://`로 바꾸고, `sslmode`와 `channel_binding`이 든 질의 문자열을 `?ssl=require`로 바꿉니다. `.env.prod`에 `DATABASE_URL` 줄이 아직 없을 때 한 번만 실행합니다. 호스트에 `-pooler`가 붙은 주소였다면 6번의 `scripts/prod_env.py`가 이유를 알리고 멈춥니다.
@@ -349,7 +349,7 @@ uv run python scripts/login_check.py --prod \
 
 결과를 읽는 법은 로컬의 점검과 같습니다. 시점마다 기대하는 상태는 [docs/backlog/epic-2/testcase.md](docs/backlog/epic-2/testcase.md#운영-로그인-점검의-테이블-상태)의 "운영 로그인 점검의 테이블 상태"에 있으며, 스크립트도 그 표로 판정합니다. 로컬의 표와 다른 점은 두 가지입니다. `diegesis_session` 쿠키와 로그인을 시작할 때 심은 `diegesis_oauth_state` 쿠키에 `Secure`가 붙어야 하고, `expires_at`은 `.env.prod`의 `LOGIN_SESSION_TTL_HOURS`(없으면 336시간)로 봅니다. 운영 모드에서도 스크립트는 쿠키의 값과 데이터베이스의 주소를 출력하지 않으며, 데이터베이스는 호스트 이름만 보여 줍니다.
 
-점검을 마친 뒤에도 운영의 `FRONTEND_URL`은 `https://localhost:5173` 그대로 둡니다. 프론트엔드가 배포된 백엔드에 연결할 때 프론트엔드의 주소로 바꿉니다([docs/ADR.md](docs/ADR.md#adr-035-운영-로그인-점검)의 ADR-035).
+점검을 마친 뒤의 운영 `FRONTEND_URL`을 언제 바꾸는지는 [docs/INFRA.md](docs/INFRA.md#35-google-로그인-설정) 3.5절에 있습니다.
 
 ## 백엔드가 하는 일
 

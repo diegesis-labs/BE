@@ -119,6 +119,8 @@ RED 커밋을 따로 남기는 이유는, 테스트를 먼저 썼다는 사실�
 
 `app/` 밖에 있는 실행 환경의 파일은 `tests/infra/`에서 테스트합니다. `Dockerfile`, `.dockerignore`, `compose.yaml`, `scripts/compose-smoke.sh`, `.github/workflows/`의 파일, 그리고 `alembic.ini`와 마이그레이션 리비전의 템플릿(`migrations/script.py.mako`)이 여기에 해당합니다. 이 파일들의 내용 가운데 단언할 수 있는 것, 예를 들어 버전이 서로 맞는지, 빠지면 안 되는 항목이 있는지, 작업이 정해진 순서로 실행되는지를 테스트로 확인합니다.
 
+`scripts/`의 Python 스크립트(`login_check.py`, `prod_env.py`)도 `tests/infra/`에서 테스트합니다. 셸 스크립트의 테스트는 대상과 같은 폴더의 `<이름>.test.sh`에 두며(예: `scripts/cloud-run-deploy.test.sh`, `scripts/hooks/*.test.sh`), `scripts/test_guards.py`가 이것들을 모아 pytest에서 돌립니다.
+
 여러 테스트가 함께 쓰는 도우미, 예를 들어 통합 테스트용 데이터베이스를 띄우는 코드는 `tests/support/`에 두고, 그 도우미의 테스트도 같은 폴더에 둡니다. 이 도우미는 `app/`의 파일을 대상으로 하지 않으므로 위 표의 대응 규칙을 따르지 않습니다.
 
 아래 파일은 선언과 조립만 하므로 테스트를 먼저 쓰지 않아도 됩니다. 그 대신 이 파일들에는 판정하는 로직을 넣지 않습니다.

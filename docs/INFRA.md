@@ -5,7 +5,7 @@ description: 백엔드를 어디에 어떻게 배포할지에 관해 이미 정�
 
 # 인프라
 
-이 문서는 배포 환경에 관한 내용을 다룹니다. 백엔드는 Docker 컨테이너로 배포하고, `main` 브랜치에 합쳐진 코드를 자동으로 배포합니다([ADR-010](ADR.md#adr-010-배포-방식)). 프론트엔드와 백엔드는 GCP에, 음원은 Cloudflare R2에 두며, 도메인은 Cloudflare에서 삽니다([ADR-023](ADR.md#adr-023-배포-인프라)). 백엔드는 GCP 프로젝트 `diegesis-front`의 Cloud Run 서비스 `diegesis-be`(asia-southeast1)로 돌고, 데이터베이스는 Neon(싱가포르, PostgreSQL 19)에 둡니다. 운영의 설정값은 `.env.prod`를 원본으로 Secret Manager에 두고, `main`의 CI가 새 이미지를 운영에 반영합니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)).
+이 문서는 배포 환경에 관한 내용을 다룹니다. 백엔드는 Docker 컨테이너로 배포하고, `main` 브랜치에 합쳐진 코드를 자동으로 배포합니다([ADR-010](ADR.md#adr-010-배포-방식)). 프론트엔드와 백엔드는 GCP에, 음원은 Cloudflare R2에 두며, 도메인은 Cloudflare에서 삽니다([ADR-023](ADR.md#adr-023-배포-인프라)). 백엔드는 GCP 프로젝트 `diegesis-front`의 Cloud Run 서비스 `diegesis-be`(asia-southeast1)로 돌고, 데이터베이스는 Neon(싱가포르)에 둡니다. 운영의 설정값은 `.env.prod`를 원본으로 Secret Manager에 두고, `main`의 CI가 새 이미지를 운영에 반영합니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)).
 
 이 문서는 1절에 정해진 것을, 2절에 배포 환경이 지켜야 하는 조건을 적습니다. 그리고 3절에는 항목마다 정해진 내용이나 아직 정해야 하는 것과 고려할 점을 적습니다. 운영 환경을 세우고 다루는 명령은 [README의 "운영"](../README.md#운영)에 있습니다.
 
@@ -18,7 +18,7 @@ description: 백엔드를 어디에 어떻게 배포할지에 관해 이미 정�
 | 로컬의 마이그레이션 | compose의 일회성 서비스 `migrate`가 실행하고, API 서버는 그 서비스가 성공한 뒤에 뜹니다([ADR-015](ADR.md#adr-015-로컬-실행-구성과-헬스체크)). |
 | 백엔드를 올린 곳 | GCP 프로젝트 `diegesis-front`의 Cloud Run 서비스 `diegesis-be`이며, 리전은 asia-southeast1(싱가포르)입니다. 자세한 내용은 [3.1절](#31-백엔드를-gcp의-어느-서비스에-올릴-것인가)에 있습니다. |
 | 프론트엔드를 올린 곳 | 같은 프로젝트의 Cloud Run이며, 리전은 asia-northeast3(서울)입니다. |
-| 데이터베이스 | Neon의 무료 등급이며, 리전은 싱가포르(`aws-ap-southeast-1`)이고 PostgreSQL은 19입니다. 연결 풀러를 거치지 않고 직접 연결합니다. 자세한 내용은 [3.2절](#32-postgresql을-어디에-둘-것인가)에 있습니다. |
+| 데이터베이스 | Neon의 무료 등급이며, 리전은 싱가포르(`aws-ap-southeast-1`)이고 PostgreSQL은 로컬과 같은 버전입니다. 연결 풀러를 거치지 않고 직접 연결합니다. 자세한 내용은 [3.2절](#32-postgresql을-어디에-둘-것인가)에 있습니다. |
 | 운영의 설정값 | 레포 최상위의 `.env.prod`가 원본이며, `scripts/prod_env.py`가 Secret Manager에 올려 Cloud Run의 서비스와 마이그레이션 Job에 겁니다. 자세한 내용은 [3.6절](#36-비밀값-관리)에 있습니다. |
 | 자동 배포 | 코드가 `main` 브랜치에 합쳐지면 CI가 컨테이너 이미지를 만들어 Docker Hub에 올리고, `deploy` job이 마이그레이션 Job을 실행한 뒤 서비스의 이미지를 바꿉니다. 자세한 내용은 [3.7절](#37-자동-배포)에 있습니다. |
 | 컨테이너 이미지의 보관 | 만든 이미지는 Docker Hub의 공개 저장소에 저장하며, `linux/amd64` 이미지만 올립니다([ADR-014](ADR.md#adr-014-ci-검사와-컨테이너-이미지)). |
@@ -72,7 +72,7 @@ flowchart LR
 
 ### 3.2 PostgreSQL을 어디에 둘 것인가
 
-PostgreSQL은 Neon의 무료 등급에 둡니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)). 프로젝트의 리전은 백엔드의 Cloud Run과 같은 지역인 `aws-ap-southeast-1`(싱가포르)이고, PostgreSQL은 19이며, pgvector를 쓸 수 있습니다. 백엔드는 연결 풀러를 거치지 않고 직접 연결하며, 그 주소의 꼴은 [CONFIGURATION.md 3.2절](CONFIGURATION.md#32-데이터베이스)에 있습니다. 프로젝트를 만드는 명령은 [README의 "운영 환경을 처음 세우기"](../README.md#운영-환경을-처음-세우기)에 있습니다.
+PostgreSQL은 Neon의 무료 등급에 둡니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)). 프로젝트의 리전은 백엔드의 Cloud Run과 같은 지역인 `aws-ap-southeast-1`(싱가포르)이고, PostgreSQL은 로컬과 테스트가 쓰는 버전(`compose.yaml`의 `db` 이미지)과 같으며, pgvector를 쓸 수 있습니다. 백엔드는 연결 풀러를 거치지 않고 직접 연결하며, 그 주소의 꼴은 [CONFIGURATION.md 3.2절](CONFIGURATION.md#32-데이터베이스)에 있습니다. 프로젝트를 만드는 명령은 [README의 "운영 환경을 처음 세우기"](../README.md#운영-환경을-처음-세우기)에 있습니다.
 
 무료 등급에는 아래 한계가 있습니다. 숫자는 바뀔 수 있으므로 Neon의 공식 안내로 확인합니다.
 
@@ -159,7 +159,7 @@ flowchart LR
 - **데이터베이스까지 확인하는 준비 상태 엔드포인트는 만들지 않습니다.** Cloud Run은 준비 상태 확인을 요구하지 않습니다. 서버가 데이터베이스에 연결되는지는 같은 이미지로 실행한 마이그레이션이 확인하고, 반영한 뒤에는 `/api/health`가 `{"status":"ok"}`를 답하는지를 확인합니다([ADR-015](ADR.md#adr-015-로컬-실행-구성과-헬스체크)).
 - **이미지는 `linux/amd64` 하나만 올립니다.** Cloud Run이 이 이미지로 돕니다([ADR-014](ADR.md#adr-014-ci-검사와-컨테이너-이미지)).
 - **반영하기 직전에 그 커밋이 `main`의 최신인지 확인합니다.** 마이그레이션 전과 서비스를 바꾸기 전에 확인하며, 최신이 아니면 바꾸지 않고 끝납니다. 더 새 커밋의 CI가 반영하기 때문입니다. 이 확인이 반영의 순서를 지키므로 `deploy` job에는 고정된 concurrency 그룹을 두지 않으며, `main`의 push를 취소하지 않는다는 규칙(ADR-014)은 그대로입니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)).
-- **반영을 되돌리는 일은 자동화하지 않습니다.** 되돌릴 때에는 사람이 Cloud Run의 이전 리비전으로 트래픽을 옮기거나, 고친 코드를 다시 합칩니다.
+- **반영을 되돌리는 일은 자동화하지 않습니다.** 되돌릴 때에는 사람이 Cloud Run의 이전 리비전으로 트래픽을 옮기거나, 고친 코드를 다시 합칩니다. 이전 리비전으로 트래픽을 옮겨 두면 그 뒤의 반영과 `scripts/prod_env.py`가 만든 새 리비전은 트래픽을 받지 않으므로, 두 스크립트는 트래픽을 옮기지 않고 실패로 끝나며 트래픽을 최신 리비전으로 돌리는 명령(`gcloud run services update-traffic diegesis-be --to-latest`)을 알립니다. 되돌린 이유가 해결되면 그 명령으로 트래픽을 돌립니다.
 
 CI가 쓰는 값은 아래와 같이 GitHub에 등록합니다. 이 값들은 코드에 적지 않습니다(ADR-014). 운영의 설정값(`.env.prod`의 값)은 GitHub에 등록하지 않습니다(3.6절).
 
