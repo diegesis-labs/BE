@@ -354,6 +354,9 @@ for failing in token manifest; do
   check "그때 gcloud를 부르지 않는다(${failing})" "" "$(gcloud_calls)"
   contains "그때 Docker Hub를 조회하지 못했다고 알린다(${failing})" "Docker Hub" "$ERR"
 done
+MANIFEST_BODY="$(printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"%s","platform":{"architecture":"arm64","os":"linux"}},{"digest":"%s","platform":{"architecture":"amd64","os":"linux"}}]}' \
+  "$(digest_of "$OLD_IMAGE")" "$(digest_of "$IMAGE")")" run "$IMAGE"
+check "linux/amd64가 목록의 맨 앞이 아니어도 그 digest를 고른다" 0 "$RC"
 MANIFEST_BODY='{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"sha256:aaaa","platform":{"architecture":"arm64","os":"linux"}}]}' run "$IMAGE"
 check "이미지 목록에 linux/amd64가 없으면 1" 1 "$RC"
 check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
