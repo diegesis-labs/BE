@@ -25,6 +25,25 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# harness-run.sh가 무인 세션의 git 자격 증명 도우미를 비우려고 거는 명령줄 수준의 설정(docs/ADR.md의 ADR-039).
+HELPER_RESET = {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "credential.helper",
+    "GIT_CONFIG_VALUE_0": "",
+}
+
+
+def push_env(environ) -> dict:
+    """push에 쓸 환경. harness-run.sh가 건 도우미 초기화(HELPER_RESET)만 걷는다.
+
+    세 값이 모두 그대로일 때만 걷는다. 사람이 다른 용도로 건 GIT_CONFIG_*는 그대로 넘긴다.
+    """
+    env = dict(environ)
+    if all(env.get(key) == value for key, value in HELPER_RESET.items()):
+        for key in HELPER_RESET:
+            del env[key]
+    return env
+
 
 @contextlib.contextmanager
 def progress_indicator(label: str):
@@ -121,6 +140,18 @@ class StepExecutor:
         p.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # --- git ---
+
+    def _push_branch(self):
+        """phase의 브랜치를 push한다. 사람이 --push로 맡긴 일이므로 사람의 git 자격 증명 도우미로 한다."""
+        branch = f"feat-{self._phase_name}"
+        r = subprocess.run(
+            ["git", "push", "-u", "origin", branch],
+            cwd=self._root, capture_output=True, text=True, env=push_env(os.environ),
+        )
+        if r.returncode != 0:
+            print(f"\n  ERROR: git push 실패: {r.stderr.strip()}")
+            sys.exit(1)
+        print(f"  ✓ Pushed to origin/{branch}")
 
     def _run_git(self, *args) -> subprocess.CompletedProcess:
         cmd = ["git"] + list(args)
@@ -570,12 +601,7 @@ class StepExecutor:
                 print(f"  ✓ {msg}")
 
         if self._auto_push:
-            branch = f"feat-{self._phase_name}"
-            r = self._run_git("push", "-u", "origin", branch)
-            if r.returncode != 0:
-                print(f"\n  ERROR: git push 실패: {r.stderr.strip()}")
-                sys.exit(1)
-            print(f"  ✓ Pushed to origin/{branch}")
+            self._push_branch()
 
         print(f"\n{'='*60}")
         print(f"  Phase '{self._phase_name}' completed!")
