@@ -224,12 +224,13 @@ PY
   echo "$wt"
 }
 
+# TMPDIR은 이 테스트의 임시 폴더다. harness-run.sh가 만드는 격리 폴더를 trap이 함께 지운다.
 run_loop() { # run_loop <worktree> <인자...> → 종료 코드를 RC에 둔다
   local wt="$1"
   shift
   (
     cd "$wt" &&
-      PATH="$STUB_BIN:$PATH" SCENARIO="$SCENARIO" \
+      PATH="$STUB_BIN:$PATH" SCENARIO="$SCENARIO" TMPDIR="$TMP" \
         GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
         bash scripts/harness-run.sh demo "$@"
   ) >"$TMP/out.log" 2>&1
