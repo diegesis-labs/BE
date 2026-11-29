@@ -125,7 +125,9 @@ check "줄이 여럿이면 마지막 것" 1 "$(read_marker "$M" verdict major)"
 #   $SCENARIO/review_mode   — noreport | nomarker
 #   $SCENARIO/fix_mode      — nofile | nomarker | dirty | uncommitted
 #   $SCENARIO/calls         — 호출 기록 ("review" / "fix", 그리고 --model 값)
-#   $SCENARIO/env           — 호출마다 세 도구의 설정 폴더와 토큰 변수의 상태 (execute.py도 적는다)
+#   $SCENARIO/env           — 호출마다 세 도구의 설정 폴더, 토큰 변수, GH_TOKEN의 값, git 자격 증명 도우미가
+#                             사람의 비밀번호를 내주는지 (execute.py도 적는다). git의 시스템 설정과 전역 설정은
+#                             run_loop가 가짜로 바꿔 두므로 이 기록이 이 컴퓨터의 키체인에 닿지 않는다.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STUB_BIN="$TMP/bin"
@@ -152,8 +154,10 @@ state() { # state <변수 이름> → unset | missing | nonempty | empty
 kind=other
 [ -n "${HARNESS_FIX:-}" ] && kind=fix
 [ -n "${HARNESS_REVIEW:-}" ] && kind=review
-tokens="$(env | grep -oE '^(GH_TOKEN|GITHUB_TOKEN|NEON_API_KEY)=' | tr -d '=' | tr '\n' ',' | sed 's/,$//')"
-echo "$kind gcloud=$(state CLOUDSDK_CONFIG) gh=$(state GH_CONFIG_DIR) neon=$(state NEON_CONFIG_DIR) tokens=$tokens" >>"$SCENARIO/env"
+tokens="$(env | grep -oE '^(GITHUB_TOKEN|NEON_API_KEY)=' | tr -d '=' | tr '\n' ',' | sed 's/,$//')"
+git_password="$(printf 'protocol=https\nhost=github.com\n\n' | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null |
+  grep -q '^password=human-secret$' && echo human || echo none)"
+echo "$kind gcloud=$(state CLOUDSDK_CONFIG) gh=$(state GH_CONFIG_DIR) neon=$(state NEON_CONFIG_DIR) tokens=$tokens gh_token=${GH_TOKEN-unset} git_password=$git_password" >>"$SCENARIO/env"
 if [ -n "${HARNESS_REVIEW:-}" ]; then
   echo "review model=$model run=${HARNESS_RUN:-}" >>"$SCENARIO/calls"
   mode="$(cat "$SCENARIO/review_mode" 2>/dev/null)"
@@ -191,6 +195,7 @@ make_repo() { # make_repo <이름> <execute.py 종료 코드> → worktree 경�
   cp "$SCRIPT_DIR/harness-run.sh" "$base/scripts/"
   cat >"$base/scripts/execute.py" <<'PY'
 import os
+import subprocess
 import sys
 
 
@@ -203,13 +208,25 @@ def state(name):
     return "nonempty" if os.listdir(value) else "empty"
 
 
+def git_password():
+    r = subprocess.run(
+        ["git", "credential", "fill"],
+        input="protocol=https\nhost=github.com\n\n",
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    return "human" if "password=human-secret" in r.stdout.splitlines() else "none"
+
+
 scenario = os.environ.get("SCENARIO")
 if scenario:
-    tokens = ",".join(t for t in ("GH_TOKEN", "GITHUB_TOKEN", "NEON_API_KEY") if t in os.environ)
+    tokens = ",".join(t for t in ("GITHUB_TOKEN", "NEON_API_KEY") if t in os.environ)
     with open(os.path.join(scenario, "env"), "a") as f:
         f.write(
             f"exec gcloud={state('CLOUDSDK_CONFIG')} gh={state('GH_CONFIG_DIR')} "
-            f"neon={state('NEON_CONFIG_DIR')} tokens={tokens}\n"
+            f"neon={state('NEON_CONFIG_DIR')} tokens={tokens} "
+            f"gh_token={os.environ.get('GH_TOKEN', 'unset')} git_password={git_password()}\n"
         )
 PY
   printf 'sys.exit(%s)\n' "$2" >>"$base/scripts/execute.py"
@@ -226,12 +243,16 @@ PY
 
 # TMPDIR은 이 테스트의 임시 폴더다. harness-run.sh가 만드는 격리 폴더를 trap이 함께 지운다.
 # LOOP_TMPDIR을 주면 그 값을 TMPDIR로 넘긴다.
+# git의 시스템 설정은 읽지 않고, 전역 설정은 빈 파일(LOOP_GIT_CONFIG_GLOBAL을 주면 그 파일)로 둔다. 이 컴퓨터의
+# 자격 증명 도우미(osxkeychain 등)가 가짜 세션의 `git credential fill`에 답하지 않게 하기 위해서다.
+: >"$TMP/empty-gitconfig"
 run_loop() { # run_loop <worktree> <인자...> → 종료 코드를 RC에 둔다
   local wt="$1"
   shift
   (
     cd "$wt" &&
       PATH="$STUB_BIN:$PATH" SCENARIO="$SCENARIO" TMPDIR="${LOOP_TMPDIR:-$TMP}" \
+        GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${LOOP_GIT_CONFIG_GLOBAL:-$TMP/empty-gitconfig}" \
         GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
         bash scripts/harness-run.sh demo "$@"
   ) >"$TMP/out.log" 2>&1
@@ -422,16 +443,32 @@ echo "자격 증명 격리"
 # 무인 세션은 --dangerously-skip-permissions로 돈다. 사람의 gcloud(프로젝트 관리자), gh, neon 로그인을
 # 물려받으면 운영과 GitHub를 바꿀 수 있다. harness-run.sh는 세 도구의 설정 폴더를 빈 임시 폴더로 두고
 # 토큰 변수를 지운 채로 execute.py와 리뷰·처분 세션을 띄운다(ADR-037, 3차 리뷰 SEC-2).
+# 빈 설정 폴더와 토큰 변수의 삭제만으로는 GitHub가 남는다. gh는 GH_TOKEN이 없으면 키체인의 토큰을 꺼내고
+# (`gh auth token`), git은 자격 증명 도우미(osxkeychain)로 사람의 토큰을 내준다(4차 리뷰 SEC-1, ADR-039).
+# 그래서 GH_TOKEN에 무효한 값을 주고, 명령줄 수준의 git 설정으로 도우미 목록을 비운다.
 HUMAN="$TMP/human-config"
 mkdir -p "$HUMAN/gcloud" "$HUMAN/gh" "$HUMAN/neon"
 touch "$HUMAN/gcloud/credentials.db" "$HUMAN/gh/hosts.yml" "$HUMAN/neon/credentials.json"
-ISOLATED="gcloud=empty gh=empty neon=empty tokens="
+# 사람의 git 자격 증명 도우미를 흉내 낸다. 물으면 사람의 비밀번호를 내준다.
+cat >"$HUMAN/git-credential-human" <<'HELPER'
+#!/usr/bin/env bash
+[ "${1:-}" = get ] && printf 'username=human\npassword=human-secret\n'
+exit 0
+HELPER
+chmod +x "$HUMAN/git-credential-human"
+printf '[credential]\n\thelper = %s\n' "$HUMAN/git-credential-human" >"$HUMAN/gitconfig"
+check "준비: 가짜 사람의 도우미는 격리 없이 물으면 비밀번호를 내준다" 1 \
+  "$(printf 'protocol=https\nhost=github.com\n\n' | GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$HUMAN/gitconfig" GIT_TERMINAL_PROMPT=0 \
+    git credential fill 2>/dev/null | grep -c '^password=human-secret$')"
+ISOLATED="gcloud=empty gh=empty neon=empty tokens= gh_token=harness-isolated-no-github-access git_password=none"
 WT="$(make_repo creds 0)"
 scenario creds "0 1 0" "0 0 0"
-GH_TOKEN=human-gh GITHUB_TOKEN=human-github NEON_API_KEY=human-neon \
+GH_TOKEN=human-gh GITHUB_TOKEN=human-github NEON_API_KEY=human-neon LOOP_GIT_CONFIG_GLOBAL="$HUMAN/gitconfig" \
   CLOUDSDK_CONFIG="$HUMAN/gcloud" GH_CONFIG_DIR="$HUMAN/gh" NEON_CONFIG_DIR="$HUMAN/neon" run_loop "$WT"
-check "사람의 로그인이 있어도 execute.py와 모든 세션이 빈 설정 폴더로, 토큰 없이 뜬다" \
+check "사람의 로그인이 있어도 execute.py와 모든 세션이 빈 설정 폴더, 무효한 GH_TOKEN, 빈 git 도우미로 뜬다" \
   "exec $ISOLATED|review $ISOLATED|fix $ISOLATED|review $ISOLATED|" "$(tr '\n' '|' <"$SCENARIO/env")"
+check "어느 세션도 사람의 GH_TOKEN을 받지 않는다" 0 "$(grep -c 'gh_token=human-gh' "$SCENARIO/env")"
+check "어느 세션의 git도 사람의 도우미에게서 비밀번호를 받지 못한다" 0 "$(grep -c 'git_password=human' "$SCENARIO/env")"
 check "사람의 설정 폴더는 건드리지 않는다" "credentials.db hosts.yml credentials.json" \
   "$(ls "$HUMAN/gcloud") $(ls "$HUMAN/gh") $(ls "$HUMAN/neon")"
 # harness-run.sh는 격리 폴더를 $TMPDIR 아래에 만들고 지우지 않는다. run_loop가 TMPDIR을 이 테스트의

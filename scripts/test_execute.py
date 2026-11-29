@@ -860,3 +860,62 @@ class TestCompletedNeedsGreenCheck:
             assert executor._execute_single_step(self.STEP, "guardrails") is True
         assert len(calls) == 2
         assert self._status(executor)["status"] == "completed"
+
+
+class TestPushUsesHumanGitCredentials:
+    """harness-run.sh는 무인 세션이 사람의 git 자격 증명을 쓰지 못하게 명령줄 수준의 설정(GIT_CONFIG_*)으로
+    credential.helper를 비운다(docs/ADR.md의 ADR-039). execute.py는 그 환경을 물려받는다. 세션은 그대로
+    물려받아야 하지만, --push의 push는 사람이 맡긴 일이므로 사람의 도우미로 해야 한다."""
+
+    HELPER_RESET = {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "credential.helper",
+        "GIT_CONFIG_VALUE_0": "",
+    }
+
+    def _push_call(self, executor, monkeypatch):
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(ex.subprocess, "run", fake_run)
+        executor._push_branch()
+        pushes = [(cmd, kwargs) for cmd, kwargs in calls if cmd[:2] == ["git", "push"]]
+        assert len(pushes) == 1, calls
+        return pushes[0]
+
+    def test_push_drops_the_harness_helper_reset(self, executor, monkeypatch):
+        for key, value in self.HELPER_RESET.items():
+            monkeypatch.setenv(key, value)
+
+        cmd, kwargs = self._push_call(executor, monkeypatch)
+
+        assert cmd == ["git", "push", "-u", "origin", f"feat-{executor._phase_name}"]
+        env = kwargs.get("env")
+        assert env is not None, "push가 harness-run.sh의 도우미 초기화를 그대로 물려받는다"
+        assert not any(key in env for key in self.HELPER_RESET)
+        # 나머지 환경은 그대로 넘긴다.
+        assert env.get("PATH") == os.environ.get("PATH")
+
+    def test_push_keeps_the_humans_own_command_line_git_config(self, executor, monkeypatch):
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+
+        _, kwargs = self._push_call(executor, monkeypatch)
+
+        env = kwargs.get("env") or os.environ
+        assert env["GIT_CONFIG_KEY_0"] == "core.autocrlf"
+        assert env["GIT_CONFIG_VALUE_0"] == "false"
+
+    def test_push_failure_exits_1(self, executor, monkeypatch):
+        monkeypatch.setattr(
+            ex.subprocess,
+            "run",
+            lambda cmd, **kwargs: MagicMock(returncode=1, stdout="", stderr="denied"),
+        )
+        with pytest.raises(SystemExit) as exc_info:
+            executor._push_branch()
+        assert exc_info.value.code == 1
