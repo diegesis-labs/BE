@@ -213,7 +213,7 @@ tree_dirty() {
 # 그때마다 리뷰 세션을 새로 띄우면 같은 코드를 또 판정하느라 시간과 비용만 쓴다.
 # phases/ 아래의 변경(MANUAL 체크, 처분 기록의 숫자 정정)은 코드가 아니므로 세지 않는다.
 review_is_current() {
-  local n report c m mi ref
+  local n report c m mi ref record
   n="$(latest_round "$ROOT" "$task")"
   [ "$n" -gt 0 ] || return 1
   report="$review_dir/review-$n.md"
@@ -224,7 +224,12 @@ review_is_current() {
   if [ "$mi" -gt 0 ]; then
     [ -f "$review_dir/fix-$n.md" ] || return 1
   fi
-  ref="$(git -C "$ROOT" log -1 --format=%H -- "phases/$task/review")"
+  # 기준점은 마지막 라운드의 기록이 처음 커밋된 때다. 처분이 있으면 처분 기록(fix-N.md), 없으면
+  # 리포트다. 기록을 나중에 고친 커밋(사람이 정한 것을 옮기거나 숫자를 고친 것)을 기준점으로 삼으면,
+  # 그 앞에 들어온 리뷰하지 않은 코드가 리뷰된 것으로 넘어간다.
+  record="phases/$task/review/review-$n.md"
+  [ -f "$review_dir/fix-$n.md" ] && record="phases/$task/review/fix-$n.md"
+  ref="$(git -C "$ROOT" log -1 --diff-filter=A --format=%H -- "$record")"
   [ -n "$ref" ] || return 1
   [ -z "$(git -C "$ROOT" status --porcelain -- . ':(exclude)phases')" ] || return 1
   git -C "$ROOT" diff --quiet "$ref" HEAD -- . ':(exclude)phases'
