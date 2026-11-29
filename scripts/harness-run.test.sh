@@ -457,8 +457,10 @@ exit 0
 HELPER
 chmod +x "$HUMAN/git-credential-human"
 printf '[credential]\n\thelper = %s\n' "$HUMAN/git-credential-human" >"$HUMAN/gitconfig"
+# 이 테스트 자체가 무인 세션 안에서(이미 도우미가 비워진 환경에서) 돌 수 있으므로, 바깥의 GIT_CONFIG_*를 걷고 묻는다.
 check "준비: 가짜 사람의 도우미는 격리 없이 물으면 비밀번호를 내준다" 1 \
-  "$(printf 'protocol=https\nhost=github.com\n\n' | GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$HUMAN/gitconfig" GIT_TERMINAL_PROMPT=0 \
+  "$(printf 'protocol=https\nhost=github.com\n\n' | env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$HUMAN/gitconfig" GIT_TERMINAL_PROMPT=0 \
     git credential fill 2>/dev/null | grep -c '^password=human-secret$')"
 ISOLATED="gcloud=empty gh=empty neon=empty tokens= gh_token=harness-isolated-no-github-access git_password=none"
 WT="$(make_repo creds 0)"
