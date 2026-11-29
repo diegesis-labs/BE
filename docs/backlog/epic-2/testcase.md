@@ -78,6 +78,6 @@ TC-2.3.1부터 TC-2.3.5까지와 TC-2.3.7은 `scripts/cloud-run-deploy.test.sh`�
 
 - 프론트엔드의 호스팅이 `/api` 요청을 백엔드로 넘기는지, 그때 `Origin`을 그대로 두는지는 프론트엔드를 연결할 때 판정합니다(ADR-035).
 - `deploy` job이 실제 GCP에서 성공하는지는 phase 안에서 판정하지 않습니다. PR을 `main`에 합친 뒤에 그 커밋의 CI로 확인합니다([E2-deploy.md](E2-deploy.md)의 "끝나는 조건").
-- 운영 환경을 처음 세우는 명령(서비스 계정, Workload Identity Federation, Neon 프로젝트)은 사람이 README의 운영 절차대로 실행하며, 테스트로 판정하지 않습니다. 그 결과는 MANUAL 점검의 첫 배포와 운영 로그인 점검이 함께 확인합니다.
+- 운영 환경을 처음 세우는 명령(서비스 계정, Workload Identity Federation, Neon 프로젝트)은 사람이 실행하며, 테스트로 판정하지 않습니다. 그 결과는 MANUAL 점검의 첫 배포와 운영 로그인 점검이 함께 확인합니다.
 - Cloud Run과 Neon의 응답 시간, 잠들었다 깨어나는 시간은 이 Epic에서 재지 않습니다. 위치 알림을 만드는 Epic에서 잽니다.
 - 점검 스크립트가 출력하는 형식(표의 모양, 문구)은 판정하지 않습니다. 판정하는 것은 출력된 상태가 위의 표와 같은지입니다.

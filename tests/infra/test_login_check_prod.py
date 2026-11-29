@@ -25,7 +25,7 @@
 - 2차 리뷰: 다시 묻기 전에는 시도 사이마다 정해진 시간만큼 쉰다(TST-2). 인증서 확인의 실패와
   asyncpg의 설정 오류는 주소를 읽지 못한 것으로 바꾸지 않는다(COR-1). 비밀번호에 인코딩하지 않은
   `/`나 `@`가 든 주소는 거절하며, 비밀번호의 조각이나 사용자 이름을 호스트로 찍지 않는다(SEC-1).
-  운영 모드의 인증서 안내는 README처럼 레포 밖의 `~/.diegesis-tls`를 쓴다(BEH-2).
+  운영 모드의 인증서 안내는 레포 밖의 `~/.diegesis-tls`를 쓴다(BEH-2).
 
 Epic 1의 테스트 파일(`test_login_check*.py`)은 단언을 바꾸지 않고 그대로 통과해야 하므로(S2.4의
 "못 박을 것"), 운영 모드의 테스트는 이 파일에만 둔다. 네트워크, 데이터베이스, 대역 서버에 닿는
@@ -1278,7 +1278,7 @@ class TestArguments:
 
 # 운영 모드의 실행 방법에 적혀 있어야 하는 것. 스크립트의 안내(독스트링과 --help)만 보고 운영
 # 점검을 준비할 수 있어야 한다.
-# 인증서와 개인 키는 README와 MANUAL처럼 레포 밖의 ~/.diegesis-tls에 만든다(2차 리뷰 BEH-2).
+# 인증서와 개인 키는 레포 밖의 ~/.diegesis-tls에 만든다(2차 리뷰 BEH-2).
 TLS_FOLDER_COMMAND = "(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)"
 TLS_ARGS = (
     "--tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem"
@@ -1313,15 +1313,8 @@ class TestHowToRunTheProdMode:
         for needed in (*PROD_NEEDS, *PROD_RUN_EXAMPLE):
             assert needed in text, needed
 
-    def test_tls_folder_is_that_of_the_readme(self) -> None:
-        # 스크립트의 안내와 README의 "운영 로그인 점검하기"가 같은 곳에 인증서를 만들게 한다.
-        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-
-        for needed in ("mkdir -p ~/.diegesis-tls", TLS_FOLDER_COMMAND, TLS_ARGS):
-            assert needed in readme, needed
-
     def test_tls_cert_help_makes_the_files_outside_the_repo(self) -> None:
-        # README는 명령을 레포 최상위에서 실행하게 한다. 도움말이 `mkcert localhost 127.0.0.1`만
+        # 점검은 레포 최상위에서 실행한다. 도움말이 `mkcert localhost 127.0.0.1`만
         # 말하면 그대로 따른 사람의 개인 키가 작업 폴더에 생긴다(3차 리뷰 BEH-4).
         parser = login_check._parser()
         (action,) = [a for a in parser._actions if "--tls-cert" in a.option_strings]
@@ -1602,7 +1595,7 @@ class TestProdOutputHasNoCredentials:
         assert f"백엔드({PROD_BACKEND})의 GET {HEALTH_PATH}가 200이 아니다(닿지 못함)." in err
         assert "--backend-url" in err
         assert PROD_SERVICE in err
-        assert "README" in err
+        assert "docs/INFRA.md" in err
         for word in COMPOSE_WORDS:
             assert word not in err, err
         assert_no_credentials(out, err)

@@ -43,7 +43,7 @@ description: 백엔드를 GCP Cloud Run과 Neon에 배포하고, main에 합치�
 | `scripts/cloud-run-deploy.sh` | 최신 `main`인지 확인하고, 마이그레이션 Job을 실행하고, 성공하면 서비스의 이미지를 바꾸고 헬스체크를 합니다. | ADR-034 |
 | CI의 `deploy` job | `main`의 push에서 이미지를 올린 뒤, Workload Identity Federation으로 인증해 위 스크립트를 부릅니다. | ADR-034 |
 | 점검 스크립트의 운영 모드 | HTTPS 대역 서버를 운영의 백엔드 앞에 세우고, Neon을 읽기 전용으로 읽어 Epic 1과 같은 표로 판정합니다. `Secure`가 붙어야 합니다. | ADR-035 |
-| README의 운영 절차 | 운영 환경을 처음 세우는 명령, 운영의 값을 바꾸는 법, 운영의 허용 목록을 다루는 법, 운영 로그인을 점검하는 법 | ADR-034 |
+| README의 운영 절차 | 운영의 값을 바꾸는 법, 운영의 허용 목록을 다루는 법 | ADR-034 |
 
 harness phase 안에서 확인하는 것은 다음과 같습니다.
 
@@ -153,7 +153,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 
 | Task | 내용 | 산출물 |
 | --- | --- | --- |
-| T2.5.1 | INFRA.md를 정해진 배포 구성에 맞게 고치고, CONFIGURATION.md에 두 환경변수 파일과 운영의 `DATABASE_URL`의 꼴을 적고, README에 운영 절차(처음 세우기, 값 바꾸기, 운영의 허용 목록, 운영 로그인 점검)를 적습니다. `.env`를 가리키던 나머지 문서를 고칩니다. | `docs/INFRA.md`, `docs/CONFIGURATION.md`, `README.md`, `docs/DEVELOPMENT.md`, `docs/HARNESS.md` |
+| T2.5.1 | INFRA.md를 정해진 배포 구성에 맞게 고치고, CONFIGURATION.md에 두 환경변수 파일과 운영의 `DATABASE_URL`의 꼴을 적고, README에 운영 절차(값 바꾸기, 운영의 허용 목록)를 적습니다. `.env`를 가리키던 나머지 문서를 고칩니다. | `docs/INFRA.md`, `docs/CONFIGURATION.md`, `README.md`, `docs/DEVELOPMENT.md`, `docs/HARNESS.md` |
 
 **대응**: ADR-034, ADR-035, CLAUDE.md의 "결정을 기록하는 규칙"
 

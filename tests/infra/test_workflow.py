@@ -619,8 +619,12 @@ def test_gcp_registration_guard_fails_with_instructions_when_a_variable_is_empty
     result = run_gcp_registration_guard(provider, account)
     assert result.returncode != 0, "GCP variable이 비어 있는데도 인증으로 넘어간다"
     output = result.stdout + result.stderr
-    # 무엇을 등록해야 하는지와, 값을 얻는 절차가 있는 곳(README의 운영 절차)을 알린다.
-    for expected in ("GCP_WORKLOAD_IDENTITY_PROVIDER", "GCP_DEPLOY_SERVICE_ACCOUNT", "README"):
+    # 무엇을 등록해야 하는지와, 값의 꼴이 있는 곳(INFRA.md 3.7절)을 알린다.
+    for expected in (
+        "GCP_WORKLOAD_IDENTITY_PROVIDER",
+        "GCP_DEPLOY_SERVICE_ACCOUNT",
+        "docs/INFRA.md",
+    ):
         assert expected in output, f"출력에 {expected}가 없다: {output}"
 
 

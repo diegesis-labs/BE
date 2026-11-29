@@ -7,7 +7,7 @@ description: 백엔드를 어디에 어떻게 배포할지에 관해 이미 정�
 
 이 문서는 배포 환경에 관한 내용을 다룹니다. 백엔드는 Docker 컨테이너로 배포하고, `main` 브랜치에 합쳐진 코드를 자동으로 배포합니다([ADR-010](ADR.md#adr-010-배포-방식)). 프론트엔드와 백엔드는 GCP에, 음원은 Cloudflare R2에 두며, 도메인은 Cloudflare에서 삽니다([ADR-023](ADR.md#adr-023-배포-인프라)). 백엔드는 GCP 프로젝트 `diegesis-front`의 Cloud Run 서비스 `diegesis-be`(asia-southeast1)로 돌고, 데이터베이스는 Neon(싱가포르)에 둡니다. 운영의 설정값은 `.env.prod`를 원본으로 Secret Manager에 두고, `main`의 CI가 새 이미지를 운영에 반영합니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)).
 
-이 문서는 1절에 정해진 것을, 2절에 배포 환경이 지켜야 하는 조건을 적습니다. 그리고 3절에는 항목마다 정해진 내용이나 아직 정해야 하는 것과 고려할 점을 적습니다. 운영 환경을 세우고 다루는 명령은 [README의 "운영"](../README.md#운영)에 있습니다.
+이 문서는 1절에 정해진 것을, 2절에 배포 환경이 지켜야 하는 조건을 적습니다. 그리고 3절에는 항목마다 정해진 내용이나 아직 정해야 하는 것과 고려할 점을 적습니다. 운영의 값과 허용 목록을 다루는 명령은 [README의 "운영"](../README.md#운영)에 있습니다.
 
 ## 1. 지금까지 정해진 것
 
@@ -26,7 +26,7 @@ description: 백엔드를 어디에 어떻게 배포할지에 관해 이미 정�
 | 도메인 | Cloudflare에서 삽니다. |
 | 음원 저장소 | Cloudflare R2를 씁니다. 저장소는 비공개로 두고, 백엔드가 발급한 서명된 주소로만 음원을 받을 수 있게 합니다. |
 | 음원의 라이선스 | 현재는 퍼블릭 도메인이거나 저작권의 제약이 없는 음원만 씁니다. |
-| 로그인이 동작하는 곳 | 로컬과 운영에서 Google 로그인이 동작해야 합니다. 프론트엔드가 배포된 백엔드에 연결되기 전에는, 백엔드 담당자의 컴퓨터에 띄운 HTTPS 대역 서버를 운영의 백엔드 앞에 세워 운영의 로그인을 확인합니다([ADR-035](ADR.md#adr-035-운영-로그인-점검)). 확인하는 방법은 [README의 "운영 로그인 점검하기"](../README.md#운영-로그인-점검하기)에 있습니다. |
+| 로그인이 동작하는 곳 | 로컬과 운영에서 Google 로그인이 동작해야 합니다. 프론트엔드가 배포된 백엔드에 연결되기 전에는, 백엔드 담당자의 컴퓨터에 띄운 HTTPS 대역 서버를 운영의 백엔드 앞에 세워 운영의 로그인을 확인합니다([ADR-035](ADR.md#adr-035-운영-로그인-점검)). 확인하는 방법은 [phases/2-deploy/MANUAL.md](../phases/2-deploy/MANUAL.md)에 있습니다. |
 | 프로젝트의 성격 | 포트폴리오용이며 창업 계획은 없습니다. 따라서 비용을 거의 들이지 않는 것이 우선입니다. |
 
 ## 2. 반드시 충족해야 하는 조건
@@ -72,7 +72,7 @@ flowchart LR
 
 ### 3.2 PostgreSQL을 어디에 둘 것인가
 
-PostgreSQL은 Neon의 무료 등급에 둡니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)). 프로젝트의 리전은 백엔드의 Cloud Run과 같은 지역인 `aws-ap-southeast-1`(싱가포르)이고, PostgreSQL은 로컬과 테스트가 쓰는 버전(`compose.yaml`의 `db` 이미지)과 같으며, pgvector를 쓸 수 있습니다. 백엔드는 연결 풀러를 거치지 않고 직접 연결하며, 그 주소의 꼴은 [CONFIGURATION.md 3.2절](CONFIGURATION.md#32-데이터베이스)에 있습니다. 프로젝트를 만드는 명령은 [README의 "운영 환경을 처음 세우기"](../README.md#운영-환경을-처음-세우기)에 있습니다.
+PostgreSQL은 Neon의 무료 등급에 둡니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)). 프로젝트의 리전은 백엔드의 Cloud Run과 같은 지역인 `aws-ap-southeast-1`(싱가포르)이고, PostgreSQL은 로컬과 테스트가 쓰는 버전(`compose.yaml`의 `db` 이미지)과 같으며, pgvector를 쓸 수 있습니다. 백엔드는 연결 풀러를 거치지 않고 직접 연결하며, 그 주소의 꼴은 [CONFIGURATION.md 3.2절](CONFIGURATION.md#32-데이터베이스)에 있습니다.
 
 무료 등급에는 아래 한계가 있습니다. 숫자는 바뀔 수 있으므로 Neon의 공식 안내로 확인합니다.
 
@@ -120,7 +120,7 @@ PostgreSQL은 Neon의 무료 등급에 둡니다([ADR-034](ADR.md#adr-034-배포
 - 데이터베이스 비밀번호, Google 로그인의 비밀값, R2의 접속 정보 같은 값은 코드 저장소, 컨테이너 이미지, GitHub의 secrets와 variables, 로그, 명령의 인자에 두지 않습니다. 레포와 Docker Hub 저장소가 공개이고, 명령의 인자는 프로세스 목록과 셸의 기록에 남기 때문입니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)).
 - **원본**: 운영의 값은 레포 최상위의 `.env.prod`가 원본입니다. 이 파일은 커밋하지 않고 이미지에도 넣지 않으며, 서버의 설정 클래스도 이 파일을 읽지 않습니다. 파일의 형식은 [CONFIGURATION.md 4.2절](CONFIGURATION.md#42-envprod-파일의-예시)에 있습니다.
 - **보관하는 곳**: `scripts/prod_env.py`가 키마다 Secret Manager의 시크릿 `diegesis-be-<키>`(예: `diegesis-be-DATABASE_URL`)에 값을 올리고, Cloud Run의 서비스와 마이그레이션 Job에 숫자 버전을 고정한 참조로 겁니다. Cloud Run은 그 값을 서버의 환경변수로 넣습니다. 시크릿의 값을 읽는 권한은 시크릿마다 런타임 서비스 계정 `be-run`에만 주며, 서비스와 Job의 설정에는 참조만 보입니다.
-- **바꾸는 법**: `.env.prod`를 고치고 `scripts/prod_env.py`를 실행합니다. 값이 바뀐 키만 새 버전으로 올라가고, 서비스와 Job이 그 버전을 가리키도록 바뀝니다. CI는 운영의 값을 알지 못하며 바꾸지도 않습니다. 명령은 [README의 "운영의 값을 바꾸기"](../README.md#운영의-값을-바꾸기)에 있습니다.
+- **바꾸는 법**: `.env.prod`를 고치고 `scripts/prod_env.py`를 실행합니다. 값이 바뀐 키만 새 버전으로 올라가고, 서비스와 Job이 그 버전을 가리키도록 바뀝니다. CI는 운영의 값을 알지 못하며 바꾸지도 않습니다. 명령은 [README의 "운영의 환경변수 값을 바꾸기"](../README.md#운영의-환경변수-값을-바꾸기)에 있습니다.
 - R2의 접속 정보는 음악 묶음을 적재하는 Epic(E5)에서 설정값으로 추가하며([CONFIGURATION.md 3.5절](CONFIGURATION.md#35-음원-저장소)), 다른 운영의 값과 같은 방법으로 보관합니다.
 
 ### 3.7 자동 배포
@@ -174,8 +174,6 @@ CI가 쓰는 값은 아래와 같이 GitHub에 등록합니다. 이 값들은 �
 | variable | `GCP_WORKLOAD_IDENTITY_PROVIDER` | Workload Identity Federation 제공자의 전체 이름. `projects/<프로젝트 번호>/locations/global/workloadIdentityPools/github/providers/diegesis-be`의 꼴입니다. |
 | variable | `GCP_DEPLOY_SERVICE_ACCOUNT` | 배포용 서비스 계정의 이메일인 `be-deploy@diegesis-front.iam.gserviceaccount.com` |
 
-GCP의 두 값을 얻어 등록하는 명령은 [README의 "운영 환경을 처음 세우기"](../README.md#운영-환경을-처음-세우기)에 있습니다.
-
 ### 3.8 백업과 로그
 
 - 평가 기록은 MVP의 가장 중요한 결과물이므로, 데이터베이스를 얼마나 자주 백업하고 어디에 보관할지 정해야 합니다.
@@ -187,7 +185,7 @@ GCP의 무료 크레딧으로 비용을 감당한다면 아래 내용을 추가�
 
 - 신규 계정에 주는 무료 크레딧의 금액과 사용 기한을 확인해야 합니다.
 - 크레딧과 무관하게 계속 무료인 범위가 무엇인지, 그리고 그 범위가 우리가 쓰는 리전(백엔드의 asia-southeast1, 프론트엔드의 asia-northeast3)에서도 적용되는지 확인해야 합니다.
-- 계정이나 프로젝트를 옮길 일이 생기면 [README의 "운영 환경을 처음 세우기"](../README.md#운영-환경을-처음-세우기)대로 다시 세웁니다. 이때 다시 만들어야 하는 것은 Cloud Run의 서비스와 Job, Secret Manager의 값(`.env.prod`에서 다시 반영합니다), 서비스 계정과 Workload Identity Federation, GitHub의 variables, 도메인 연결, Google 로그인 설정입니다. 컨테이너 이미지(Docker Hub), 데이터베이스(Neon), 음원 파일(Cloudflare R2)은 GCP 밖에 있으므로 옮기지 않아도 됩니다.
+- 계정이나 프로젝트를 옮길 일이 생기면 운영 환경을 다시 세웁니다. 이때 다시 만들어야 하는 것은 Cloud Run의 서비스와 Job, Secret Manager의 값(`.env.prod`에서 다시 반영합니다), 서비스 계정과 Workload Identity Federation, GitHub의 variables, 도메인 연결, Google 로그인 설정입니다. 컨테이너 이미지(Docker Hub), 데이터베이스(Neon), 음원 파일(Cloudflare R2)은 GCP 밖에 있으므로 옮기지 않아도 됩니다.
 - 실사용 테스트 기간(2026년 12월 21일부터 27일까지) 도중에 계정을 옮기는 일이 생기지 않도록 크레딧의 기한을 일정과 맞춰야 합니다.
 
 ## 4. 결정에 필요한 정보와 그 정보를 가진 사람

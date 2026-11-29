@@ -713,7 +713,7 @@ class TestSettings:
         assert "--denied-email" in result.stdout
 
     def test_help_describes_the_check_of_adr_031(self, capsys: pytest.CaptureFixture[str]) -> None:
-        # README는 종료 코드의 뜻을 --help에서 보라고 한다. --help는 스크립트가 하는 일과 종료
+        # 종료 코드의 뜻은 --help에서 본다. --help는 스크립트가 하는 일과 종료
         # 코드의 뜻을 지금의 방식(ADR-031)대로 말해야 한다(3차 리뷰 BEH-1).
         with pytest.raises(SystemExit) as exc:
             parse_args(["--help"])

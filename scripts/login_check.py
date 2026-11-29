@@ -27,8 +27,8 @@ HTTPS로 넘긴다. 운영 모드에는 다음이 필요하다.
   값을 `uv run python -m scripts.prod_env`로 운영에 반영해 두었어야 한다.
 - 운영의 Google OAuth 클라이언트(Google 콘솔)에 돌아올 주소로 등록한
   `https://localhost:5173/api/auth/google/callback`
-- mkcert로 만든 `localhost`의 인증서와 개인 키. 개인 키를 커밋하지 않도록 README의 "운영 로그인
-  점검하기"처럼 레포 밖의 `~/.diegesis-tls`에 만든다. `mkcert -install`로 이 컴퓨터와 브라우저가
+- mkcert로 만든 `localhost`의 인증서와 개인 키. 개인 키를 커밋하지 않도록 레포 밖의
+  `~/.diegesis-tls`에 만든다. `mkcert -install`로 이 컴퓨터와 브라우저가
   mkcert의 CA를 믿게 한 뒤, `mkdir -p ~/.diegesis-tls`와
   `(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)`로 `localhost+1.pem`과
   `localhost+1-key.pem`을 만든다.
@@ -1014,8 +1014,8 @@ def _prod_database_label(value: str) -> str:
         raise ValueError(
             "운영 점검의 DATABASE_URL은 서버의 인증서를 확인하는 TLS를 요구해야 한다. "
             "질의 문자열에 ssl=require(또는 verify-ca, verify-full)가 하나만 있고 sslmode가 "
-            "없어야 한다. Neon이 준 연결 문자열이면 README의 '운영 환경을 처음 세우기' 1번처럼 "
-            "?ssl=require로 바꾼다."
+            "없어야 한다. Neon이 준 연결 문자열이면 질의 문자열을 ?ssl=require로 바꾼다"
+            "(docs/CONFIGURATION.md 3.2절)."
         )
     return host
 
@@ -1036,7 +1036,7 @@ MKCERT_FIX = (
     "레포 밖의 폴더에서 인증서와 개인 키를 만든다(mkdir -p ~/.diegesis-tls, "
     "(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)). 그 둘을 "
     "--tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem으로 "
-    "준다. README의 '운영 로그인 점검하기'에 같은 순서가 있다."
+    "준다."
 )
 
 
@@ -1246,7 +1246,7 @@ def health_problems(
     if prod:
         fix = (
             f"--backend-url이 Cloud Run 서비스 {PROD_SERVICE}의 주소인지, 그 서비스에 지금의 "
-            "코드가 반영되었는지 README의 운영 절차대로 확인한다."
+            "코드가 반영되었는지 확인한다(docs/INFRA.md 3.7절)."
         )
     else:
         fix = (

@@ -152,7 +152,7 @@ AUDIO_URL_TTL_SECONDS=3600
 
 ### 4.2 `.env.prod` 파일의 예시
 
-아래는 운영의 값을 담는 `.env.prod` 파일의 예시입니다. `<…>`는 실제 값으로 바꿉니다. 이 파일의 값은 `scripts/prod_env.py`가 운영에 반영하며, 반영하는 방법은 [README](../README.md#운영의-값을-바꾸기)에 있습니다.
+아래는 운영의 값을 담는 `.env.prod` 파일의 예시입니다. `<…>`는 실제 값으로 바꿉니다. 이 파일의 값은 `scripts/prod_env.py`가 운영에 반영하며, 반영하는 방법은 [README](../README.md#운영의-환경변수-값을-바꾸기)에 있습니다.
 
 ```dotenv
 # 서버
