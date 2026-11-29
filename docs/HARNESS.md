@@ -188,15 +188,9 @@ HARNESS_MODEL=claude-sonnet-5-5 scripts/harness-run.sh 3-books
 
 ## 5. 알려진 한계
 
-- **무인 실행은 권한 확인 없이 돕니다.** 헤드리스 에이전트 세션은 `--dangerously-skip-permissions`로 실행되므로, 사람에게 묻지 않고 명령을 실행합니다. 되돌릴 수 없는 명령을 막는 것은 명령 가드뿐입니다. 그래서 무인 실행은 비밀값이나 운영 환경의 자격 증명이 없는 환경에서 돌립니다. gcloud, gh, neon에 로그인한 컴퓨터에서 `scripts/harness-run.sh`를 띄울 때에는 세 도구의 설정 폴더(`CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`, `NEON_CONFIG_DIR`)를 각각 빈 임시 폴더로 두어, 무인 세션의 세 도구가 그 컴퓨터의 자격 증명을 쓰지 못하게 합니다. 세 도구는 설정 폴더가 비어 있으면 로그인하지 않은 것으로 봅니다. 셸에 `GH_TOKEN`, `GITHUB_TOKEN`, `NEON_API_KEY`가 있으면 그것들도 지우고 띄웁니다.
+- **무인 실행은 권한 확인 없이 돕니다.** 헤드리스 에이전트 세션은 `--dangerously-skip-permissions`로 실행되므로, 사람에게 묻지 않고 명령을 실행합니다. 되돌릴 수 없는 명령을 막는 것은 명령 가드뿐입니다. 그래서 무인 실행은 비밀값이나 운영 환경의 자격 증명에 닿지 않게 돌립니다. `scripts/harness-run.sh`는 gcloud, gh, neon의 설정 폴더(`CLOUDSDK_CONFIG`, `GH_CONFIG_DIR`, `NEON_CONFIG_DIR`)를 각각 빈 임시 폴더로 두고 `GH_TOKEN`, `GITHUB_TOKEN`, `NEON_API_KEY`를 지운 채로 `execute.py`와 리뷰, 처분 세션을 띄웁니다([ADR-037](ADR.md#adr-037-처음-배포의-순서와-운영-자격-증명의-범위)). 세 도구는 설정 폴더가 비어 있으면 로그인하지 않은 것으로 보므로, 세 도구에 로그인한 컴퓨터에서 띄워도 무인 세션은 그 컴퓨터의 자격 증명을 쓰지 못합니다.
 
-  ```bash
-  env -u GH_TOKEN -u GITHUB_TOKEN -u NEON_API_KEY \
-      CLOUDSDK_CONFIG="$(mktemp -d)" GH_CONFIG_DIR="$(mktemp -d)" NEON_CONFIG_DIR="$(mktemp -d)" \
-      scripts/harness-run.sh <task>
-  ```
-
-  그리고 `.env`, 로컬의 값이 든 `.env.local`, 운영의 값이 든 `.env.prod`는 Claude Code의 읽기와 쓰기에서 빠져 있습니다(`.claude/settings.json`의 `deny`). 작업 폴더의 파일뿐 아니라 홈 폴더 아래 어디에 있는 같은 이름의 파일도 막습니다. 운영 로그인 점검은 `.env.prod`를 메인 체크아웃에 두므로, worktree에서 도는 무인 세션도 그 파일을 읽지 못해야 하기 때문입니다.
+  그리고 `.env`, 로컬의 값이 든 `.env.local`, 운영의 값이 든 `.env.prod`는 Claude Code의 읽기와 쓰기에서 빠져 있습니다(`.claude/settings.json`의 `deny`). 작업 폴더의 파일뿐 아니라 홈 폴더 아래 어디에 있는 같은 이름의 파일도 막습니다. 운영 로그인 점검은 `.env.prod`를 메인 체크아웃에 두므로, worktree에서 도는 무인 세션도 그 파일을 읽지 못해야 하기 때문입니다. 다만 이 규칙은 Claude Code의 파일 도구에만 걸립니다. 에이전트가 Bash로 실행한 프로그램(예: Python 스크립트)이 그 파일을 직접 여는 것은 막지 못합니다.
 - **종료 검사는 세 번까지만 되돌립니다.** 그 뒤에는 검사가 실패한 채로 에이전트 세션이 끝날 수 있고, 그 상태로 step이 완료로 기록될 수 있습니다. 이 경우는 리뷰의 실측이 잡아냅니다.
 - **명령 가드는 명령의 글자를 봅니다.** 그래서 막아야 할 문구가 들어 있는 검색 명령이나 커밋 메시지도 함께 막습니다.
 - **대화를 옮기는 일은 공식 문서에 없는 값에 기댑니다.** `scripts/harness-worktree.sh --handoff`는 Claude Code가 Bash 도구에 넣는 `CLAUDE_CODE_SESSION_ID`와 `CLAUDE_PID`로 대화와 실행 옵션을 찾습니다. 두 값은 Claude Code의 공식 문서에 없어서, Claude Code가 바뀌면 동작하지 않을 수 있습니다. 그리고 대화를 옮긴 뒤 원래 탭은 사람이 닫아야 합니다.

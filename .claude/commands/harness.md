@@ -268,7 +268,7 @@ scripts/harness-run.sh {task-name} --no-fix   # 리뷰까지만. 처분은 /revi
 | 4 | 60분 상한 초과 | 무엇이 멈췄는지 보고 원인 제거 후 재실행 |
 | 5 | `MANUAL.md`에 확인 안 된 항목이 남음 (리뷰와 처분은 닫혔다) | 사람이 직접 확인하고 체크한 뒤 재실행 |
 | 6 | 리뷰와 처분이 닫히지 않았다 | 아래 참조 |
-| 64 | 사용법 오류, 또는 메인 체크아웃에서 불렀다 | 인자를 고치거나 worktree에서 다시 부른다 |
+| 64 | 사용법 오류, 메인 체크아웃에서 불렀다, 또는 자격 증명을 떼어 놓을 임시 폴더를 만들지 못했다 | 인자를 고치거나 worktree에서 다시 부른다. 임시 폴더는 `TMPDIR`을 확인한다 |
 
 - **error 발생 시**: `phases/{task-name}/index.json`에서 해당 step의 `status`를 `"pending"`으로 바꾸고 `error_message`를 삭제한 뒤 재실행한다.
 - **blocked 발생 시**: `blocked_reason`에 적힌 사유를 해결한 뒤, `status`를 `"pending"`으로 바꾸고 `blocked_reason`을 삭제한 뒤 재실행한다.

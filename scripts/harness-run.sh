@@ -17,6 +17,8 @@
 #   이미 리뷰가 끝난 변경분을 통째로 떠안아 판정 대상이 실제 변경과 어긋난다.
 #   테스트: bash scripts/harness-run.test.sh
 #
+# 무인 세션은 이 컴퓨터의 gcloud, gh, neon 자격 증명을 물려받지 않는다(isolate_credentials).
+#
 # 리뷰는 `claude -p`로 뜨는 별도 세션이다. 구현 세션의 컨텍스트를 물려받지 않는 것이
 # 요점이므로 같은 세션에서 이어 부르면 안 된다. 처분 세션도 같은 이유로 리뷰 세션과 따로 뜬다 —
 # 판정한 세션이 고치면 "고쳤으니 없는 문제"가 된다.
@@ -89,6 +91,19 @@ in_linked_worktree() {
   [ -n "$git_dir" ] && [ "$git_dir" != "$common_dir" ]
 }
 
+# 무인 세션이 이 컴퓨터의 gcloud, gh, neon 자격 증명을 쓰지 못하게 한다(docs/ADR.md의 ADR-037).
+# execute.py와 리뷰·처분 세션은 --dangerously-skip-permissions로 돌므로, 사람의 로그인을 물려받으면
+# 운영(gcloud의 프로젝트 관리자)과 GitHub를 바꿀 수 있다. 세 도구의 설정 폴더를 빈 임시 폴더로 두고
+# 토큰 환경변수를 지운다. 세 도구는 설정 폴더가 비어 있으면 로그인하지 않은 것으로 본다.
+# 이 셸에 거는 것이므로 여기서 띄우는 모든 프로세스가 물려받는다.
+isolate_credentials() {
+  local dir
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/harness-credentials.XXXXXX")" || return 1
+  mkdir "$dir/gcloud" "$dir/gh" "$dir/neon" || return 1
+  unset GH_TOKEN GITHUB_TOKEN NEON_API_KEY
+  export CLOUDSDK_CONFIG="$dir/gcloud" GH_CONFIG_DIR="$dir/gh" NEON_CONFIG_DIR="$dir/neon"
+}
+
 # 테스트가 함수만 가져갈 때는 여기서 멈춘다.
 [ -n "${HARNESS_RUN_LIB:-}" ] && return 0
 
@@ -148,6 +163,12 @@ case "$max_rounds" in
     exit 64
     ;;
 esac
+
+# 아무 세션도 띄우기 전에 건다. execute.py가 띄우는 step 세션도 물려받아야 한다.
+if ! isolate_credentials; then
+  echo "harness-run: 자격 증명을 떼어 놓을 임시 폴더를 만들지 못했다 — 아무 세션도 띄우지 않는다." >&2
+  exit 64
+fi
 
 # bash 3.2에서 빈 배열을 ${arr[@]}로 펴면 set -u가 죽는다 — +"..." 형태가 필수다.
 python3 "$ROOT/scripts/execute.py" "$task" ${exec_args[@]+"${exec_args[@]}"}

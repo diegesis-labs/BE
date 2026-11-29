@@ -19,9 +19,9 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 맨 앞이 `scripts/` 폴더가 되어 레포 최상위의 `app`과 `scripts`를 찾지 못한다. `python -m`은 작업
 폴더인 레포 최상위를 import 경로에 넣는다.
 
-`--image`는 서비스나 Job이 없어서 만들어야 할 때만 쓰인다. 서비스가 있으면 서비스와 Job의 이미지를
-바꾸지 않는다. 이미지를 바꾸는 것은 `main`의 CI다. 서비스가 없는 처음 배포에서는 Job도 그
-이미지로 맞춰 마이그레이션을 실행한다(하는 일 5).
+`--image`는 서비스나 Job을 만들 때 쓰인다. 서비스가 없으면 있는 Job도 이 이미지로 바꿔 마이그레이션을
+실행한 뒤 서비스를 만든다(하는 일 5). 서비스가 있으면 서비스와 Job의 이미지를 바꾸지 않는다.
+그때 이미지를 바꾸는 것은 `main`의 CI다.
 
 사람이 자기 컴퓨터에서 gcloud에 로그인한 뒤 실행한다. CI와 무인 세션(harness)은 실행하지 않는다.
 운영의 리소스를 바꾸기 때문이다.
@@ -556,7 +556,10 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     )
     parser.add_argument(
         "--image",
-        help=f"서비스나 Job이 없을 때 만들 이미지({IMAGE_FORM}). 있는 것의 이미지는 바꾸지 않는다.",
+        help=(
+            f"서비스나 Job을 만들 때 쓰는 이미지({IMAGE_FORM}). 서비스가 없으면 있는 Job도 이 "
+            "이미지로 바꿔 마이그레이션하고, 서비스가 있으면 이미지를 바꾸지 않는다."
+        ),
     )
     namespace = parser.parse_args(argv)
     return Args(env_file=namespace.env_file, image=namespace.image)

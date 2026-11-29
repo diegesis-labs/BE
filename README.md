@@ -210,6 +210,7 @@ uv run python scripts/login_check.py --allowed-email a@example.com --denied-emai
 - 로그인한 Neon CLI(`neon auth`)
 - 이 레포의 설정을 바꿀 수 있는 계정으로 로그인한 GitHub CLI(`gh auth login`)
 - [개발 환경](#개발-환경)의 `uv sync`를 마친 레포
+- `jq`. 6번의 `scripts/cloud-run-deploy.sh`가 Docker Hub의 응답을 읽는 데 씁니다. `command -v jq`로 있는지 보고, 없으면 `brew install jq`로 설치합니다.
 - GitHub에 등록된 Docker Hub의 secret과 variable([docs/INFRA.md](docs/INFRA.md#37-자동-배포) 3.7절). `main`의 CI가 이미지를 Docker Hub에 올리고 있어야 합니다.
 
 **1. Neon 프로젝트를 만듭니다.** 조직 ID는 `neon orgs list`로, 프로젝트 ID는 만든 뒤의 출력이나 `neon projects list`로 봅니다.

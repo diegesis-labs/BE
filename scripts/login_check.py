@@ -993,6 +993,32 @@ def _database_host(value: str) -> str:
     return host
 
 
+def _prod_database_label(value: str) -> str:
+    """운영의 DATABASE_URL의 호스트 이름. 서버의 인증서를 확인하는 TLS를 요구하는 주소만 받는다.
+
+    질의 문자열에 `ssl`이 하나만 있고 그 값이 TLS_REQUIRED 가운데 하나이며 `sslmode`가 없어야 한다.
+    그래야 connect_read_only가 인증서와 호스트 이름을 확인하며 접속한다(ADR-036). Neon이 준 원본
+    주소(`sslmode=require`)는 암호화만 하고 상대를 확인하지 않으며, `ssl`이 없거나 `prefer`이면
+    TLS를 거절하는 상대에게 평문으로 내려가 Neon 소유자의 비밀번호를 보낸다. 이 스크립트는
+    `.env.prod`를 직접 읽고 scripts/prod_env.py의 검사를 거치지 않으므로 여기서 거절한다
+    (3차 리뷰 SEC-1). 이유에 주소의 값을 담지 않는다.
+    """
+    host = _database_host(value)
+    pairs = parse_qsl(urlsplit(value).query, keep_blank_values=True)
+    ssl_values = [mode for name, mode in pairs if name == "ssl"]
+    if (
+        len(ssl_values) != 1
+        or ssl_values[0] not in TLS_REQUIRED
+        or any(name == "sslmode" for name, _ in pairs)
+    ):
+        raise ValueError(
+            "운영 점검의 DATABASE_URL은 서버의 인증서를 확인하는 TLS를 요구해야 한다. 질의 문자열에 "
+            "ssl=require(또는 verify-ca, verify-full)가 하나만 있고 sslmode가 없어야 한다. Neon이 준 "
+            "연결 문자열이면 README의 '운영 환경을 처음 세우기' 1번처럼 ?ssl=require로 바꾼다."
+        )
+    return host
+
+
 def _session_ttl(value: str | None) -> timedelta:
     """LOGIN_SESSION_TTL_HOURS. 없으면 서버의 기본값(336시간)이다."""
     if value is None:
@@ -1038,14 +1064,15 @@ def resolve_prod_settings(dotenv: Mapping[str, str], *, backend_url: str) -> Che
 
     환경변수는 보지 않는다. 로컬의 셸에 남은 `FRONTEND_URL`이 운영의 값을 덮으면, 운영의 서버와 다른
     주소에 대역 서버가 뜨기 때문이다. 값이 틀리면 키의 이름과 이유를 담은 ValueError를 낸다.
-    `DATABASE_URL`의 값은 이유에 담지 않는다.
+    `DATABASE_URL`의 값은 이유에 담지 않는다. `DATABASE_URL`은 서버의 인증서를 확인하는 TLS를 요구하는
+    꼴만 받는다(_prod_database_label).
     """
     database_url = dotenv.get("DATABASE_URL", "")
     return CheckSettings(
         frontend_url=_prod_frontend_url(dotenv.get("FRONTEND_URL", "")),
         backend_url=_prod_backend_url(backend_url),
         database_url=database_url,
-        database_label=_database_host(database_url),
+        database_label=_prod_database_label(database_url),
         session_ttl=_session_ttl(dotenv.get("LOGIN_SESSION_TTL_HOURS")),
         prod=True,
     )
@@ -1151,8 +1178,9 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="PATH",
         help=(
-            "대역 서버의 인증서(mkcert localhost 127.0.0.1이 만든 localhost+1.pem). "
-            "--prod에서 반드시 준다."
+            "대역 서버의 인증서. 개인 키를 커밋하지 않도록 레포 밖에서 "
+            "mkdir -p ~/.diegesis-tls, (cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)로 만든 "
+            "~/.diegesis-tls/localhost+1.pem. --prod에서 반드시 준다."
         ),
     )
     parser.add_argument(
@@ -1186,8 +1214,7 @@ def parse_args(argv: Sequence[str] | None = None) -> Args:
         parser.error("--prod에는 운영의 백엔드 주소(--backend-url)가 필요하다.")
     if tls_cert is None or tls_key is None:
         parser.error(
-            "--prod에는 대역 서버의 인증서(--tls-cert)와 개인 키(--tls-key)가 필요하다. "
-            "mkcert localhost 127.0.0.1로 만든다."
+            f"--prod에는 대역 서버의 인증서(--tls-cert)와 개인 키(--tls-key)가 필요하다. {MKCERT_FIX}"
         )
     prod = ProdArgs(
         env_file=env_file or PROD_DOTENV_PATH,
