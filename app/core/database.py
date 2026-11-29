@@ -1,4 +1,4 @@
-"""데이터베이스 연결을 조립한다. 판정하는 로직은 두지 않는다.
+"""데이터베이스 연결을 조립한다. 판정은 주소가 TLS를 요구하는지 하나만 둔다(create_engine, ADR-036).
 
 이 모듈을 import하는 것만으로는 엔진을 만들거나 설정을 읽지 않는다.
 단위 테스트는 DATABASE_URL 없이 돌기 때문이다. 엔진은 서버를 조립하는 쪽이나
@@ -43,7 +43,7 @@ def create_engine(url: str | None = None) -> AsyncEngine:
     주소의 `ssl`이 TLS를 요구하면(운영의 `?ssl=require`) 그 값을 주소에서 빼고, 시스템의 CA로
     서버의 인증서와 호스트 이름을 확인하는 `SSLContext`를 asyncpg에 넘긴다. 문자열 `require`를
     그대로 넘기면 asyncpg는 암호화만 하고 상대를 확인하지 않아, 중간자가 서버인 척할 수 있다
-    (Epic 2 1차 리뷰 SEC-1, ADR-034). 마이그레이션 Job도 이 엔진으로 접속한다.
+    (Epic 2 1차 리뷰 SEC-1, ADR-036). 마이그레이션 Job도 이 엔진으로 접속한다.
     """
     parsed = make_url(url if url is not None else get_settings().database_url)
     connect_args: dict[str, object] = {}

@@ -1,4 +1,4 @@
-"""운영 데이터베이스에 붙을 때 서버의 인증서를 확인하는지의 테스트 (Epic 2 1차 리뷰 SEC-1, ADR-034).
+"""운영 데이터베이스에 붙을 때 서버의 인증서를 확인하는지의 테스트 (TC-2.1.5, ADR-036).
 
 운영의 `DATABASE_URL`은 `postgresql+asyncpg://…?ssl=require` 꼴이다. SQLAlchemy는 주소의 `ssl`을
 asyncpg의 `ssl` 인자로 그대로 넘기는데, asyncpg는 문자열 `require`를 "암호화하되 상대를 확인하지
@@ -91,9 +91,9 @@ def test_migration_connects_with_a_context_that_verifies_the_server(
     """마이그레이션 Job도 Neon 소유자의 비밀번호로 운영 DB에 붙는다(E2 못 박을 것 6, ADR-036).
 
     migrations/env.py가 create_engine 대신 create_async_engine으로 엔진을 만들면, 주소의
-    `ssl=require`가 문자열 그대로 asyncpg에 가서 인증서를 확인하지 않는다. 통합 테스트는 `ssl`이 없는
-    컨테이너의 주소로 돌므로 이것을 잡지 못한다(3차 리뷰 TST-3). env.py가 asyncio.run()을 부르므로
-    동기 테스트로 둔다.
+    `ssl=require`가 문자열 그대로 asyncpg에 가서 인증서를 확인하지 않는다. 통합 테스트는 `ssl`이
+    없는 컨테이너의 주소로 돌므로 이것을 잡지 못한다(3차 리뷰 TST-3). env.py가 asyncio.run()을
+    부르므로 동기 테스트로 둔다.
     """
     with pytest.raises(StopBeforeConnecting):
         command.upgrade(alembic_config(NEON_URL), "head")
