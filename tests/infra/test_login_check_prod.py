@@ -429,8 +429,18 @@ class TestResolveProdSettings:
             PROD_DATABASE.replace("ssl=require", "ssl="),
             PROD_DATABASE + "&sslmode=require",
             PROD_DATABASE + "&ssl=prefer",
+            PROD_DATABASE.replace("ssl=require", "SSL=require"),
         ],
-        ids=["Neon의 원본", "ssl 없음", "prefer", "disable", "빈 값", "sslmode도 있음", "ssl이 둘"],
+        ids=[
+            "Neon의 원본",
+            "ssl 없음",
+            "prefer",
+            "disable",
+            "빈 값",
+            "sslmode도 있음",
+            "ssl이 둘",
+            "대문자 키",
+        ],
     )
     def test_rejects_database_url_that_does_not_verify_the_server(self, database_url: str) -> None:
         # TC-2.4.1: 운영 모드는 서버의 인증서와 호스트 이름을 확인하는 TLS로만 접속한다. 점검
@@ -438,6 +448,8 @@ class TestResolveProdSettings:
         # asyncpg는 확인하지 않는 TLS(sslmode=require)나 평문(ssl 없음, prefer)으로 Neon 소유자의
         # 비밀번호를 보낸다(3차 리뷰 SEC-1). 확인하는 값과 확인하지 않는 값이 함께 있으면
         # 주소만으로는 어느 쪽으로 접속할지 정해지지 않으므로 그것도 받지 않는다.
+        # 접속(asyncpg_target)은 키를 대소문자대로 읽어 `SSL`을 TLS 설정으로 보지 않으므로, 판정도
+        # 그 키를 받지 않는다(4차 리뷰 TST-2).
         with pytest.raises(ValueError, match="DATABASE_URL") as excinfo:
             resolve_prod_settings(dotenv_with(DATABASE_URL=database_url), backend_url=PROD_BACKEND)
 
@@ -620,6 +632,38 @@ class TestConnectReadOnly:
         assert context.verify_mode == ssl.CERT_REQUIRED
         assert context.check_hostname is True
         assert await call.read_only() == "on"
+
+    @pytest.mark.parametrize(
+        "database_url",
+        [
+            PROD_DATABASE,
+            PROD_DATABASE.replace("ssl=require", "ssl=verify-ca"),
+            PROD_DATABASE.replace("ssl=require", "ssl=verify-full"),
+            PROD_DATABASE + "&application_name=login-check",
+            PROD_DATABASE.replace(DB_PASSWORD, "pw-head%40pw-mid%2Fpw-tail"),
+        ],
+        ids=["require", "verify-ca", "verify-full", "다른 인자", "인코딩한 비밀번호"],
+    )
+    async def test_every_url_the_prod_settings_accept_connects_with_a_context_that_verifies(
+        self, connect_calls: list[ConnectCall], database_url: str
+    ) -> None:
+        # 판정(_prod_database_label)과 접속(asyncpg_target)은 질의 문자열의 ssl을 따로 읽는다.
+        # 판정이 받은 주소를 접속이 다르게 읽으면, 확인하지 않는 TLS나 평문으로 비밀번호를 보낸다
+        # (4차 리뷰 TST-2). 그래서 판정을 거친 주소를 그대로 접속에 넘겨 둘을 묶는다.
+        settings = resolve_prod_settings(
+            dotenv_with(DATABASE_URL=database_url), backend_url=PROD_BACKEND
+        )
+
+        await connect_read_only(settings.database_url)
+
+        (call,) = connect_calls
+        assert "ssl" not in parse_qs(urlsplit(call.dsn).query)
+        context = call.kwargs.get("ssl")
+        assert isinstance(context, ssl.SSLContext), (
+            f"인증서를 확인하는 SSLContext가 아니다: {context!r}"
+        )
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
 
     async def test_other_parameters_are_kept(self, connect_calls: list[ConnectCall]) -> None:
         await connect_read_only(PROD_DATABASE + "&application_name=login-check")

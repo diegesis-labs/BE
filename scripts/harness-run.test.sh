@@ -225,12 +225,13 @@ PY
 }
 
 # TMPDIR은 이 테스트의 임시 폴더다. harness-run.sh가 만드는 격리 폴더를 trap이 함께 지운다.
+# LOOP_TMPDIR을 주면 그 값을 TMPDIR로 넘긴다.
 run_loop() { # run_loop <worktree> <인자...> → 종료 코드를 RC에 둔다
   local wt="$1"
   shift
   (
     cd "$wt" &&
-      PATH="$STUB_BIN:$PATH" SCENARIO="$SCENARIO" TMPDIR="$TMP" \
+      PATH="$STUB_BIN:$PATH" SCENARIO="$SCENARIO" TMPDIR="${LOOP_TMPDIR:-$TMP}" \
         GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
         bash scripts/harness-run.sh demo "$@"
   ) >"$TMP/out.log" 2>&1
@@ -446,6 +447,14 @@ scenario creds-default "0 0 0"
 )
 check "설정 폴더의 변수가 없어도 빈 임시 폴더로 띄운다" \
   "exec $ISOLATED|review $ISOLATED|" "$(tr '\n' '|' <"$SCENARIO/env")"
+WT="$(make_repo creds-notmp 0)"
+scenario creds-notmp "0 0 0"
+# 격리할 임시 폴더를 만들지 못하면 격리 없이 이어 가지 않는다. 아무것도 띄우지 않고 64로 끝난다
+# (.claude/commands/harness.md의 종료 코드표, 4차 리뷰 TST-1). 없는 폴더를 TMPDIR로 주면 mktemp가 실패한다.
+LOOP_TMPDIR="$TMP/no-such-dir" run_loop "$WT"
+check "임시 폴더를 만들지 못하면 64로 끝나고 리뷰도 처분도 띄우지 않는다" "64:" "$RC:$(calls)"
+check "그때 execute.py도 부르지 않는다" "" "$(cat "$SCENARIO/env" 2>/dev/null)"
+check "그때 임시 폴더를 만들지 못했다고 알린다" 1 "$(grep -c '임시 폴더를 만들지 못했다' "$TMP/out.log")"
 
 printf '\n통과 %d · 실패 %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

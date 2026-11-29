@@ -423,6 +423,10 @@ check "jq가 없으면 1" 1 "$RC"
 contains "그때 jq가 없다고 알린다" "jq" "$ERR"
 lacks "그때 토큰을 읽지 못했다고 잘못 알리지 않는다" "토큰 응답" "$ERR"
 check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
+# 머리 주석의 순서 1: jq는 무엇을 부르기 전에 본다. main의 최신 조회(git)나 Docker Hub의 토큰
+# 요청(curl) 뒤로 옮기면 jq 없이 바깥에 요청을 보낸다(4차 리뷰 TST-3).
+check "그때 git을 부르지 않는다" "" "$(git_calls)"
+check "그때 curl을 부르지 않는다" "" "$(curl_calls)"
 
 echo "TC-2.3.2 Job의 이미지를 바꾸지 못한다"
 JOB_UPDATE_FAIL=1 run "$IMAGE"
