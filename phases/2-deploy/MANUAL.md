@@ -84,19 +84,41 @@ uv run python scripts/login_check.py --prod --env-file <MAIN>/.env.prod \
   - 테스트로 덮을 수 없는 이유: 실제 Google 계정과 Google 화면의 입력은 사람만 다룰 수 있고, 운영의 Cloud Run과 Secret Manager의 값과 Neon은 검사와 무인 세션이 닿지 않는 곳이다(ADR-035, HARNESS.md 5절).
   - 실행 명령: 위 7번의 명령
   - 관찰한 값(체크한 날짜와 함께 적는다. 이메일, 쿠키 값, `token_hash`의 값, 데이터베이스의 주소는 적지 않는다):
-    - 체크한 날짜:
-    - 반영한 이미지(`sha-<커밋>`):
+    - 체크한 날짜: 2026-11-29
+    - 반영한 이미지(`sha-<커밋>`): `sha-1e8015407d5da6911b11ad43b7709f523b00cab4` (리비전 `diegesis-be-00002-jzs`)
     - 로그인 전:
+      - `allowed_emails`: A의 행이 하나 있고 `role=user`
+      - `users`: A의 행 없음
+      - `login_sessions`: A의 행 없음(전체 0행)
+      - 브라우저: 쿠키 없음, `GET /api/me`는 `401`(`NOT_AUTHENTICATED`)
     - 로그인 후:
+      - `allowed_emails`: 그대로
+      - `users`: A의 행이 하나 생김. `email`은 소문자, `google_sub`는 비어 있지 않음, `created_at`은 2026-11-29T09:44:45Z(방금)
+      - `login_sessions`: A의 행이 하나 생김(전체 1행). `token_hash`는 `diegesis_session` 쿠키 값의 SHA-256과 같음(스크립트 판정)
+      - `expires_at`: 2026-12-13T09:44:45Z. 로그인한 시각에 336시간을 더한 값과 같음
+      - 브라우저: 주소 `https://localhost:5173/`, `diegesis_session`에 `Path=/`, `SameSite=Lax`, `HttpOnly`, `Secure`. `diegesis_oauth_state`는 남아 있지 않음
     - 로그아웃 전:
+      - 세 테이블: 그대로(`login_sessions` 전체 1행, `created_at`과 `expires_at`도 같음)
+      - 브라우저: `GET /api/me`는 `200`, 본문의 `email`은 A, `role`은 `user`, `display_name`은 A의 Google 이름
     - 로그아웃 후:
-    - `display_name`:
-    - 표와 다른 점(없으면 "없음"):
+      - `allowed_emails`, `users`: 그대로(`users`의 A 행이 남음)
+      - `login_sessions`: A의 행 없음(전체 0행)
+      - 브라우저: `POST /api/auth/logout`은 `204`, 쿠키 없음, `GET /api/me`는 `401`
+    - `display_name`: `users`와 `GET /api/me` 모두 계정 A의 Google 이름과 같다(사람이 대조). 이름은 여기에 적지 않는다
+    - 표와 다른 점(없으면 "없음"): 없음. 스크립트의 결과는 "스크립트가 판정하는 칸은 모든 시점에서 testcase.md의 표와 같다"
 - [ ] 점검 2(TC-2.4.6): 계정 B로 로그인을 시도했을 때, 스크립트가 출력한 두 시점(로그인 전, 로그인 시도 후)의 테이블과 브라우저의 상태가 위 "점검 2"의 표와 칸마다 같다.
   - 테스트로 덮을 수 없는 이유: 위와 같다. 허용 목록 밖의 실제 Google 계정이 Google 로그인을 마치고 돌아오는 경로는 실제 계정으로만 지나간다.
   - 실행 명령: 점검 1과 같은 실행에서 이어진다.
   - 관찰한 값(체크한 날짜와 함께 적는다):
-    - 체크한 날짜:
+    - 체크한 날짜: 2026-11-29
     - 로그인 전(`login_sessions`의 전체 행 수 포함):
+      - `allowed_emails`: B의 행 없음
+      - `users`: B의 행 없음
+      - `login_sessions`: 전체 0행
+      - 브라우저: 쿠키 없음, `GET /api/me`는 `401`
     - 로그인 시도 후:
-    - 표와 다른 점(없으면 "없음"):
+      - `allowed_emails`: 그대로(B의 행 없음)
+      - `users`: B의 행 없음
+      - `login_sessions`: 전체 0행(로그인 전과 같음)
+      - 브라우저: 주소 `https://localhost:5173/login?error=NOT_ALLOWED`, 쿠키 없음(`diegesis_session`과 `diegesis_oauth_state` 모두 없음), `GET /api/me`는 `401`
+    - 표와 다른 점(없으면 "없음"): 없음
