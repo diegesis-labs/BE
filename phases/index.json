@@ -12,7 +12,8 @@
     },
     {
       "dir": "2-deploy",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-11-29T18:57:43+0900"
     }
   ]
 }
