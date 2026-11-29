@@ -1012,9 +1012,10 @@ def _prod_database_label(value: str) -> str:
         or any(name == "sslmode" for name, _ in pairs)
     ):
         raise ValueError(
-            "운영 점검의 DATABASE_URL은 서버의 인증서를 확인하는 TLS를 요구해야 한다. 질의 문자열에 "
-            "ssl=require(또는 verify-ca, verify-full)가 하나만 있고 sslmode가 없어야 한다. Neon이 준 "
-            "연결 문자열이면 README의 '운영 환경을 처음 세우기' 1번처럼 ?ssl=require로 바꾼다."
+            "운영 점검의 DATABASE_URL은 서버의 인증서를 확인하는 TLS를 요구해야 한다. "
+            "질의 문자열에 ssl=require(또는 verify-ca, verify-full)가 하나만 있고 sslmode가 "
+            "없어야 한다. Neon이 준 연결 문자열이면 README의 '운영 환경을 처음 세우기' 1번처럼 "
+            "?ssl=require로 바꾼다."
         )
     return host
 
@@ -1064,8 +1065,8 @@ def resolve_prod_settings(dotenv: Mapping[str, str], *, backend_url: str) -> Che
 
     환경변수는 보지 않는다. 로컬의 셸에 남은 `FRONTEND_URL`이 운영의 값을 덮으면, 운영의 서버와 다른
     주소에 대역 서버가 뜨기 때문이다. 값이 틀리면 키의 이름과 이유를 담은 ValueError를 낸다.
-    `DATABASE_URL`의 값은 이유에 담지 않는다. `DATABASE_URL`은 서버의 인증서를 확인하는 TLS를 요구하는
-    꼴만 받는다(_prod_database_label).
+    `DATABASE_URL`의 값은 이유에 담지 않는다. `DATABASE_URL`은 서버의 인증서를 확인하는 TLS를
+    요구하는 꼴만 받는다(_prod_database_label).
     """
     database_url = dotenv.get("DATABASE_URL", "")
     return CheckSettings(
@@ -1214,7 +1215,8 @@ def parse_args(argv: Sequence[str] | None = None) -> Args:
         parser.error("--prod에는 운영의 백엔드 주소(--backend-url)가 필요하다.")
     if tls_cert is None or tls_key is None:
         parser.error(
-            f"--prod에는 대역 서버의 인증서(--tls-cert)와 개인 키(--tls-key)가 필요하다. {MKCERT_FIX}"
+            "--prod에는 대역 서버의 인증서(--tls-cert)와 개인 키(--tls-key)가 필요하다. "
+            + MKCERT_FIX
         )
     prod = ProdArgs(
         env_file=env_file or PROD_DOTENV_PATH,

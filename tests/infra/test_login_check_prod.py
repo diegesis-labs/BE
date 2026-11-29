@@ -434,10 +434,10 @@ class TestResolveProdSettings:
     )
     def test_rejects_database_url_that_does_not_verify_the_server(self, database_url: str) -> None:
         # TC-2.4.1: 운영 모드는 서버의 인증서와 호스트 이름을 확인하는 TLS로만 접속한다. 점검
-        # 스크립트는 .env.prod를 직접 읽고 prod_env.py를 거치지 않는다. 이 꼴의 주소를 받으면 asyncpg는
-        # 확인하지 않는 TLS(sslmode=require)나 평문(ssl 없음, prefer)으로 Neon 소유자의 비밀번호를
-        # 보낸다(3차 리뷰 SEC-1). 확인하는 값과 확인하지 않는 값이 함께 있으면 주소만으로는 어느 쪽으로
-        # 접속할지 정해지지 않으므로 그것도 받지 않는다.
+        # 스크립트는 .env.prod를 직접 읽고 prod_env.py를 거치지 않는다. 이 꼴의 주소를 받으면
+        # asyncpg는 확인하지 않는 TLS(sslmode=require)나 평문(ssl 없음, prefer)으로 Neon 소유자의
+        # 비밀번호를 보낸다(3차 리뷰 SEC-1). 확인하는 값과 확인하지 않는 값이 함께 있으면
+        # 주소만으로는 어느 쪽으로 접속할지 정해지지 않으므로 그것도 받지 않는다.
         with pytest.raises(ValueError, match="DATABASE_URL") as excinfo:
             resolve_prod_settings(dotenv_with(DATABASE_URL=database_url), backend_url=PROD_BACKEND)
 
@@ -704,10 +704,10 @@ class TestConnectReadOnly:
     async def test_tls_and_client_errors_keep_their_own_name(
         self, monkeypatch: pytest.MonkeyPatch, error: Exception
     ) -> None:
-        # 앞의 두 예외는 ValueError이기도 하다. 주소를 읽지 못한 것(DatabaseUrlError)으로 바꾸면 사람이
-        # 보는 예외의 이름이 바뀌어, 인증서나 TLS 설정 대신 주소를 고치라는 안내를 받는다(2차 리뷰
-        # COR-1). 비밀번호가 틀린 것은 ValueError가 아니다. 주소의 오류만 바꿔야 하는데 넓게 잡으면
-        # 이것도 "주소를 읽지 못했다"가 된다(3차 리뷰 TST-4).
+        # 앞의 두 예외는 ValueError이기도 하다. 주소를 읽지 못한 것(DatabaseUrlError)으로 바꾸면
+        # 사람이 보는 예외의 이름이 바뀌어, 인증서나 TLS 설정 대신 주소를 고치라는 안내를 받는다
+        # (2차 리뷰 COR-1). 비밀번호가 틀린 것은 ValueError가 아니다. 주소의 오류만 바꿔야 하는데
+        # 넓게 잡으면 이것도 "주소를 읽지 못했다"가 된다(3차 리뷰 TST-4).
         async def failing_connect(dsn: str, **kwargs: object) -> object:
             raise error
 
