@@ -325,6 +325,21 @@ check "코드가 바뀌었으면 다시 리뷰한다" "0:review" "$RC:$(calls)"
 run_loop "$WT"
 check "커밋하지 않은 코드 변경이 있어도 다시 리뷰한다" "review" "$(calls)"
 
+# 처분 기록은 나중에 고칠 수 있다(사람이 정한 것을 옮기거나 메모를 더한다). 그 커밋을 기준점으로 삼으면
+# 그 앞에 들어온, 리뷰하지 않은 코드가 리뷰된 것으로 넘어간다.
+WT="$(make_repo rerun-record 0)"
+scenario rerun-record "0 0 1" "0 0 0"
+run_loop "$WT"
+(cd "$WT" && echo "사람이 고친 코드" >>code.txt && git add -A && git -c user.name=t -c user.email=t@t commit --quiet -m "fix: 사람이 고쳤다")
+(cd "$WT" && { echo "- 사람이 고친 것을 적었다"; cat phases/demo/review/fix-1.md; } >fix.tmp && mv fix.tmp phases/demo/review/fix-1.md &&
+  git add -A && git -c user.name=t -c user.email=t@t commit --quiet -m "docs(demo): 처분 기록에 더했다")
+: >"$SCENARIO/calls"
+run_loop "$WT"
+check "처분 기록을 나중에 고쳐도 그 앞의 코드 변경은 다시 리뷰한다" "0:review" "$RC:$(calls)"
+: >"$SCENARIO/calls"
+run_loop "$WT"
+check "그 재리뷰가 닫히면 다시 돌려도 리뷰하지 않는다" "0:" "$RC:$(calls)"
+
 WT="$(make_repo rerun-minor 0)"
 scenario rerun-minor "0 0 2"
 run_loop "$WT"
