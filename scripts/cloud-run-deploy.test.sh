@@ -6,7 +6,12 @@
 # 이 스크립트가 틀리면 운영이 깨진다. 서비스를 마이그레이션보다 먼저 바꾸거나 마이그레이션의 실패를
 # 무시하면 새 코드가 옛 스키마 위에서 돌고, 최신인지를 한 번만 보면 옛 커밋이 새 커밋을 덮어쓴다.
 # 그래서 실제 gcloud, git, curl 대신 PATH의 맨 앞에 둔 가짜 명령이 받은 인자를 기록하고, 테스트는
-# 그 기록을 본다. 가짜 명령 없이 반영 스크립트를 돌리지 않는다.
+# 그 기록을 본다. 가짜 명령 없이 반영 스크립트를 돌리지 않는다. jq는 실제의 것을 쓴다(값만 읽는다).
+#
+# Cloud Run은 Docker Hub의 이미지로 돈 실행과 리비전의 이미지를 태그가 아니라
+# mirror.gcr.io/<저장소>@sha256:<linux/amd64 이미지의 digest>로 기록한다(2026-11-29 실측). 가짜
+# gcloud도 그렇게 답하고, 가짜 curl은 Docker Hub의 토큰과 매니페스트(이미지 목록) 요청에 답한다.
+# 가짜 레지스트리가 태그 sha-<커밋>의 linux/amd64 이미지에 주는 digest는 sha256:<커밋><0 24개>다.
 set -u
 
 # 이 테스트가 무인 세션 안에서 돌면 그 세션의 HARNESS_* 변수를 물려받는다. 반영 스크립트는 이
@@ -14,7 +19,7 @@ set -u
 unset HARNESS_RUN HARNESS_REVIEW HARNESS_FIX HARNESS_MODEL HARNESS_MAX_REVIEW_ROUNDS HARNESS_CHECK_CMD
 # 가짜 명령을 조종하는 변수다. 바깥에서 흘러든 값이 경우를 바꾸지 않게 지운다.
 unset JOB_UPDATE_FAIL EXECUTE_FAIL EXECUTION_IMAGE MAIN_AFTER_EXECUTE DESCRIBED_IMAGE READY_REVISION \
-  TRAFFIC_REVISION TRAFFIC_PERCENT CURL_FAIL CURL_BODY
+  TRAFFIC_REVISION TRAFFIC_PERCENT CURL_FAIL CURL_BODY REGISTRY_FAIL MANIFEST_BODY
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="$SCRIPT_DIR/cloud-run-deploy.sh"
@@ -56,6 +61,13 @@ OLD_IMAGE="docker.io/x/diegesis-be:sha-$OTHER"
 URL="https://diegesis-be-abc123-as.a.run.app"
 HEALTH_OK='{"status":"ok"}'
 
+digest_of() { # digest_of <이미지> — 가짜 레지스트리가 그 태그의 linux/amd64 이미지에 주는 digest
+  printf 'sha256:%s000000000000000000000000' "${1##*:sha-}"
+}
+recorded() { # recorded <이미지> — Cloud Run이 그 이미지로 돈 실행과 리비전에 기록하는 이미지
+  printf 'mirror.gcr.io/x/diegesis-be@%s' "$(digest_of "$1")"
+}
+
 STATE="$TMP/state"
 STUB_BIN="$TMP/bin"
 mkdir -p "$STATE" "$STUB_BIN" "$TMP/gcloud-config"
@@ -71,18 +83,24 @@ JOB_IMAGE_FILE="$STATE/job-image"
 #   run jobs update      — --image의 값을 Job의 이미지로 기억한다. JOB_UPDATE_FAIL=1이면 실패한다.
 #   run jobs execute     — MAIN_AFTER_EXECUTE가 있으면 main의 최신을 그 값으로 바꾼다(실행을 기다리는
 #                          사이에 새 커밋이 합쳐진 경우). EXECUTE_FAIL=1이면 실패한다. 실행의 이미지는
-#                          Job의 이미지이며, EXECUTION_IMAGE가 있으면 그 값이다(다른 반영이 그 사이에
-#                          Job의 이미지를 바꾼 경우).
+#                          Cloud Run처럼 Job의 이미지를 mirror.gcr.io/…@digest로 바꿔 답하며,
+#                          EXECUTION_IMAGE가 있으면 그 값이다(다른 반영이 그 사이에 Job의 이미지를 바꾼
+#                          경우).
 #   run services update  — --image의 값을 서비스가 쓰는 이미지로 기억한다.
 #   run services describe — 주소는 FAKE_URL, 템플릿의 이미지는 서비스가 쓰는 이미지(DESCRIBED_IMAGE가
 #                          있으면 그 값), 준비된 최신 리비전은 READY_REVISION(없으면
 #                          diegesis-be-00002-new), 트래픽의 첫 대상은 TRAFFIC_REVISION(없으면 준비된
 #                          최신 리비전)과 TRAFFIC_PERCENT(없으면 100)다.
 #   run revisions describe — 준비된 최신 리비전은 서비스가 쓰는 이미지로, 다른 리비전은
-#                          OTHER_REVISION_IMAGE로 돈다고 답한다.
+#                          OTHER_REVISION_IMAGE로 돈다고 답한다. 앞의 것은 Cloud Run처럼
+#                          mirror.gcr.io/…@digest로 답한다. 서비스의 템플릿은 태그 그대로다.
 cat >"$STUB_BIN/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GCLOUD_LOG"
+recorded() { # recorded <docker.io/<저장소>:sha-<커밋>> — Cloud Run이 기록하는 꼴
+  local repo="${1#docker.io/}"
+  printf 'mirror.gcr.io/%s@sha256:%s000000000000000000000000' "${repo%:*}" "${1##*:sha-}"
+}
 option() { # option <이름> <인자...> — "--이름 값"이나 "--이름=값"의 값
   local name="$1" prev="" a value=""
   shift
@@ -122,7 +140,7 @@ revision_key() { # revision_key <리비전> <키>
   case "$2" in
     "spec.containers[0].image")
       if [ "$1" = "$(ready_revision)" ]; then
-        printf '%s' "$(cat "$SERVICE_IMAGE_FILE")"
+        recorded "$(cat "$SERVICE_IMAGE_FILE")"
       else
         printf '%s' "$OTHER_REVISION_IMAGE"
       fi
@@ -132,7 +150,7 @@ revision_key() { # revision_key <리비전> <키>
 }
 execution_key() {
   case "$1" in
-    "spec.template.spec.containers[0].image") printf '%s' "${EXECUTION_IMAGE-$(cat "$JOB_IMAGE_FILE")}" ;;
+    "spec.template.spec.containers[0].image") printf '%s' "${EXECUTION_IMAGE-$(recorded "$(cat "$JOB_IMAGE_FILE")")}" ;;
     *) return 1 ;;
   esac
 }
@@ -187,19 +205,49 @@ exit 0
 STUB
 chmod +x "$STUB_BIN/git"
 
-# 가짜 curl. 받은 인자를 기록하고, CURL_FAIL=1이면 실패하고, 아니면 CURL_BODY(없으면 정상 본문)를 답한다.
+# 가짜 curl. 받은 인자를 기록하고, 마지막 인자(주소)에 따라 답한다.
+#   Docker Hub의 토큰    — REGISTRY_FAIL=token이면 실패하고, 아니면 가짜 토큰을 답한다.
+#   Docker Hub의 매니페스트 — REGISTRY_FAIL=manifest면 실패하고, MANIFEST_BODY가 있으면 그 값을, 아니면
+#                          linux/amd64 이미지와 빌드 증명(attestation)을 담은 이미지 목록을 답한다.
+#   그 밖(헬스체크)      — CURL_FAIL=1이면 실패하고, 아니면 CURL_BODY(없으면 정상 본문)를 답한다.
 cat >"$STUB_BIN/curl" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CURL_LOG"
-if [ "${CURL_FAIL:-}" = "1" ]; then
-  echo "curl: (22) The requested URL returned error: 503" >&2
-  exit 22
-fi
-if [ -n "${CURL_BODY+x}" ]; then
-  printf '%s' "$CURL_BODY"
-else
-  printf '%s' '{"status":"ok"}'
-fi
+url="${*: -1}"
+case "$url" in
+  https://auth.docker.io/token\?*)
+    if [ "${REGISTRY_FAIL:-}" = "token" ]; then
+      echo "curl: (22) The requested URL returned error: 503" >&2
+      exit 22
+    fi
+    printf '%s' '{"token":"fake-registry-token","expires_in":300}'
+    ;;
+  https://registry-1.docker.io/v2/*/manifests/*)
+    if [ "${REGISTRY_FAIL:-}" = "manifest" ]; then
+      echo "curl: (22) The requested URL returned error: 404" >&2
+      exit 22
+    fi
+    if [ -n "${MANIFEST_BODY+x}" ]; then
+      printf '%s' "$MANIFEST_BODY"
+    else
+      tag="${url##*/manifests/}"
+      digest="sha256:${tag#sha-}000000000000000000000000"
+      printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"%s","size":1,"platform":{"architecture":"amd64","os":"linux"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":1,"annotations":{"vnd.docker.reference.digest":"%s","vnd.docker.reference.type":"attestation-manifest"},"platform":{"architecture":"unknown","os":"unknown"}}]}' \
+        "$digest" "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" "$digest"
+    fi
+    ;;
+  *)
+    if [ "${CURL_FAIL:-}" = "1" ]; then
+      echo "curl: (22) The requested URL returned error: 503" >&2
+      exit 22
+    fi
+    if [ -n "${CURL_BODY+x}" ]; then
+      printf '%s' "$CURL_BODY"
+    else
+      printf '%s' '{"status":"ok"}'
+    fi
+    ;;
+esac
 STUB
 chmod +x "$STUB_BIN/curl"
 
@@ -216,7 +264,7 @@ run() {
   local envs=(PATH="$STUB_BIN:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" FAKE_URL="${FAKE_URL-$URL}"
     GCLOUD_LOG="$GCLOUD_LOG" GIT_LOG="$GIT_LOG" CURL_LOG="$CURL_LOG"
     MAIN_HEAD_FILE="$MAIN_HEAD_FILE" SERVICE_IMAGE_FILE="$SERVICE_IMAGE_FILE"
-    JOB_IMAGE_FILE="$JOB_IMAGE_FILE" OTHER_REVISION_IMAGE="$OLD_IMAGE")
+    JOB_IMAGE_FILE="$JOB_IMAGE_FILE" OTHER_REVISION_IMAGE="$(recorded "$OLD_IMAGE")")
   [ -n "${G_SHA+x}" ] && envs+=(GITHUB_SHA="$G_SHA")
   [ -n "${G_REPO+x}" ] && envs+=(GITHUB_REPOSITORY="$G_REPO")
   OUT=$(env -u GITHUB_SHA -u GITHUB_REPOSITORY "${envs[@]}" bash "$DEPLOY" "$@" 2>"$TMP/err")
@@ -284,6 +332,35 @@ contains "헬스체크에 시간 제한이 있다" "--max-time" "$(curl_calls)"
 contains "헬스체크를 다시 시도한다" "--retry" "$(curl_calls)"
 contains "반영한 이미지를 출력한다" "$IMAGE" "$OUT"
 contains "서비스의 주소를 출력한다" "$URL" "$OUT"
+contains "Docker Hub에서 그 저장소를 읽을 토큰을 받는다" "https://auth.docker.io/token?service=registry.docker.io&scope=repository:x/diegesis-be:pull" "$(curl_calls)"
+contains "Docker Hub에서 그 태그의 이미지 목록을 읽는다" "https://registry-1.docker.io/v2/x/diegesis-be/manifests/sha-$SHA" "$(curl_calls)"
+contains "이미지 목록의 형식을 받는다고 알린다" "application/vnd.oci.image.index.v1+json" "$(curl_calls)"
+contains "레지스트리 조회에 시간 제한이 있다" "--max-time" "$(grep -F 'docker.io' "$CURL_LOG" 2>/dev/null)"
+
+echo "반영할 이미지의 digest — Cloud Run은 실행과 리비전의 이미지를 digest로 기록한다"
+EXECUTION_IMAGE="$IMAGE" run "$IMAGE"
+check "실행의 이미지가 태그 그대로 기록돼도 0" 0 "$RC"
+EXECUTION_IMAGE="docker.io/x/diegesis-be@$(digest_of "$IMAGE")" run "$IMAGE"
+check "docker.io/<저장소>@<그 digest>로 기록돼도 0" 0 "$RC"
+EXECUTION_IMAGE="mirror.gcr.io/y/other@$(digest_of "$IMAGE")" run "$IMAGE"
+check "digest가 같아도 다른 저장소면 1" 1 "$RC"
+lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
+EXECUTION_IMAGE="mirror.gcr.io/x/diegesis-be@$(digest_of "$OLD_IMAGE")" run "$IMAGE"
+check "다른 digest(다른 커밋의 이미지)로 돌았으면 1" 1 "$RC"
+contains "그때 반영할 이미지의 digest를 알린다" "$(digest_of "$IMAGE")" "$ERR"
+for failing in token manifest; do
+  REGISTRY_FAIL="$failing" run "$IMAGE"
+  check "Docker Hub의 ${failing} 조회가 실패하면 1" 1 "$RC"
+  check "그때 gcloud를 부르지 않는다(${failing})" "" "$(gcloud_calls)"
+  contains "그때 Docker Hub를 조회하지 못했다고 알린다(${failing})" "Docker Hub" "$ERR"
+done
+MANIFEST_BODY='{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"sha256:aaaa","platform":{"architecture":"arm64","os":"linux"}}]}' run "$IMAGE"
+check "이미지 목록에 linux/amd64가 없으면 1" 1 "$RC"
+check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
+contains "그때 linux/amd64를 찾지 못했다고 알린다" "linux/amd64" "$ERR"
+MANIFEST_BODY='not json' run "$IMAGE"
+check "이미지 목록을 읽지 못하면 1" 1 "$RC"
+check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
 
 echo "TC-2.3.2 Job의 이미지를 바꾸지 못한다"
 JOB_UPDATE_FAIL=1 run "$IMAGE"
@@ -292,7 +369,7 @@ check "Job의 갱신까지만 부른다" "run jobs update diegesis-be-migrate " 
   "$(cut -d' ' -f1-4 "$GCLOUD_LOG" 2>/dev/null | tr '\n' ' ')"
 lacks "옛 이미지로 Job을 실행하지 않는다" "run jobs execute" "$(gcloud_calls)"
 lacks "서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
-check "헬스체크를 부르지 않는다" "" "$(curl_calls)"
+lacks "헬스체크를 부르지 않는다" "/api/health" "$(curl_calls)"
 contains "Job을 바꾸지 못했다고 알린다" "diegesis-be-migrate" "$ERR"
 
 echo "TC-2.3.2 Job의 실행이 실패한다"
@@ -301,16 +378,16 @@ check "종료 코드 1" 1 "$RC"
 contains "Job을 실행했다" "run jobs execute diegesis-be-migrate" "$(gcloud_calls)"
 lacks "서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
 lacks "서비스를 조회하지 않는다" "run services describe" "$(gcloud_calls)"
-check "헬스체크를 부르지 않는다" "" "$(curl_calls)"
+lacks "헬스체크를 부르지 않는다" "/api/health" "$(curl_calls)"
 check "다시 최신인지 확인하지 않는다" 1 "$(count "$GIT_LOG")"
 contains "마이그레이션이 실패했다고 알린다" "마이그레이션" "$ERR"
 
 echo "TC-2.3.2 마이그레이션이 반영할 이미지가 아닌 이미지로 돌았다(다른 반영과 겹침)"
-EXECUTION_IMAGE="$OLD_IMAGE" run "$IMAGE"
+EXECUTION_IMAGE="$(recorded "$OLD_IMAGE")" run "$IMAGE"
 check "실행의 이미지가 반영할 이미지와 다르면 1" 1 "$RC"
 lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
-check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
-contains "그때 실행이 돈 이미지를 알린다" "$OLD_IMAGE" "$ERR"
+lacks "그때 헬스체크를 부르지 않는다" "/api/health" "$(curl_calls)"
+contains "그때 실행이 돈 이미지를 알린다" "$(recorded "$OLD_IMAGE")" "$ERR"
 EXECUTION_IMAGE="" run "$IMAGE"
 check "실행의 이미지를 읽지 못하면 1" 1 "$RC"
 lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
@@ -332,7 +409,7 @@ check "마이그레이션 뒤에 낡았으면 종료 코드 0" 0 "$RC"
 check "그때 Job의 갱신과 실행까지만 부른다" "run jobs update diegesis-be-migrate run jobs execute diegesis-be-migrate " \
   "$(cut -d' ' -f1-4 "$GCLOUD_LOG" 2>/dev/null | tr '\n' ' ')"
 lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
-check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
+lacks "그때 헬스체크를 부르지 않는다" "/api/health" "$(curl_calls)"
 check "그때 main의 최신을 두 번 확인했다" 2 "$(count "$GIT_LOG")"
 contains "그때도 건너뛴 이유를 출력한다" "더 새 커밋" "$OUT$ERR"
 
@@ -363,10 +440,10 @@ check "서비스가 다른 이미지를 쓰면 1" 1 "$RC"
 contains "그때 서비스가 쓰는 이미지를 알린다" "$OLD_IMAGE" "$ERR"
 FAKE_URL="" run "$IMAGE"
 check "서비스의 주소를 읽지 못하면 1" 1 "$RC"
-check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
+lacks "그때 헬스체크를 부르지 않는다" "/api/health" "$(curl_calls)"
 TRAFFIC_REVISION="diegesis-be-00001-old" run "$IMAGE"
 check "트래픽이 이전 리비전에 고정되어 새 리비전이 트래픽을 받지 않으면 1" 1 "$RC"
-check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
+lacks "그때 헬스체크를 부르지 않는다" "/api/health" "$(curl_calls)"
 contains "그때 트래픽을 받는 리비전을 알린다" "diegesis-be-00001-old" "$ERR"
 contains "그때 트래픽을 최신 리비전으로 돌리는 명령을 알린다" "update-traffic diegesis-be --to-latest" "$ERR"
 lacks "그때 트래픽을 스스로 옮기지 않는다" "update-traffic" "$(gcloud_calls)"
@@ -376,7 +453,7 @@ TRAFFIC_PERCENT="" run "$IMAGE"
 check "트래픽을 읽지 못하면 1" 1 "$RC"
 TRAFFIC_REVISION="" run "$IMAGE"
 check "트래픽을 받는 리비전을 읽지 못하면 1" 1 "$RC"
-check "그때 헬스체크를 부르지 않는다" "" "$(curl_calls)"
+lacks "그때 헬스체크를 부르지 않는다" "/api/health" "$(curl_calls)"
 
 echo "TC-2.3.5 입력이 틀리면 아무것도 부르지 않는다"
 rejected() { # rejected <설명> <표준 오류에 있어야 할 문구> — 직전의 run이 입력을 거절했는지
