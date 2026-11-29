@@ -115,6 +115,10 @@ DB_USER = "neon-owner-q7w2"
 DB_PASSWORD = "s3cr3t-db-password"
 DB_HOST = "ep-quiet-dawn-a1b2c3.ap-southeast-1.aws.neon.tech"
 PROD_DATABASE = f"postgresql+asyncpg://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/neondb?ssl=require"
+# Neon이 주는 연결 문자열 그대로의 꼴. CONFIGURATION 3.2절의 꼴로 바꾸기 전이다.
+NEON_ORIGINAL_DATABASE = (
+    f"postgresql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/neondb?sslmode=require&channel_binding=require"
+)
 GOOGLE_SECRET = "google-client-secret-marker"
 SECRETS = (DB_USER, DB_PASSWORD, GOOGLE_SECRET)
 
@@ -413,6 +417,43 @@ class TestResolveProdSettings:
 
         settings = resolve_prod_settings(dotenv_with(DATABASE_URL=url), backend_url=PROD_BACKEND)
 
+        assert settings.database_label == DB_HOST
+
+    @pytest.mark.parametrize(
+        "database_url",
+        [
+            NEON_ORIGINAL_DATABASE,
+            f"postgresql+asyncpg://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/neondb",
+            PROD_DATABASE.replace("ssl=require", "ssl=prefer"),
+            PROD_DATABASE.replace("ssl=require", "ssl=disable"),
+            PROD_DATABASE.replace("ssl=require", "ssl="),
+            PROD_DATABASE + "&sslmode=require",
+            PROD_DATABASE + "&ssl=prefer",
+        ],
+        ids=["Neon의 원본", "ssl 없음", "prefer", "disable", "빈 값", "sslmode도 있음", "ssl이 둘"],
+    )
+    def test_rejects_database_url_that_does_not_verify_the_server(self, database_url: str) -> None:
+        # TC-2.4.1: 운영 모드는 서버의 인증서와 호스트 이름을 확인하는 TLS로만 접속한다. 점검
+        # 스크립트는 .env.prod를 직접 읽고 prod_env.py를 거치지 않는다. 이 꼴의 주소를 받으면 asyncpg는
+        # 확인하지 않는 TLS(sslmode=require)나 평문(ssl 없음, prefer)으로 Neon 소유자의 비밀번호를
+        # 보낸다(3차 리뷰 SEC-1). 확인하는 값과 확인하지 않는 값이 함께 있으면 주소만으로는 어느 쪽으로
+        # 접속할지 정해지지 않으므로 그것도 받지 않는다.
+        with pytest.raises(ValueError, match="DATABASE_URL") as excinfo:
+            resolve_prod_settings(dotenv_with(DATABASE_URL=database_url), backend_url=PROD_BACKEND)
+
+        message = str(excinfo.value)
+        assert DB_USER not in message
+        assert DB_PASSWORD not in message
+        # 고치는 방법을 알린다.
+        assert "ssl=require" in message
+
+    @pytest.mark.parametrize("mode", ["require", "verify-ca", "verify-full"])
+    def test_accepts_database_url_that_verifies_the_server(self, mode: str) -> None:
+        url = PROD_DATABASE.replace("ssl=require", f"ssl={mode}") + "&application_name=login-check"
+
+        settings = resolve_prod_settings(dotenv_with(DATABASE_URL=url), backend_url=PROD_BACKEND)
+
+        assert settings.database_url == url
         assert settings.database_label == DB_HOST
 
     @pytest.mark.parametrize("hours", ["0", "-1", "abc", "", "1.5", "²", " "])
@@ -1221,6 +1262,32 @@ class TestHowToRunTheProdMode:
         for needed in ("mkdir -p ~/.diegesis-tls", TLS_FOLDER_COMMAND, TLS_ARGS):
             assert needed in readme, needed
 
+    def test_tls_cert_help_makes_the_files_outside_the_repo(self) -> None:
+        # README는 명령을 레포 최상위에서 실행하게 한다. 도움말이 `mkcert localhost 127.0.0.1`만
+        # 말하면 그대로 따른 사람의 개인 키가 작업 폴더에 생긴다(3차 리뷰 BEH-4).
+        parser = login_check._parser()
+        (action,) = [a for a in parser._actions if "--tls-cert" in a.option_strings]
+        help_text = action.help or ""
+
+        assert TLS_FOLDER_COMMAND in help_text
+        assert "~/.diegesis-tls/localhost+1.pem" in help_text
+
+    @pytest.mark.parametrize(
+        "tls",
+        [[], ["--tls-cert", str(TLS_CERT)], ["--tls-key", str(TLS_KEY)]],
+        ids=["둘 다 없음", "개인 키 없음", "인증서 없음"],
+    )
+    def test_missing_tls_files_error_makes_them_outside_the_repo(
+        self, capsys: pytest.CaptureFixture[str], tls: list[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as excinfo:
+            parse_args([*ARGV, "--prod", "--backend-url", PROD_BACKEND, *tls])
+
+        assert excinfo.value.code == 2
+        err = capsys.readouterr().err
+        for needed in ("mkdir -p ~/.diegesis-tls", TLS_FOLDER_COMMAND, TLS_ARGS):
+            assert needed in err, needed
+
     def test_docstring_keeps_the_rules_in_the_prod_mode(self) -> None:
         text = login_check.__doc__ or ""
         (rules,) = [part for part in text.split("\n## ") if part.startswith("지키는 것")]
@@ -1535,6 +1602,8 @@ class TestProdOutputHasNoCredentials:
         [
             ({"DATABASE_URL": f"mysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}/neondb"}, "DATABASE_URL"),
             ({"DATABASE_URL": None}, "DATABASE_URL"),
+            # 서버의 인증서를 확인하지 않는 주소로는 데이터베이스에 접속하지 않는다(3차 리뷰 SEC-1).
+            ({"DATABASE_URL": NEON_ORIGINAL_DATABASE}, "DATABASE_URL"),
             ({"FRONTEND_URL": LOCAL_FRONTEND}, "FRONTEND_URL"),
             ({"LOGIN_SESSION_TTL_HOURS": "0"}, "LOGIN_SESSION_TTL_HOURS"),
         ],

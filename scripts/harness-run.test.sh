@@ -125,6 +125,7 @@ check "줄이 여럿이면 마지막 것" 1 "$(read_marker "$M" verdict major)"
 #   $SCENARIO/review_mode   — noreport | nomarker
 #   $SCENARIO/fix_mode      — nofile | nomarker | dirty | uncommitted
 #   $SCENARIO/calls         — 호출 기록 ("review" / "fix", 그리고 --model 값)
+#   $SCENARIO/env           — 호출마다 세 도구의 설정 폴더와 토큰 변수의 상태 (execute.py도 적는다)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STUB_BIN="$TMP/bin"
@@ -139,6 +140,20 @@ for a in "$@"; do
   prev="$a"
 done
 dir="phases/demo/review"
+# 세 도구의 설정 폴더가 무엇을 가리키는지와 토큰 변수가 남았는지를 적는다.
+state() { # state <변수 이름> → unset | missing | nonempty | empty
+  local value
+  eval "value=\${$1:-}"
+  if [ -z "$value" ]; then echo unset
+  elif [ ! -d "$value" ]; then echo missing
+  elif [ -n "$(ls -A "$value")" ]; then echo nonempty
+  else echo empty; fi
+}
+kind=other
+[ -n "${HARNESS_FIX:-}" ] && kind=fix
+[ -n "${HARNESS_REVIEW:-}" ] && kind=review
+tokens="$(env | grep -oE '^(GH_TOKEN|GITHUB_TOKEN|NEON_API_KEY)=' | tr -d '=' | tr '\n' ',' | sed 's/,$//')"
+echo "$kind gcloud=$(state CLOUDSDK_CONFIG) gh=$(state GH_CONFIG_DIR) neon=$(state NEON_CONFIG_DIR) tokens=$tokens" >>"$SCENARIO/env"
 if [ -n "${HARNESS_REVIEW:-}" ]; then
   echo "review model=$model run=${HARNESS_RUN:-}" >>"$SCENARIO/calls"
   mode="$(cat "$SCENARIO/review_mode" 2>/dev/null)"
@@ -174,7 +189,30 @@ make_repo() { # make_repo <이름> <execute.py 종료 코드> → worktree 경�
   local base="$TMP/$1" wt="$TMP/$1-wt"
   mkdir -p "$base/scripts" "$base/phases/demo"
   cp "$SCRIPT_DIR/harness-run.sh" "$base/scripts/"
-  printf 'import sys\nsys.exit(%s)\n' "$2" >"$base/scripts/execute.py"
+  cat >"$base/scripts/execute.py" <<'PY'
+import os
+import sys
+
+
+def state(name):
+    value = os.environ.get(name, "")
+    if not value:
+        return "unset"
+    if not os.path.isdir(value):
+        return "missing"
+    return "nonempty" if os.listdir(value) else "empty"
+
+
+scenario = os.environ.get("SCENARIO")
+if scenario:
+    tokens = ",".join(t for t in ("GH_TOKEN", "GITHUB_TOKEN", "NEON_API_KEY") if t in os.environ)
+    with open(os.path.join(scenario, "env"), "a") as f:
+        f.write(
+            f"exec gcloud={state('CLOUDSDK_CONFIG')} gh={state('GH_CONFIG_DIR')} "
+            f"neon={state('NEON_CONFIG_DIR')} tokens={tokens}\n"
+        )
+PY
+  printf 'sys.exit(%s)\n' "$2" >>"$base/scripts/execute.py"
   printf '%s' "$ALL_DONE" >"$base/phases/demo/index.json"
   printf 'phases/**/review/session.log\n' >"$base/.gitignore"
   (
@@ -377,6 +415,32 @@ WT="$(make_repo env2 0)"
 scenario env2 "0 0 0"
 HARNESS_MODEL=other-model run_loop "$WT"
 check "HARNESS_MODEL로 바꾼다" "review model=other-model run=|" "$(tr '\n' '|' <"$SCENARIO/calls")"
+
+echo "자격 증명 격리"
+# 무인 세션은 --dangerously-skip-permissions로 돈다. 사람의 gcloud(프로젝트 관리자), gh, neon 로그인을
+# 물려받으면 운영과 GitHub를 바꿀 수 있다. harness-run.sh는 세 도구의 설정 폴더를 빈 임시 폴더로 두고
+# 토큰 변수를 지운 채로 execute.py와 리뷰·처분 세션을 띄운다(ADR-037, 3차 리뷰 SEC-2).
+HUMAN="$TMP/human-config"
+mkdir -p "$HUMAN/gcloud" "$HUMAN/gh" "$HUMAN/neon"
+touch "$HUMAN/gcloud/credentials.db" "$HUMAN/gh/hosts.yml" "$HUMAN/neon/credentials.json"
+ISOLATED="gcloud=empty gh=empty neon=empty tokens="
+WT="$(make_repo creds 0)"
+scenario creds "0 1 0" "0 0 0"
+GH_TOKEN=human-gh GITHUB_TOKEN=human-github NEON_API_KEY=human-neon \
+  CLOUDSDK_CONFIG="$HUMAN/gcloud" GH_CONFIG_DIR="$HUMAN/gh" NEON_CONFIG_DIR="$HUMAN/neon" run_loop "$WT"
+check "사람의 로그인이 있어도 execute.py와 모든 세션이 빈 설정 폴더로, 토큰 없이 뜬다" \
+  "exec $ISOLATED|review $ISOLATED|fix $ISOLATED|review $ISOLATED|" "$(tr '\n' '|' <"$SCENARIO/env")"
+check "사람의 설정 폴더는 건드리지 않는다" "credentials.db hosts.yml credentials.json" \
+  "$(ls "$HUMAN/gcloud") $(ls "$HUMAN/gh") $(ls "$HUMAN/neon")"
+WT="$(make_repo creds-default 0)"
+scenario creds-default "0 0 0"
+# 설정 폴더의 변수가 없으면 세 도구는 홈 아래의 기본 폴더(~/.config/gcloud 등)를 쓴다.
+(
+  unset CLOUDSDK_CONFIG GH_CONFIG_DIR NEON_CONFIG_DIR GH_TOKEN GITHUB_TOKEN NEON_API_KEY
+  run_loop "$WT"
+)
+check "설정 폴더의 변수가 없어도 빈 임시 폴더로 띄운다" \
+  "exec $ISOLATED|review $ISOLATED|" "$(tr '\n' '|' <"$SCENARIO/env")"
 
 printf '\n통과 %d · 실패 %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

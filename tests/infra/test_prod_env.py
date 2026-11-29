@@ -38,6 +38,7 @@ from typing import Any
 
 import pytest
 
+from scripts import prod_env
 from scripts.prod_env import (
     JOB,
     PROJECT,
@@ -1129,3 +1130,21 @@ def test_python_m으로_실행해_도움말을_낸다() -> None:
     assert completed.returncode == 0, completed.stderr
     assert "--env-file" in completed.stdout
     assert "--image" in completed.stdout
+
+
+def test_image의_도움말과_독스트링은_처음_배포에서_있는_Job의_이미지도_바꾼다고_알린다(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 서비스가 없으면 있는 Job의 이미지도 --image로 바꿔 마이그레이션한다(ADR-037). "있는 것의
+    # 이미지는 바꾸지 않는다"나 "만들어야 할 때만 쓰인다"고 알리면, 사람은 처음 배포를 다시 돌릴 때
+    # Job의 이미지가 그대로라고 믿는다(3차 리뷰 BEH-2).
+    with pytest.raises(SystemExit):
+        prod_env.parse_args(["--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    docstring = " ".join((prod_env.__doc__ or "").split())
+
+    for text in (help_text, docstring):
+        assert "서비스가 없으면 있는 Job도 이 이미지로 바꿔" in text
+        assert "서비스가 있으면" in text
+    assert "있는 것의 이미지는 바꾸지 않는다" not in help_text
+    assert "만들어야 할 때만" not in docstring

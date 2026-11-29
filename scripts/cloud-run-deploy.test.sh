@@ -19,7 +19,7 @@ set -u
 unset HARNESS_RUN HARNESS_REVIEW HARNESS_FIX HARNESS_MODEL HARNESS_MAX_REVIEW_ROUNDS HARNESS_CHECK_CMD
 # 가짜 명령을 조종하는 변수다. 바깥에서 흘러든 값이 경우를 바꾸지 않게 지운다.
 unset JOB_UPDATE_FAIL EXECUTE_FAIL EXECUTION_IMAGE MAIN_AFTER_EXECUTE DESCRIBED_IMAGE READY_REVISION \
-  TRAFFIC_REVISION TRAFFIC_PERCENT CURL_FAIL CURL_BODY REGISTRY_FAIL MANIFEST_BODY
+  TRAFFIC_REVISION TRAFFIC_PERCENT CURL_FAIL CURL_BODY REGISTRY_FAIL MANIFEST_BODY BASE_PATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="$SCRIPT_DIR/cloud-run-deploy.sh"
@@ -254,6 +254,7 @@ chmod +x "$STUB_BIN/curl"
 # run <인자...> — 반영 스크립트를 가짜 명령으로 돌린다. 종료 코드를 RC에, 표준 출력을 OUT에, 표준
 # 오류를 ERR에 둔다. G_SHA, G_REPO는 GITHUB_SHA와 GITHUB_REPOSITORY로 넘기며, 변수를 지워 두면
 # 그 환경변수 없이 돈다. MAIN_HEAD는 main의 최신이다(기본은 GITHUB_SHA와 같은 커밋).
+# BASE_PATH가 있으면 가짜 명령 뒤의 PATH를 그 값으로 둔다(기본은 이 테스트의 PATH).
 # 바깥(CI)의 GITHUB_SHA와 GITHUB_REPOSITORY는 물려주지 않는다. CLOUDSDK_CONFIG는 빈 임시 폴더라서,
 # 가짜를 지나쳐 실제 gcloud가 불리더라도 이 컴퓨터의 gcloud 로그인과 설정에 닿지 않는다.
 run() {
@@ -261,7 +262,7 @@ run() {
   printf '%s\n' "${MAIN_HEAD-$SHA}" >"$MAIN_HEAD_FILE"
   printf '%s\n' "$OLD_IMAGE" >"$SERVICE_IMAGE_FILE"
   printf '%s\n' "$OLD_IMAGE" >"$JOB_IMAGE_FILE"
-  local envs=(PATH="$STUB_BIN:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" FAKE_URL="${FAKE_URL-$URL}"
+  local envs=(PATH="$STUB_BIN:${BASE_PATH-$PATH}" CLOUDSDK_CONFIG="$TMP/gcloud-config" FAKE_URL="${FAKE_URL-$URL}"
     GCLOUD_LOG="$GCLOUD_LOG" GIT_LOG="$GIT_LOG" CURL_LOG="$CURL_LOG"
     MAIN_HEAD_FILE="$MAIN_HEAD_FILE" SERVICE_IMAGE_FILE="$SERVICE_IMAGE_FILE"
     JOB_IMAGE_FILE="$JOB_IMAGE_FILE" OTHER_REVISION_IMAGE="$(recorded "$OLD_IMAGE")")
@@ -363,6 +364,21 @@ check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
 contains "그때 linux/amd64를 찾지 못했다고 알린다" "linux/amd64" "$ERR"
 MANIFEST_BODY='not json' run "$IMAGE"
 check "이미지 목록을 읽지 못하면 1" 1 "$RC"
+check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
+
+echo "jq가 없다"
+# jq는 Docker Hub의 응답을 읽는 데 쓴다. 없을 때 그 오류를 지우면 "토큰 응답에서 토큰을 읽지 못했다"로
+# 잘못 알린다(3차 리뷰 COR-1). 가짜 명령과 셸의 기본 도구만 있고 jq는 없는 PATH로 돌린다.
+NOJQ_BIN="$TMP/nojq-bin"
+mkdir -p "$NOJQ_BIN"
+for tool in bash cat awk sed grep tr cut wc head tail sort; do
+  ln -s "$(command -v "$tool")" "$NOJQ_BIN/$tool"
+done
+check "그 PATH에는 jq가 없다" "" "$(PATH="$STUB_BIN:$NOJQ_BIN" command -v jq)"
+BASE_PATH="$NOJQ_BIN" run "$IMAGE"
+check "jq가 없으면 1" 1 "$RC"
+contains "그때 jq가 없다고 알린다" "jq" "$ERR"
+lacks "그때 토큰을 읽지 못했다고 잘못 알리지 않는다" "토큰 응답" "$ERR"
 check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
 
 echo "TC-2.3.2 Job의 이미지를 바꾸지 못한다"
