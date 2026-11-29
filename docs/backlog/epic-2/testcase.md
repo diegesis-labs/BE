@@ -31,16 +31,17 @@ description: Epic 2의 Story가 지켜야 하는 것을 확인하는 테스트 �
 
 ## S2.3 자동 반영
 
-TC-2.3.1부터 TC-2.3.5까지는 `scripts/cloud-run-deploy.test.sh`의 셸 테스트입니다. 가짜 `gcloud`, `git`, `curl`을 `PATH`에 두고, `GITHUB_SHA`와 `GITHUB_REPOSITORY`를 줍니다.
+TC-2.3.1부터 TC-2.3.5까지와 TC-2.3.7은 `scripts/cloud-run-deploy.test.sh`의 셸 테스트입니다. 가짜 `gcloud`, `git`, `curl`을 `PATH`에 두고, `GITHUB_SHA`와 `GITHUB_REPOSITORY`를 줍니다. 가짜 `curl`은 헬스체크와 Docker Hub의 토큰과 이미지 목록에 답하고, 가짜 `gcloud`는 Cloud Run처럼 Job의 실행과 리비전의 이미지를 `mirror.gcr.io/<이름>/<저장소>@<digest>`로 답합니다.
 
 | TC | Story | 방식 | 케이스 | 합격 기준 | 대응 |
 | --- | --- | --- | --- | --- | --- |
-| TC-2.3.1 | S2.3 | unit | `main`의 최신이 `GITHUB_SHA`이고, 모든 명령이 성공하는 상태에서 `docker.io/x/diegesis-be:sha-$GITHUB_SHA`로 반영합니다. | 가짜 `gcloud`가 받은 순서가 Job의 이미지 갱신, Job의 실행(`--wait`), 서비스의 이미지 갱신, 서비스의 조회입니다. 모든 명령에 그 이미지와 같은 프로젝트와 리전이 쓰이고, 헬스체크가 불리며, 종료 코드는 0입니다. **서비스를 마이그레이션보다 먼저 바꾸거나 `--wait` 없이 실행하면 실패해야 합니다.** | ADR-034 |
+| TC-2.3.1 | S2.3 | unit | `main`의 최신이 `GITHUB_SHA`이고, 모든 명령이 성공하는 상태에서 `docker.io/x/diegesis-be:sha-$GITHUB_SHA`로 반영합니다. | 가짜 `gcloud`가 받은 순서가 Job의 이미지 갱신, Job의 실행(`--wait`), 서비스의 이미지 갱신, 서비스의 조회입니다. 모든 명령에 그 이미지와 같은 프로젝트와 리전이 쓰이고, 헬스체크가 불리며, 종료 코드는 0입니다. 그 전에 Docker Hub에서 그 저장소의 익명 토큰과 그 태그의 이미지 목록을 시간 제한을 두고 읽습니다. **서비스를 마이그레이션보다 먼저 바꾸거나 `--wait` 없이 실행하면 실패해야 합니다.** | ADR-034, ADR-038 |
 | TC-2.3.2 | S2.3 | unit | Job의 실행이 실패합니다. | 서비스의 이미지를 바꾸는 명령이 불리지 않고, 종료 코드는 0이 아닙니다. **실패를 무시하고 이어 가면 실패해야 합니다.** | ADR-034 |
 | TC-2.3.3 | S2.3 | unit | `main`의 최신이 `GITHUB_SHA`가 아닙니다. 그리고 Job의 실행 뒤에 `main`의 최신이 바뀝니다. | 첫째는 `gcloud`를 한 번도 부르지 않고 종료 코드 0으로 끝납니다. 둘째는 서비스의 이미지를 바꾸지 않고 종료 코드 0으로 끝납니다. 둘 다 건너뛴 이유를 출력합니다. **최신인지를 한 번만 확인하면 둘째에서 실패해야 합니다.** | ADR-034 |
-| TC-2.3.4 | S2.3 | unit | 헬스체크가 실패하거나, 서비스가 쓰는 이미지가 반영한 이미지와 다릅니다. | 종료 코드가 0이 아닙니다. | ADR-034 |
+| TC-2.3.4 | S2.3 | unit | 헬스체크가 실패하거나, 서비스가 쓰는 이미지가 반영한 이미지와 다르거나, 트래픽을 모두 받는 리비전이 다른 digest의 이미지로 돕니다. | 종료 코드가 0이 아닙니다. | ADR-034, ADR-038 |
 | TC-2.3.5 | S2.3 | unit | 이미지의 태그가 `latest`이거나 `sha-<다른 커밋>`이거나, 인자가 없습니다. | `gcloud`를 부르지 않고 0이 아닌 종료 코드로 끝납니다. | ADR-034, INFRA.md 3.7절 |
 | TC-2.3.6 | S2.3 | unit | `.github/workflows/ci.yml`을 읽습니다. | `deploy` job은 `image`를 기다리고 `main`의 push에서만 돌며, 권한은 정확히 `contents: read`와 `id-token: write`입니다. 다른 job과 최상위의 권한은 `contents: read`뿐입니다. 인증은 `google-github-actions/auth`에 `workload_identity_provider`와 `service_account`를 variables로 주며, `credentials_json`이 없습니다. 인증하기 전에 두 variable이 비어 있으면 등록할 것을 알리고 실패합니다. 반영 스크립트를 한 번 부르며, 이미지는 `docker.io/`, `vars.DOCKERHUB_IMAGE`, `:sha-`, 그 커밋(`github.sha`)을 이은 것이고(variable은 step의 `env`로 넘깁니다), `latest`를 쓰지 않습니다. `scripts/prod_env.py`와 `scripts/cloud-run-deploy.sh`의 프로젝트, 리전, 서비스, Job의 이름이 같습니다. 기존의 워크플로 테스트와 actionlint가 통과합니다. **`id-token: write`를 최상위에 두거나, 이미지를 `latest`로 반영하면 실패해야 합니다.** | ADR-034, ADR-014 |
+| TC-2.3.7 | S2.3 | unit | Docker Hub에서 digest를 읽지 못합니다(토큰이나 이미지 목록의 조회가 실패, 목록에 linux/amd64 이미지가 없음, 응답이 JSON이 아님). 그리고 마이그레이션 실행이 태그 그대로, `docker.io/x/diegesis-be@<그 digest>`, 다른 저장소의 같은 digest, 같은 저장소의 다른 digest로 기록됩니다. | 첫째는 `gcloud`를 부르지 않고 1로 끝나며 이유를 알립니다. 둘째는 앞의 둘이 0으로 끝나고, 뒤의 둘은 서비스의 이미지를 바꾸지 않고 1로 끝나며 반영할 digest를 알립니다. **digest만 보거나 저장소만 보면 실패해야 합니다.** | ADR-038 |
 
 ## S2.4 운영 로그인 점검
 

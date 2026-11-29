@@ -123,7 +123,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 
 | Task | 내용 | 산출물 |
 | --- | --- | --- |
-| T2.3.1 | 이미지를 받아 최신 `main`인지 확인하고, 마이그레이션 Job의 이미지를 바꿔 실행하고(끝나기를 기다림), 성공하면 다시 최신인지 확인한 뒤 서비스의 이미지를 바꾸고, `/api/health`와 서비스가 쓰는 이미지를 확인하는 스크립트를 만듭니다. | `scripts/cloud-run-deploy.sh`, `scripts/cloud-run-deploy.test.sh` |
+| T2.3.1 | 이미지를 받아 최신 `main`인지 확인하고 Docker Hub에서 그 태그의 linux/amd64 이미지의 digest를 읽은 뒤, 마이그레이션 Job의 이미지를 바꿔 실행하고(끝나기를 기다림), 성공하면 다시 최신인지와 실행이 그 digest로 돌았는지 확인한 뒤 서비스의 이미지를 바꾸고, `/api/health`, 서비스가 쓰는 이미지, 트래픽을 받는 리비전의 digest를 확인하는 스크립트를 만듭니다. | `scripts/cloud-run-deploy.sh`, `scripts/cloud-run-deploy.test.sh` |
 | T2.3.2 | CI에 `deploy` job을 더합니다. `image` job 뒤에 `main`의 push에서만 돌며, Workload Identity Federation으로 인증하고 위 스크립트를 한 번 부릅니다. `tests/infra/test_workflow.py`의 권한과 variables의 규칙을 이 job에 맞게 고치고, 새 규칙의 테스트를 더합니다. | `.github/workflows/ci.yml`, `tests/infra/test_workflow.py` |
 
 **대응**: ADR-034, ADR-014, INFRA.md 3.7절

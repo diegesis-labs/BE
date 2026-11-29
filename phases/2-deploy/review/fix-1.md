@@ -72,6 +72,7 @@
 - A는 같은 프로젝트의 다른 Cloud Run 리소스(프론트엔드)에 닿는 범위를 없앤다. 그래도 "이미지를 바꿀 수 있으면 `be-run`으로 코드를 돌린다"는 경로는 남는다. 리소스 수준의 바인딩은 서비스와 Job이 있어야 걸 수 있으므로 README의 순서가 처음 배포(6번) 뒤로 바뀐다. `jobs execute --wait`와 `services describe`가 리소스 수준 권한으로 되는지는 실제 GCP에서 확인해야 한다.
 - B를 고르면 ADR-034 후보 비교의 "CI가 아는 것: 이미지뿐이다"에 "정상 흐름에서"라는 한계를 붙인다. A와 B를 함께 할 수도 있다.
 - 고친 뒤: 지금의 운영 환경은 이미 README의 옛 3번대로 세워져 `be-deploy`가 프로젝트 수준의 `roles/run.developer`를 가진다. 처음 배포(README 6번) 뒤에 사람이 README 7번의 두 바인딩을 걸고, 프로젝트 수준의 바인딩을 뺀다(`gcloud projects remove-iam-policy-binding diegesis-front --member serviceAccount:be-deploy@diegesis-front.iam.gserviceaccount.com --role roles/run.developer --condition=None`). 그다음 `be-deploy`의 권한으로 `jobs execute --wait`·`services describe`·`revisions describe`가 되는지 확인한다. 머지한 커밋의 `deploy` job도 그것을 확인한다.
+- 적용(2026-11-29): 처음 배포를 마친 뒤 README 7번의 두 바인딩을 걸고 프로젝트 수준의 바인딩을 뺐다. 이제 `be-deploy`가 가진 Cloud Run 권한은 서비스 `diegesis-be`와 Job `diegesis-be-migrate`의 `roles/run.developer`뿐이다. Policy Troubleshooter로 반영 스크립트가 쓰는 권한이 두 리소스에서는 허용되고 다른 리전의 리소스에서는 거부됨을 확인했다. `be-deploy`를 가장해 실제로 부르는 확인은 하지 않았다. 그러려면 사람의 계정에 `getAccessToken` 권한을 더 줘야 하기 때문이다. 실제 호출은 머지한 커밋의 `deploy` job이 확인한다.
 
 ### SEC-3 상세
 
@@ -89,6 +90,8 @@
 `f727ea4` 테스트(TST-1 · TST-2 · TST-3 · ARC-2) · `48d0d31` RED(COR-1 · COR-2 · COR-3 · COR-4 · SEC-4 · BEH-1 · BEH-3) · `6cfc294` 코드(COR-1 · COR-2 · COR-3 · COR-4 · SEC-4 · BEH-1 · BEH-3) · `cce9c2a` 문서(ARC-1 · ARC-2 · ARC-3 · ARC-5 · BEH-3 · BEH-5 · COR-1)
 
 사람이 정한 뒤(대화형 세션): `904bedd` RED(SEC-1) · `2b9d4ab` 코드(SEC-1) · `8cc1dc6` RED(읽기 전용) · `9acca00` 코드(읽기 전용) · `b6d8ed6` RED(BEH-2) · `97318a5` 코드(BEH-2) · `15583b6` 가드와 HARNESS(SEC-3) · `dbaca16` 문서(SEC-1 · SEC-2 · BEH-2 · SEC-3, ADR-036 · ADR-037)
+
+처음 배포 뒤(대화형 세션): `b0def0e` RED(digest) · `00b4999` 코드(digest) · `c674374` 테스트(digest, 돌연변이로 찾은 빈틈) · 이 문서와 같은 커밋에 문서(ADR-038, INFRA 3.7절, testcase TC-2.3.1 · TC-2.3.4 · TC-2.3.7, E2 T2.3.1)
 
 ## 검증
 
@@ -111,11 +114,16 @@
   - 반영 스크립트의 테스트를 macOS의 bash 3.2로도 돌렸다. 177개가 통과했다.
   - asyncpg로 `/`가 든 비밀번호의 주소를 열자 `ValueError("invalid literal for int() with base 10: 'pa'")`가 났다. 고치기 전의 `prod_env.check_values`는 그 주소를 통과시켰다(SEC-4).
   - 실제 GCP에서의 `jobs execute --format`·`revisions describe`·`add-iam-policy-binding`의 동작은 확인하지 못했다. 무인 세션은 운영에 닿지 않는다. 머지한 커밋의 CI(`deploy` job)와 다음 `prod_env.py` 실행에서 확인된다.
+  - 처음 배포 뒤(2026-11-29): `jobs execute --format`과 `revisions describe`는 이미지를 돌려주지만, 그 값이 태그가 아니라 `mirror.gcr.io/…@sha256:…`였다(아래 "새로 발견한 것"). `add-iam-policy-binding`은 SEC-2의 적용에서 확인했다.
+- 처음 배포 뒤의 검사(2026-11-29): `scripts/check.sh` exit 0, pytest 1479개 통과. `cloud-run-deploy.test.sh`의 단언은 199개이며 macOS의 bash 3.2로도 통과했다.
+  - 돌연변이 반증: digest 대조에서 저장소를 보지 않게 하자 2개, digest를 보지 않게 하자 10개, 리비전의 확인을 태그 비교로 되돌리자 6개의 단언이 빨개졌다. 이미지 목록의 첫 항목을 고르게 하자 처음에는 초록이어서 테스트를 더했고(`c674374`), 그 뒤로는 1개가 빨개진다. 넣었던 변이는 모두 되돌렸다.
 
 ## 새로 발견한 것
 
 - `docs/backlog/epic-2/E2-deploy.md`의 26행과 76행에도 "PostgreSQL 19"가 있다. DEVELOPMENT 1절의 버전 규칙에 같은 방식으로 걸린다. 리포트는 INFRA와 README만 짚어서 고치지 않았다.
 - `MANUAL.md`의 TC-2.4.5와 TC-2.4.6은 아직 체크되지 않았다. 리포트가 적은 그대로이며, 사람이 운영 로그인 점검을 돌려 체크한다.
 - (사람이 정한 뒤, 고쳤다) SEC-1을 실제 Neon에서 확인하다가, 점검 스크립트의 연결이 운영에서는 읽기 전용이 아님을 찾았다. asyncpg의 `server_settings`로 넘긴 `default_transaction_read_only=on`을 Neon의 프록시가 버려(`application_name`과 `options`만 넘긴다), 그 연결로 임시 테이블이 만들어졌다. 로컬의 PostgreSQL은 시작 파라미터를 받으므로 통합 테스트(`test_connection_is_read_only`)는 이것을 잡지 못했다. 접속한 뒤 `SET default_transaction_read_only = on`으로 걸게 고쳤고, 실제 Neon에서 그 연결이 쓰기를 거부함을 확인했다. 재현: `tests/infra/test_login_check_prod.py::TestConnectReadOnly::test_connection_stays_read_only_behind_neon_proxy`(가짜 연결이 그 프록시를 흉내 낸다). 기록은 ADR-036. 커밋 `8cc1dc6` `9acca00`.
+- (처음 배포에서, 고쳤다) 반영 스크립트를 실제 운영에 돌리자 마이그레이션을 마친 뒤 1로 끝났다(서비스는 바뀌지 않았다). Cloud Run은 서비스와 Job의 정의에는 태그를 그대로 두지만, Job의 실행과 리비전에는 `mirror.gcr.io/<이름>/<저장소>@sha256:<linux/amd64 이미지의 digest>`를 기록한다. 스크립트는 그 값을 태그와 문자열로 비교했다. 가짜 `gcloud`가 넘긴 태그를 그대로 돌려줬으므로 셸 테스트는 이것을 잡지 못했다. 사람이 "digest로 비교한다"를 골랐고, 스크립트가 Docker Hub에서 그 태그의 linux/amd64 digest를 읽어 대조하게 고쳤다. 실제 Docker Hub에서 읽은 `sha-1e80154…`의 digest가 운영 리비전과 마이그레이션 실행 두 개의 기록과 같았다. 재현: `scripts/cloud-run-deploy.test.sh`의 TC-2.3.7(가짜 `gcloud`가 Cloud Run처럼 digest로 답한다). 기록은 ADR-038. 커밋 `b0def0e` `00b4999` `c674374`.
+- (처음 배포에서, 원인 모름) 처음 배포를 준비하는 동안 몇 개의 태그에서 Cloud Run이 `mirror.gcr.io/…: not found`로 이미지를 받지 못했다. `sha-1e80154…`는 11-27에 두 번 실패하고 11-29에 받아졌으며, `sha-9cecb29…`는 끝내 받지 못했고, 전에 요청한 적이 없는 `sha-07ef4bd…`는 처음 시도에 받아졌다. 모든 태그의 이미지 목록은 같은 구조였다(linux/amd64와 빌드 증명). 머지한 커밋의 `deploy` job에서 되풀이되면 ADR-038의 재검토 조건대로 Artifact Registry의 원격 저장소를 다시 검토한다. 그 시험에 쓰려고 만든 원격 저장소 `dockerhub`(asia-southeast1, 비어 있음)는 아직 남아 있다.
 
 <!-- disposition: fixed=19 rejected=0 needs-human=0 -->
