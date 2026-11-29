@@ -540,6 +540,8 @@ class FakeNeonConnection:
 
     def __init__(self, server_settings: Mapping[str, str] | None) -> None:
         self.settings = {"default_transaction_read_only": "off"}
+        # 접속한 뒤에 받은 문장. 읽기 전용을 SET으로 걸었는지 본다.
+        self.executed: list[str] = []
         for name, value in (server_settings or {}).items():
             if name == "options":
                 self.settings.update(re.findall(r"-c\s*(\w+)=(\S+)", value))
@@ -547,6 +549,7 @@ class FakeNeonConnection:
                 self.settings[name] = value
 
     async def execute(self, query: str, *args: object) -> str:
+        self.executed.append(query)
         if SET_READ_ONLY_PATTERN.fullmatch(query):
             self.settings["default_transaction_read_only"] = "on"
             return "SET"
@@ -658,6 +661,15 @@ class TestConnectReadOnly:
 
         (call,) = connect_calls
         assert await call.read_only() == "on"
+        # 읽기 전용은 접속한 뒤의 SET으로 건다(ADR-036). 지금의 Neon 프록시는 시작 파라미터의
+        # options(-c 이름=값)를 넘기므로, options로만 걸어도 위의 단언은 통과한다. 그러나 TC-2.4.1은
+        # 시작 파라미터로만 걸면 실패해야 한다고 정했다(3차 리뷰 TST-1).
+        assert call.kwargs.get("server_settings") is None
+        assert [
+            query
+            for query in call.conn.executed
+            if SET_PATTERN.fullmatch(query) or SET_READ_ONLY_PATTERN.fullmatch(query)
+        ], call.conn.executed
 
     async def test_password_with_unencoded_slash_is_a_database_error_without_its_text(self) -> None:
         # asyncpg는 비밀번호의 `/` 앞을 포트로 읽어 ValueError를 낸다. 그 메시지에는 비밀번호의
@@ -685,15 +697,17 @@ class TestConnectReadOnly:
             asyncpg.exceptions.ClientConfigurationError(
                 "`sslmode` parameter must be one of: disable, allow, prefer, require"
             ),
+            asyncpg.InvalidPasswordError(f'password authentication failed for user "{DB_USER}"'),
         ],
-        ids=["인증서 확인 실패", "asyncpg의 설정 오류"],
+        ids=["인증서 확인 실패", "asyncpg의 설정 오류", "비밀번호가 틀림"],
     )
     async def test_tls_and_client_errors_keep_their_own_name(
         self, monkeypatch: pytest.MonkeyPatch, error: Exception
     ) -> None:
-        # 두 예외는 ValueError이기도 하다. 주소를 읽지 못한 것(DatabaseUrlError)으로 바꾸면 사람이
+        # 앞의 두 예외는 ValueError이기도 하다. 주소를 읽지 못한 것(DatabaseUrlError)으로 바꾸면 사람이
         # 보는 예외의 이름이 바뀌어, 인증서나 TLS 설정 대신 주소를 고치라는 안내를 받는다(2차 리뷰
-        # COR-1).
+        # COR-1). 비밀번호가 틀린 것은 ValueError가 아니다. 주소의 오류만 바꿔야 하는데 넓게 잡으면
+        # 이것도 "주소를 읽지 못했다"가 된다(3차 리뷰 TST-4).
         async def failing_connect(dsn: str, **kwargs: object) -> object:
             raise error
 

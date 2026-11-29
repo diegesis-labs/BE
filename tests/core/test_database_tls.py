@@ -17,8 +17,10 @@ from typing import Any
 
 import asyncpg
 import pytest
+from alembic import command
 
 from app.core.database import create_engine
+from tests.support.postgres import alembic_config
 
 NEON_HOST = "ep-quiet-wave-a1b2c3d4.ap-southeast-1.aws.neon.tech"
 NEON_URL = f"postgresql+asyncpg://neondb_owner:s3cr3t-db-password@{NEON_HOST}/neondb?ssl=require"
@@ -81,3 +83,26 @@ async def test_local_url_without_ssl_does_not_force_tls(
     kwargs = await kwargs_of_first_connection(LOCAL_URL, connect_kwargs)
 
     assert "ssl" not in kwargs
+
+
+def test_migration_connects_with_a_context_that_verifies_the_server(
+    connect_kwargs: list[dict[str, Any]],
+) -> None:
+    """마이그레이션 Job도 Neon 소유자의 비밀번호로 운영 DB에 붙는다(E2 못 박을 것 6, ADR-036).
+
+    migrations/env.py가 create_engine 대신 create_async_engine으로 엔진을 만들면, 주소의
+    `ssl=require`가 문자열 그대로 asyncpg에 가서 인증서를 확인하지 않는다. 통합 테스트는 `ssl`이 없는
+    컨테이너의 주소로 돌므로 이것을 잡지 못한다(3차 리뷰 TST-3). env.py가 asyncio.run()을 부르므로
+    동기 테스트로 둔다.
+    """
+    with pytest.raises(StopBeforeConnecting):
+        command.upgrade(alembic_config(NEON_URL), "head")
+
+    (kwargs,) = connect_kwargs
+    context = kwargs.get("ssl")
+    assert isinstance(context, ssl.SSLContext), (
+        f"인증서를 확인하는 SSLContext가 아니다: {context!r}"
+    )
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    assert kwargs["host"] == NEON_HOST

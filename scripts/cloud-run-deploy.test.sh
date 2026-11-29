@@ -19,7 +19,7 @@ set -u
 unset HARNESS_RUN HARNESS_REVIEW HARNESS_FIX HARNESS_MODEL HARNESS_MAX_REVIEW_ROUNDS HARNESS_CHECK_CMD
 # 가짜 명령을 조종하는 변수다. 바깥에서 흘러든 값이 경우를 바꾸지 않게 지운다.
 unset JOB_UPDATE_FAIL EXECUTE_FAIL EXECUTION_IMAGE MAIN_AFTER_EXECUTE DESCRIBED_IMAGE READY_REVISION \
-  TRAFFIC_REVISION TRAFFIC_PERCENT CURL_FAIL CURL_BODY REGISTRY_FAIL MANIFEST_BODY BASE_PATH
+  TRAFFIC_REVISION TRAFFIC_PERCENT CURL_FAIL CURL_BODY REGISTRY_FAIL MANIFEST_BODY BASE_PATH TOKEN_BODY
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="$SCRIPT_DIR/cloud-run-deploy.sh"
@@ -205,10 +205,13 @@ exit 0
 STUB
 chmod +x "$STUB_BIN/git"
 
-# 가짜 curl. 받은 인자를 기록하고, 마지막 인자(주소)에 따라 답한다.
-#   Docker Hub의 토큰    — REGISTRY_FAIL=token이면 실패하고, 아니면 가짜 토큰을 답한다.
-#   Docker Hub의 매니페스트 — REGISTRY_FAIL=manifest면 실패하고, MANIFEST_BODY가 있으면 그 값을, 아니면
-#                          linux/amd64 이미지와 빌드 증명(attestation)을 담은 이미지 목록을 답한다.
+# 가짜 curl. 받은 인자를 기록하고, 마지막 인자(주소)에 따라 답한다. 표준 입력은 기록하지 않는다.
+#   Docker Hub의 토큰    — REGISTRY_FAIL=token이면 실패하고, TOKEN_BODY가 있으면 그 값을, 아니면 가짜
+#                          토큰(fake-registry-token)을 답한다.
+#   Docker Hub의 매니페스트 — 헤더(인자의 --header와, --header @-이면 표준 입력)에 가짜 토큰의
+#                          Authorization이 없으면 Docker Hub처럼 401로 실패한다. REGISTRY_FAIL=manifest면
+#                          실패하고, MANIFEST_BODY가 있으면 그 값을, 아니면 linux/amd64 이미지와 빌드
+#                          증명(attestation)을 담은 이미지 목록을 답한다.
 #   그 밖(헬스체크)      — CURL_FAIL=1이면 실패하고, 아니면 CURL_BODY(없으면 정상 본문)를 답한다.
 cat >"$STUB_BIN/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -220,9 +223,27 @@ case "$url" in
       echo "curl: (22) The requested URL returned error: 503" >&2
       exit 22
     fi
-    printf '%s' '{"token":"fake-registry-token","expires_in":300}'
+    if [ -n "${TOKEN_BODY+x}" ]; then
+      printf '%s' "$TOKEN_BODY"
+    else
+      printf '%s' '{"token":"fake-registry-token","expires_in":300}'
+    fi
     ;;
   https://registry-1.docker.io/v2/*/manifests/*)
+    headers="$*"
+    for a in "$@"; do
+      if [ "$a" = "@-" ]; then
+        headers="$headers
+$(cat)"
+      fi
+    done
+    case "$headers" in
+      *"Authorization: Bearer fake-registry-token"*) ;;
+      *)
+        echo "curl: (22) The requested URL returned error: 401" >&2
+        exit 22
+        ;;
+    esac
     if [ "${REGISTRY_FAIL:-}" = "manifest" ]; then
       echo "curl: (22) The requested URL returned error: 404" >&2
       exit 22
@@ -337,6 +358,9 @@ contains "Docker Hub에서 그 저장소를 읽을 토큰을 받는다" "https:/
 contains "Docker Hub에서 그 태그의 이미지 목록을 읽는다" "https://registry-1.docker.io/v2/x/diegesis-be/manifests/sha-$SHA" "$(curl_calls)"
 contains "이미지 목록의 형식을 받는다고 알린다" "application/vnd.oci.image.index.v1+json" "$(curl_calls)"
 contains "레지스트리 조회에 시간 제한이 있다" "--max-time" "$(grep -F 'docker.io' "$CURL_LOG" 2>/dev/null)"
+# 토큰은 표준 입력(--header @-)으로만 넘긴다. 명령 인자에 두면 ps나 CI의 명령 기록에 남는다(ADR-038).
+# 가짜 레지스트리는 그 토큰의 Authorization이 없으면 401로 실패하므로, 위의 종료 코드 0이 전달의 증거다.
+lacks "토큰을 명령 인자에 남기지 않는다" "fake-registry-token" "$(curl_calls)"
 
 echo "TC-2.3.7 반영할 이미지의 digest — Cloud Run은 실행과 리비전의 이미지를 digest로 기록한다"
 EXECUTION_IMAGE="$IMAGE" run "$IMAGE"
@@ -365,6 +389,25 @@ contains "그때 linux/amd64를 찾지 못했다고 알린다" "linux/amd64" "$E
 MANIFEST_BODY='not json' run "$IMAGE"
 check "이미지 목록을 읽지 못하면 1" 1 "$RC"
 check "그때 gcloud를 부르지 않는다" "" "$(gcloud_calls)"
+# 읽지 못하면 아무것도 바꾸지 않는다(스크립트 머리 주석 2, ADR-038). 실패 쪽으로 틀리는 구현도
+# 마이그레이션을 실행한 뒤에야 멈추면 안 된다(3차 리뷰 TST-2).
+for body in 'not json' '{"token":""}' '{"expires_in":300}' '{"token":123}'; do
+  TOKEN_BODY="$body" run "$IMAGE"
+  check "토큰 응답이 ${body}이면 1" 1 "$RC"
+  check "그때 gcloud를 부르지 않는다(${body})" "" "$(gcloud_calls)"
+  lacks "그때 이미지 목록을 요청하지 않는다(${body})" "/manifests/" "$(curl_calls)"
+  contains "그때 토큰을 읽지 못했다고 알린다(${body})" "토큰" "$ERR"
+done
+MANIFEST_BODY="$(printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"%s","platform":{"architecture":"amd64","os":"linux"}},{"digest":"%s","platform":{"architecture":"amd64","os":"linux"}}]}' \
+  "$(digest_of "$IMAGE")" "$(digest_of "$OLD_IMAGE")")" run "$IMAGE"
+check "linux/amd64가 둘이면 1" 1 "$RC"
+check "그때 gcloud를 부르지 않는다(amd64 둘)" "" "$(gcloud_calls)"
+contains "그때 하나로 고르지 못했다고 알린다" "하나로 고르지 못했다" "$ERR"
+for bad in "sha256:abc" "sha256:$(printf '%064d' 0 | tr 0 A)" "$(digest_of "$IMAGE") x"; do
+  MANIFEST_BODY="$(printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"%s","platform":{"architecture":"amd64","os":"linux"}}]}' "$bad")" run "$IMAGE"
+  check "digest가 sha256:<64자리 16진수> 꼴이 아니면 1(${bad})" 1 "$RC"
+  check "그때 gcloud를 부르지 않는다(${bad})" "" "$(gcloud_calls)"
+done
 
 echo "jq가 없다"
 # jq는 Docker Hub의 응답을 읽는 데 쓴다. 없을 때 그 오류를 지우면 "토큰 응답에서 토큰을 읽지 못했다"로
