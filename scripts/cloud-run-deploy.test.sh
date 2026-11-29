@@ -337,7 +337,7 @@ contains "Docker Hub에서 그 태그의 이미지 목록을 읽는다" "https:/
 contains "이미지 목록의 형식을 받는다고 알린다" "application/vnd.oci.image.index.v1+json" "$(curl_calls)"
 contains "레지스트리 조회에 시간 제한이 있다" "--max-time" "$(grep -F 'docker.io' "$CURL_LOG" 2>/dev/null)"
 
-echo "반영할 이미지의 digest — Cloud Run은 실행과 리비전의 이미지를 digest로 기록한다"
+echo "TC-2.3.7 반영할 이미지의 digest — Cloud Run은 실행과 리비전의 이미지를 digest로 기록한다"
 EXECUTION_IMAGE="$IMAGE" run "$IMAGE"
 check "실행의 이미지가 태그 그대로 기록돼도 0" 0 "$RC"
 EXECUTION_IMAGE="docker.io/x/diegesis-be@$(digest_of "$IMAGE")" run "$IMAGE"

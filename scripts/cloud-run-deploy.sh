@@ -13,16 +13,21 @@
 #     1. 입력을 확인한다. 인자는 이미지 하나이고, 그 태그는 sha-$GITHUB_SHA여야 한다. latest와 다른
 #        커밋의 sha- 태그는 받지 않는다. 틀리면 gcloud와 git을 부르지 않는다.
 #     2. GITHUB_SHA가 아직 main의 최신인지 확인한다(git ls-remote). 아니면 아무것도 바꾸지 않고
-#        끝난다. 더 새 커밋의 CI가 반영하기 때문이다.
+#        끝난다. 더 새 커밋의 CI가 반영하기 때문이다. 그리고 Docker Hub에서 그 태그가 가리키는
+#        linux/amd64 이미지의 digest를 읽는다(익명 토큰과 이미지 목록). 읽지 못하면 아무것도 바꾸지
+#        않고 끝난다. 4와 6에서 Cloud Run이 기록한 이미지를 이 digest와 대조하기 때문이다.
 #     3. 마이그레이션 Job의 이미지를 바꾸고, 실행해서 끝나기를 기다린다(--wait). 실패하면 서비스를
 #        바꾸지 않는다. 새 코드가 옛 스키마 위에서 돌면 안 되기 때문이다.
 #     4. 다시 main의 최신인지 확인한다. 마이그레이션을 기다리는 사이에 새 커밋이 합쳐졌으면 서비스를
 #        바꾸지 않고 끝난다. 그 커밋의 CI가 서비스를 바꾼다. 마이그레이션은 앞으로만 가므로
 #        되돌리지 않는다. 그리고 3의 실행이 반영할 이미지로 돌았는지 확인한다. 반영끼리는 서로를
 #        기다리지 않으므로, 다른 반영이 Job의 이미지를 바꾼 직후에 실행이 시작됐을 수 있다.
+#        Cloud Run은 실행과 리비전의 이미지를 태그가 아니라 mirror.gcr.io/<이름>/<저장소>@<digest>로
+#        기록하므로, 같은 저장소의 이름에 2에서 읽은 digest가 붙어 있으면 반영할 이미지로 본다.
 #     5. 서비스의 이미지를 바꾼다.
 #     6. 서비스를 조회해 주소, 서비스가 쓰는 이미지, 트래픽을 읽는다. 그 이미지가 반영한 이미지인지,
-#        트래픽을 모두 받는 리비전이 있고 그 리비전이 반영한 이미지로 도는지, <주소>/api/health가
+#        트래픽을 모두 받는 리비전이 있고 그 리비전이 반영한 이미지(4와 같이 digest로 대조한다)로
+#        도는지, <주소>/api/health가
 #        {"status":"ok"}를 답하는지 확인한다. 사람이 반영을 되돌리려고 이전 리비전으로 트래픽을
 #        옮겨 두었으면 새 리비전은 트래픽을 받지 않는다. 그때는 트래픽을 옮기지 않고 실패로 끝내며,
 #        트래픽을 최신 리비전으로 돌리는 명령을 알린다.
@@ -30,7 +35,8 @@
 #
 #   종료 코드:
 #     0  반영했다. 또는 main에 더 새 커밋이 있어 건너뛰었다(이유를 출력한다).
-#     1  main의 최신을 조회하지 못했거나, gcloud 명령이 실패했거나, 반영한 뒤의 확인이 어긋났다.
+#     1  main의 최신이나 이미지의 digest를 조회하지 못했거나, gcloud 명령이 실패했거나, 반영한 뒤의
+#        확인이 어긋났다.
 #     2  입력이 틀렸다. 아무것도 부르지 않았다.
 #
 # 이 스크립트는 서비스와 Job의 이미지만 바꾼다. 시크릿의 참조, 서비스 계정, 인스턴스 수 같은 설정은
@@ -41,7 +47,11 @@
 #   한 줄에 하나씩 NAME="값" 꼴로 둔다.
 # - 모든 gcloud 명령에 --project, --region, --quiet를 붙인다. 실행하는 사람이나 CI의 gcloud 기본
 #   설정에 기대지 않고, 묻는 창 때문에 멈추지 않게 하기 위해서다.
-# - gcloud, git, curl은 PATH에서 찾는다. 테스트가 PATH의 맨 앞에 가짜 명령을 둔다.
+# - gcloud, git, curl, jq는 PATH에서 찾는다. 테스트가 gcloud, git, curl의 자리에 가짜 명령을 둔다.
+#   curl은 헬스체크와 Docker Hub의 조회에 쓰고, jq는 Docker Hub의 응답을 읽는 데 쓴다.
+# - Docker Hub의 태그는 CI의 이미지 job이 docker/build-push-action으로 만든 이미지 목록(OCI index)을
+#   가리킨다고 본다. 그 목록에서 linux/amd64 이미지를 하나만 고르며, 목록이 아니거나 그 이미지가
+#   없으면 반영하지 않는다.
 # - latest 태그를 쓰지 않는다. 거의 동시에 두 번 합쳐지면 latest가 옛 커밋을 가리킬 수 있다
 #   (docs/INFRA.md 3.7절).
 #
@@ -55,6 +65,9 @@ JOB="diegesis-be-migrate"
 readonly PROJECT REGION SERVICE JOB
 
 readonly HEALTH_BODY='{"status":"ok"}'
+readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
+# Docker Hub에 이미지 목록과 이미지를 모두 받는다고 알린다. 목록이 아니면 아래에서 거절한다.
+readonly MANIFEST_ACCEPT='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
 readonly TAB=$'\t'
 # 조회 결과를 나눌 때 탭 대신 쓰는 구분자. 탭은 read가 공백으로 보아 빈 칸을 건너뛰지만, 이 문자는
 # 공백이 아니라서 빈 칸도 자리를 지킨다.
@@ -99,7 +112,11 @@ image_pattern="^docker\\.io/[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)
 if ! [[ "$IMAGE" =~ $image_pattern ]]; then
   reject "이미지는 docker.io/<이름>/<저장소>:sha-${SHA} 꼴이어야 한다(받은 값: '${IMAGE}'). latest와 다른 커밋의 sha- 태그는 반영하지 않는다."
 fi
-readonly IMAGE SHA REPOSITORY
+# Docker Hub 안의 저장소 이름(<이름>/<저장소>)과 태그.
+REGISTRY_REPO="${IMAGE#docker.io/}"
+REGISTRY_REPO="${REGISTRY_REPO%:*}"
+TAG="${IMAGE##*:}"
+readonly IMAGE SHA REPOSITORY REGISTRY_REPO TAG
 
 # --- 도우미 -----------------------------------------------------------------------------------
 
@@ -125,9 +142,72 @@ ensure_latest() { # ensure_latest <건너뛸 때 덧붙일 설명>
   fi
 }
 
-# --- 2. 최신인지 확인 -------------------------------------------------------------------------
+registry_get() { # registry_get <주소> [curl 인자...] — 실패하면 1을 돌려준다. 주소는 마지막 인자로 넘긴다.
+  local url="$1"
+  shift
+  curl --silent --show-error --fail --max-time 10 --retry 3 --retry-delay 2 --retry-all-errors "$@" "$url"
+}
+
+# Docker Hub에서 IMAGE의 태그가 가리키는 linux/amd64 이미지의 digest를 읽어 찍는다. 공개 저장소라
+# 익명 토큰으로 읽는다. 토큰은 표준 입력으로 curl에 넘겨 명령 인자에 남기지 않는다.
+resolve_digest() {
+  local registry_fail="아무것도 바꾸지 않았다. Cloud Run은 실행과 리비전의 이미지를 digest로 기록하므로, digest를 모르면 반영된 이미지를 확인할 수 없다."
+  local token_url="https://auth.docker.io/token?service=registry.docker.io&scope=repository:${REGISTRY_REPO}:pull"
+  local manifest_url="https://registry-1.docker.io/v2/${REGISTRY_REPO}/manifests/${TAG}"
+  local token_json token manifest digest
+  if ! token_json="$(registry_get "$token_url")"; then
+    fail "Docker Hub에서 ${REGISTRY_REPO}를 읽을 토큰을 받지 못했다. ${registry_fail}"
+  fi
+  if ! token="$(jq -er '.token | strings | select(length > 0)' <<<"$token_json" 2>/dev/null)"; then
+    fail "Docker Hub의 토큰 응답에서 토큰을 읽지 못했다. ${registry_fail}"
+  fi
+  if ! manifest="$(registry_get "$manifest_url" --header @- --header "$MANIFEST_ACCEPT" \
+    <<<"Authorization: Bearer ${token}")"; then
+    fail "Docker Hub에서 ${REGISTRY_REPO}:${TAG}의 이미지 목록을 읽지 못했다. ${registry_fail}"
+  fi
+  if ! digest="$(jq -er '
+      [.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest]
+      | if length == 1 then .[0] else empty end' <<<"$manifest" 2>/dev/null)"; then
+    fail "Docker Hub의 ${REGISTRY_REPO}:${TAG}에서 linux/amd64 이미지를 하나로 고르지 못했다(이미지 목록이 아니거나, 그 이미지가 없거나 여럿이다). ${registry_fail}"
+  fi
+  if ! [[ "$digest" =~ $DIGEST_PATTERN ]]; then
+    fail "Docker Hub의 ${REGISTRY_REPO}:${TAG}에 적힌 linux/amd64 이미지의 digest가 sha256:<64자리 16진수> 꼴이 아니다(받은 값: '${digest}'). ${registry_fail}"
+  fi
+  printf '%s' "$digest"
+}
+
+# Cloud Run이 실행이나 리비전에 기록한 이미지가 반영할 이미지인지 본다. 태그 그대로이거나, 같은 저장소
+# 이름(Docker Hub 또는 Cloud Run이 Docker Hub의 이미지를 받아 오는 mirror.gcr.io)에 반영할 이미지의
+# digest가 붙어 있으면 맞다. digest만 같고 저장소가 다르면 맞지 않다.
+is_deployed_image() { # is_deployed_image <기록된 이미지>
+  local recorded="$1"
+  if [ "$recorded" = "$IMAGE" ]; then
+    return 0
+  fi
+  case "$recorded" in
+    *@*) ;;
+    *) return 1 ;;
+  esac
+  if [ "${recorded##*@}" != "$EXPECTED_DIGEST" ]; then
+    return 1
+  fi
+  case "${recorded%@*}" in
+    "mirror.gcr.io/${REGISTRY_REPO}" | "docker.io/${REGISTRY_REPO}" | "index.docker.io/${REGISTRY_REPO}") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# --- 2. 최신인지 확인하고 digest를 읽는다 -----------------------------------------------------------
 
 ensure_latest "아무것도 바꾸지 않았다. 그 커밋의 CI가 반영한다."
+
+echo "Docker Hub에서 ${IMAGE}의 linux/amd64 이미지의 digest를 읽는다."
+# resolve_digest는 하위 셸에서 돌므로, 그 안의 fail은 이유를 알린 뒤 하위 셸만 끝낸다.
+if ! EXPECTED_DIGEST="$(resolve_digest)"; then
+  exit 1
+fi
+readonly EXPECTED_DIGEST
+echo "반영할 이미지의 digest: ${EXPECTED_DIGEST}"
 
 # --- 3. 마이그레이션 --------------------------------------------------------------------------
 
@@ -150,8 +230,8 @@ ensure_latest "마이그레이션은 끝났으며 되돌리지 않는다. 서비
 # 여기까지 왔으면 이 커밋이 아직 최신이다. 그런데 실행이 다른 이미지로 돌았다면, 옛 커밋의 반영이
 # 이 반영의 Job 갱신과 실행 사이에 Job의 이미지를 바꾼 것이다. 그러면 이 커밋의 마이그레이션이
 # 돌았다고 볼 수 없다.
-if [ "$executed_image" != "$IMAGE" ]; then
-  fail "마이그레이션 실행이 반영할 이미지(${IMAGE})가 아니라 '${executed_image}'로 돌았다. 다른 반영과 겹친 것으로 보인다. 새 코드가 옛 스키마 위에서 돌지 않도록 서비스를 바꾸지 않는다. 이 커밋의 CI를 다시 돌린다."
+if ! is_deployed_image "$executed_image"; then
+  fail "마이그레이션 실행이 반영할 이미지(${IMAGE}, digest ${EXPECTED_DIGEST})가 아니라 '${executed_image}'로 돌았다. 다른 반영과 겹친 것으로 보인다. 새 코드가 옛 스키마 위에서 돌지 않도록 서비스를 바꾸지 않는다. 이 커밋의 CI를 다시 돌린다."
 fi
 
 # --- 5. 서비스 --------------------------------------------------------------------------------
@@ -191,8 +271,8 @@ if ! serving_image="$(gcloud_run run revisions describe "$traffic_revision" \
   --format 'value(spec.containers[0].image)')"; then
   fail "트래픽을 받는 리비전 ${traffic_revision}을 조회하지 못했다."
 fi
-if [ "$serving_image" != "$IMAGE" ]; then
-  fail "서비스 ${SERVICE}의 트래픽을 모두 받는 리비전 ${traffic_revision}이 반영한 이미지(${IMAGE})가 아니라 '${serving_image}'로 돈다. 이전 리비전으로 트래픽을 옮겨 둔 상태이면 새 코드가 서빙되지 않는다. ${restore}"
+if ! is_deployed_image "$serving_image"; then
+  fail "서비스 ${SERVICE}의 트래픽을 모두 받는 리비전 ${traffic_revision}이 반영한 이미지(${IMAGE}, digest ${EXPECTED_DIGEST})가 아니라 '${serving_image}'로 돈다. 이전 리비전으로 트래픽을 옮겨 둔 상태이면 새 코드가 서빙되지 않는다. ${restore}"
 fi
 case "$url" in
   https://?*) ;;
