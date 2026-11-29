@@ -22,7 +22,7 @@ description: 백엔드를 GCP Cloud Run과 Neon에 배포하고, main에 합치�
 - Epic 1이 만든 로그인과 허용 목록, 설정 클래스(`app/core/config.py`), 로컬 로그인 점검 스크립트(`scripts/login_check.py`)와 그 테스트(`tests/infra/test_login_check*.py`)가 있습니다.
 - Epic 0이 만든 CI(`.github/workflows/ci.yml`)가 `main`의 이미지를 Docker Hub에 `sha-<커밋>` 태그로 올리고, `tests/infra/test_workflow.py`가 그 규칙을 확인합니다([ADR-014](../../ADR.md#adr-014-ci-검사와-컨테이너-이미지)).
 - 배포의 구성은 [ADR-034](../../ADR.md#adr-034-배포-구성과-운영-설정값의-관리)에, 운영 로그인 점검의 방법은 ADR-035에 정해져 있습니다.
-- phase를 돌리기 전에 사람이 아래를 준비합니다. 무인 세션은 운영의 자격 증명에 닿지 않습니다([HARNESS.md](../../HARNESS.md) 5절).
+- phase를 돌리기 전에 사람이 아래를 준비합니다. 무인 세션은 운영과 GitHub의 자격 증명을 물려받지 않습니다. 남는 경로는 [HARNESS.md](../../HARNESS.md) 5절에 있습니다.
   - Neon의 PostgreSQL 프로젝트(싱가포르, 로컬과 같은 버전)
   - GCP 프로젝트 `diegesis-front`의 서비스 계정 `be-run`과 `be-deploy`, Workload Identity Federation, 필요한 API
   - GitHub의 Actions variable `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`

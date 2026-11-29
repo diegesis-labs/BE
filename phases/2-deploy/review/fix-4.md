@@ -1,7 +1,7 @@
 # 2-deploy 리뷰 처분 — 4차
 
 > `review-4.md`의 결함 6건(critical 0 · major 0 · minor 6)에 대한 처분. 2026-11-29.
-> 고친 것 5건, 기각 0건, 사람 판단 필요 1건.
+> 고친 것 6건(사람이 정한 1건 포함), 기각 0건, 사람 판단 필요 0건.
 
 ## 고쳤다
 
@@ -12,6 +12,7 @@
 | TST-2 | minor | 거절 목록에 `SSL=require`(대문자 키)를 더하고, 판정이 받는 주소 5가지를 `resolve_prod_settings` → `connect_read_only`로 넘겨 `CERT_REQUIRED`·`check_hostname`을 단언한다(`test_login_check_prod.py`의 `test_every_url_the_prod_settings_accept_connects_with_a_context_that_verifies`) | `bcc68e3` |
 | TST-3 | minor | 「jq가 없다」 케이스에 `git_calls`와 `curl_calls`가 비었는지를 더했다(`cloud-run-deploy.test.sh`) | `bcc68e3` |
 | ARC-1 | minor | GLOSSARY 「개발 절차와 관련된 용어」의 헤드리스 실행 아래에 무인 세션을 더했다. step·리뷰·처분의 에이전트 세션이고, 뒤의 둘을 리뷰 세션·처분 세션이라고도 부른다는 것과 한계는 HARNESS 5절에 있다는 것을 적었다 | `aab0f9b` |
+| SEC-1 | minor | 사람이 A를 골랐다(2026-11-29). `harness-run.sh`의 `isolate_credentials`가 `GH_TOKEN`을 지우는 대신 무효한 값(`harness-isolated-no-github-access`)을 주고, 명령줄 수준의 설정(`GIT_CONFIG_COUNT`·`KEY_0`·`VALUE_0`)으로 `credential.helper`를 비운다. `execute.py`의 `--push`만 `push_env`로 그 초기화를 걷고 사람의 도우미로 push한다. 재현: `harness-run.test.sh` 「자격 증명 격리」(가짜 사람의 도우미, `gh_token`·`git_password`), `test_execute.py::TestPushUsesHumanGitCredentials`. 기록은 ADR-039 | `77f39b9` `7d5d2a5` |
 
 ### TST-4 상세
 
@@ -30,9 +31,15 @@
 
 ## 사람 판단 필요
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
-|---|---|---|---|
-| SEC-1 | minor | ADR-037의 격리 방법(빈 설정 폴더, 토큰 변수 삭제)은 코드에 그대로 들어가 있으나, gh는 키체인의 토큰을, git은 osxkeychain 도우미를 계속 쓴다. 그런데 HARNESS 5절은 "그 컴퓨터의 자격 증명을 쓰지 못합니다"라고 적는다. 막을 범위와 방법을 바꾸는 것은 ADR-037을 바꾸는 결정이다 | A: gh 차단을 더하고 git 도우미는 세션에만 떼거나 한계로 적는다 / B: 코드는 두고 HARNESS 5절의 보장 범위를 사실대로 고친다 / C: 별도 OS 사용자나 샌드박스에서 돌린다 (「SEC-1 상세」) |
+없음. 처분 세션이 넘긴 1건(SEC-1)은 사람이 정해 위의 "고쳤다"로 옮겼다.
+
+## 사람이 정한 것
+
+| ID | 정한 것 | 기록 |
+|---|---|---|
+| SEC-1 | A: gh에는 무효한 `GH_TOKEN`을 주고, git의 자격 증명 도우미는 무인 세션에서 비우며, `execute.py --push`의 push만 사람의 도우미로 한다 | ADR-039 (ADR-037의 토큰 변수 부분을 대체) |
+
+아래 상세는 처분 세션이 사람에게 넘길 때 쓴 것이다. 고친 뒤에 알게 된 것은 끝의 "고친 뒤" 항목에 더했다.
 
 ### SEC-1 상세
 
@@ -69,9 +76,19 @@
 
 **별도로 급한 것**: `review-4.md`의 「리뷰 중 생긴 일」대로, 리뷰의 하위 에이전트 대화 기록(`~/.claude/projects/` 아래)에 이 컴퓨터의 실제 GitHub 토큰이 남았다. 어느 선택지를 고르든 그 토큰은 폐기하고 다시 발급받는 것이 맞다(`gh auth refresh` 또는 GitHub 설정).
 
+**고친 뒤** (대화형 세션, 2026-11-29)
+
+- 실제 gh와 git으로 확인했다. `isolate_credentials`를 건 셸에서 `gh auth token`과 `gh auth git-credential get`은 무효한 값만 냈고, `git credential fill`은 키체인의 비밀번호를 받지 못했다(password 줄 0개). 걸기 전에는 1개였다. 토큰은 출력하지 않았다(개수만 세고, 값은 가렸다).
+- 테스트는 가짜 세션의 git이 이 컴퓨터의 키체인에 닿지 않도록 git의 시스템 설정을 끄고 전역 설정을 가짜로 바꾼 채 돈다(`run_loop`의 `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`).
+- 사람이 이미 `GIT_CONFIG_*`를 써 두었다면 무인 세션에서는 덮어쓴다. `push_env`는 세 값이 하네스가 건 그대로일 때만 걷으므로, 사람이 다른 용도로 건 값은 push에 그대로 간다.
+- 남는 경로는 HARNESS 5절과 ADR-039에 적었다. 에이전트가 변수를 지우는 것, `security`로 키체인을 직접 여는 것, SSH 에이전트의 키다. 이 레포의 원격은 https다.
+- git의 도우미로 gh(`gh auth setup-git`)를 쓰는 컴퓨터에서는 `--push`가 실패한다. 이것은 3차 SEC-2(빈 gh 설정 폴더) 때부터 있던 한계이고, ADR-039의 재검토 조건에 적었다.
+
 ## 커밋
 
 `21bec2e` RED(TST-4) · `323f515` 테스트 수정(TST-4) · `bcc68e3` 테스트(TST-1 · TST-2 · TST-3) · `aab0f9b` 문서(ARC-1)
+
+사람이 정한 뒤(대화형 세션): `77f39b9` RED(SEC-1) · `7d5d2a5` 코드(SEC-1) · 이 문서와 같은 커밋에 문서(ADR-039, ADR 표의 037행 상태, HARNESS 5절, E2 25행)
 
 - TST-4는 테스트 자체의 결함이라, 수정도 테스트 파일만 바꿨다. 그래서 `fix`가 아니라 `test`로 커밋했다(DEVELOPMENT 6.1).
 - 전례: 이번 라운드는 minor뿐이라 `phase-review/references/dimensions.md`에 더하지 않았다.
@@ -94,9 +111,12 @@
   - TST-3 J3(jq 확인을 첫 `ensure_latest` 뒤로 옮김): 「그때 git을 부르지 않는다」가 실패했다.
   - TST-3 J6(jq 확인을 토큰 요청 뒤로 옮김): git과 curl 단언이 모두 실패했다.
 - 실행으로 확인한 것: 수정 뒤 `harness-run.test.sh` 한 번과 `scripts/check.sh --all` 한 번에서 바깥 `$TMPDIR`의 `harness-credentials.*` 수가 918개로 그대로였다(TST-4).
+- 사람이 정한 뒤(SEC-1): `scripts/check.sh` exit 0, pytest 1506개 통과. `harness-run.test.sh` 74개 통과.
+  - RED: `77f39b9` 시점에 세션들이 `gh_token=unset git_password=human`을 봤고, push 테스트는 `_push_branch`가 없어 실패했다.
+  - 돌연변이 반증: `GH_TOKEN`을 지우기만 하게 하자 2개, git 도우미를 비우지 않게 하자 2개, push가 초기화를 물려받게 하자 1개, push가 `GIT_CONFIG_*`를 늘 지우게 하자 2개가 빨개졌다. 넣은 변이는 모두 되돌렸다.
 
 ## 새로 발견한 것
 
 - 바깥 `$TMPDIR`에 이전 테스트 실행이 남긴 빈 `harness-credentials.*` 폴더가 918개 있다. 이번 수정은 새로 쌓이는 것만 막는다. 실행 중인 harness가 쓰는 폴더와 가려낼 수 없어 지우지 않았다. harness가 돌지 않을 때 사람이 지우면 된다.
 
-<!-- disposition: fixed=5 rejected=0 needs-human=1 -->
+<!-- disposition: fixed=6 rejected=0 needs-human=0 -->
