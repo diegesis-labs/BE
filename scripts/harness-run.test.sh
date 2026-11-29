@@ -432,6 +432,10 @@ check "사람의 로그인이 있어도 execute.py와 모든 세션이 빈 설�
   "exec $ISOLATED|review $ISOLATED|fix $ISOLATED|review $ISOLATED|" "$(tr '\n' '|' <"$SCENARIO/env")"
 check "사람의 설정 폴더는 건드리지 않는다" "credentials.db hosts.yml credentials.json" \
   "$(ls "$HUMAN/gcloud") $(ls "$HUMAN/gh") $(ls "$HUMAN/neon")"
+# harness-run.sh는 격리 폴더를 $TMPDIR 아래에 만들고 지우지 않는다. run_loop가 TMPDIR을 이 테스트의
+# 임시 폴더로 두지 않으면, 테스트를 돌릴 때마다 사람의 $TMPDIR에 빈 폴더가 수십 개씩 쌓인다(4차 리뷰 TST-4).
+check "격리 폴더는 이 테스트의 임시 폴더 안에 만든다(끝나면 trap이 지운다)" "yes" \
+  "$(ls -d "$TMP"/harness-credentials.* >/dev/null 2>&1 && echo yes || echo no)"
 WT="$(make_repo creds-default 0)"
 scenario creds-default "0 0 0"
 # 설정 폴더의 변수가 없으면 세 도구는 홈 아래의 기본 폴더(~/.config/gcloud 등)를 쓴다.
