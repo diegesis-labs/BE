@@ -1,0 +1,589 @@
+"""묶음 적재 경로(app/admin/router.py)의 단위 테스트.
+
+docs/backlog/epic-3/testcase.md의 TC-3.5.5, TC-3.5.6, TC-3.5.11과, 관문이 본문보다 먼저라는 것,
+파일의 이름과 Content-Type으로 묶음의 종류를 판단하지 않는다는 것을 확인한다. 계약은 docs/API.md
+4.9절이다.
+
+- 앱은 create_app()으로 만든다. 경로를 따로 만든 앱에만 붙여서 확인하면, create_app()이 경로를
+  등록하지 않아도 초록이 되기 때문이다.
+- 묶음 읽기는 app.dependency_overrides[get_bundle_reader]로 FakeBundleReader를, 책 저장은
+  app.dependency_overrides[get_books_repository]로 FakeBookStore를 끼운다. 관문이 로그인 상태를
+  찾는 곳(get_login_lookup)에는 FakeAuthStore를 끼운다. 그래서 데이터베이스에 닿지 않는다. 닿으면
+  app_env의 닿지 않는 DATABASE_URL 때문에 연결 오류로 드러난다.
+- 설정은 요청을 받았을 때 읽어야 한다. 그래서 설정값을 바꾸는 테스트는 앱과 TestClient를 만든 뒤에
+  바꾼다.
+- 상태를 바꾸는 요청이므로 Origin: TEST_FRONTEND_URL을 붙인다(API.md 2.4절). 쿠키는 Cookie 헤더로
+  직접 붙인다.
+"""
+
+import ast
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.types import Message
+
+from app.admin.router import MULTIPART_OVERHEAD_BYTES, get_bundle_reader
+from app.books.repository import get_books_repository
+from app.core import security
+from app.core.config import get_settings
+from app.core.gate import get_login_lookup
+from app.main import create_app
+from tests.support.auth_fakes import FakeAuthStore
+from tests.support.bundles import (
+    FakeBookStore,
+    FakeBundleReader,
+    normal_bundle,
+    to_read_bundle,
+    to_zip_bytes,
+    vector_file_name,
+)
+from tests.support.settings import TEST_FRONTEND_URL
+
+pytestmark = pytest.mark.usefixtures("app_env")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ADMIN_DIR = REPO_ROOT / "app" / "admin"
+
+BUNDLES_PATH = "/api/admin/bundles"
+OPENAPI_PATH = "/api/openapi.json"
+SESSION_COOKIE = "diegesis_session"
+
+ADMIN_EMAIL = "admin@example.com"
+USER_EMAIL = "reader@example.com"
+# 쿠키 값은 서로 다르고 다른 문자열과 겹치지 않게 둔다.
+ADMIN_TOKEN = "bundleRouterAdminToken3f8a"
+USER_TOKEN = "bundleRouterUserToken9c2d"
+
+MIB = 1024 * 1024
+# 1MiB 그대로의 바이트. zip이 아니어도 가짜 reader는 정상 묶음을 읽은 결과를 돌려준다.
+EXACTLY_ONE_MIB = bytes(range(256)) * (MIB // 256)
+ONE_MIB_PLUS_ONE = EXACTLY_ONE_MIB + b"\x00"
+
+BOUNDARY = "bundle-boundary-5e7c"
+MULTIPART_CONTENT_TYPE = f"multipart/form-data; boundary={BOUNDARY}"
+
+VALIDATION_ERROR_MESSAGE = "요청 형식이 올바르지 않습니다."
+TOO_LARGE_BODY = {"code": "CONTENT_TOO_LARGE", "message": "묶음이 너무 큽니다."}
+
+
+# --- 준비 -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def auth_store() -> FakeAuthStore:
+    """역할이 admin인 사람과 user인 사람이 각각 로그인한 상태의 저장소."""
+    store = FakeAuthStore()
+    expires_at = datetime.now(UTC) + timedelta(days=1)
+    for email, role, token in (
+        (ADMIN_EMAIL, "admin", ADMIN_TOKEN),
+        (USER_EMAIL, "user", USER_TOKEN),
+    ):
+        # 허용 목록에 먼저 넣는다. 허용 목록에 들어간 시각보다 먼저 만든 로그인 상태는 거절된다.
+        store.allow(email, role)
+        user = store.put_user(email, google_sub=f"sub-{email}")
+        store.put_login_session(security.hash_token(token), user.id, expires_at)
+    return store
+
+
+@pytest.fixture
+def reader() -> FakeBundleReader:
+    return FakeBundleReader()
+
+
+@pytest.fixture
+def book_store() -> FakeBookStore:
+    return FakeBookStore()
+
+
+@pytest.fixture
+def app(auth_store: FakeAuthStore, reader: FakeBundleReader, book_store: FakeBookStore) -> FastAPI:
+    app = create_app()
+    app.dependency_overrides[get_login_lookup] = lambda: auth_store
+    app.dependency_overrides[get_bundle_reader] = lambda: reader
+    app.dependency_overrides[get_books_repository] = lambda: book_store
+    return app
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def headers(token: str | None = ADMIN_TOKEN, **extra: str) -> dict[str, str]:
+    found = {"Origin": TEST_FRONTEND_URL, **extra}
+    if token is not None:
+        found["Cookie"] = f"{SESSION_COOKIE}={token}"
+    return found
+
+
+def upload(
+    client: TestClient,
+    data: bytes,
+    *,
+    token: str | None = ADMIN_TOKEN,
+    field: str = "file",
+    filename: str = "sample-novel.zip",
+    content_type: str = "application/zip",
+) -> httpx.Response:
+    """data를 field에 파일로 담아 multipart/form-data로 올린다. Content-Length가 붙는다."""
+    return client.post(
+        BUNDLES_PATH,
+        files={field: (filename, data, content_type)},
+        headers=headers(token),
+    )
+
+
+def multipart_body(
+    data: bytes,
+    *,
+    field: str = "file",
+    filename: str | None = "sample-novel.zip",
+    content_type: str = "application/zip",
+) -> bytes:
+    """BOUNDARY로 나눈 multipart/form-data의 본문. filename이 None이면 파일이 아닌 값이다."""
+    disposition = f'form-data; name="{field}"'
+    if filename is not None:
+        disposition += f'; filename="{filename}"'
+    head = f"--{BOUNDARY}\r\nContent-Disposition: {disposition}\r\n"
+    if filename is not None:
+        head += f"Content-Type: {content_type}\r\n"
+    return head.encode() + b"\r\n" + data + f"\r\n--{BOUNDARY}--\r\n".encode()
+
+
+def in_chunks(data: bytes, size: int = 64 * 1024) -> Iterator[bytes]:
+    for start in range(0, len(data), size):
+        yield data[start : start + size]
+
+
+def upload_chunked(client: TestClient, body: bytes) -> httpx.Response:
+    """본문을 제너레이터로 넘겨 Content-Length 없이(Transfer-Encoding: chunked) 올린다."""
+    request = client.build_request(
+        "POST",
+        BUNDLES_PATH,
+        content=in_chunks(body),
+        headers=headers(**{"Content-Type": MULTIPART_CONTENT_TYPE}),
+    )
+    # 전제: 정말로 Content-Length 없이 보낸다. 붙어 있으면 아래 테스트는 chunked를 확인하지 않는다.
+    assert "content-length" not in request.headers
+    assert request.headers["transfer-encoding"] == "chunked"
+    return client.send(request)
+
+
+def set_max_size_mb(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
+    monkeypatch.setenv("BUNDLE_MAX_SIZE_MB", str(value))
+    get_settings.cache_clear()
+
+
+def assert_validation_error(response: httpx.Response) -> None:
+    """API.md 2.3절의 VALIDATION_ERROR. detail은 file 필드를 가리키는 항목 하나다."""
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert set(body) == {"code", "message", "detail"}
+    assert body["code"] == "VALIDATION_ERROR"
+    assert body["message"] == VALIDATION_ERROR_MESSAGE
+    [item] = body["detail"]
+    assert set(item) == {"field", "reason"}
+    assert item["field"] == "file"
+    assert isinstance(item["reason"], str) and item["reason"]
+
+
+def assert_error(response: httpx.Response, status_code: int, code: str) -> None:
+    assert response.status_code == status_code, response.text
+    body = response.json()
+    assert set(body) == {"code", "message"}
+    assert body["code"] == code
+
+
+# --- 성공 ----------------------------------------------------------------------
+
+
+def test_normal_bundle_is_read_and_the_result_is_returned(
+    client: TestClient, reader: FakeBundleReader, book_store: FakeBookStore
+) -> None:
+    data = to_zip_bytes(normal_bundle())
+
+    response = upload(client, data)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "bundle_type": "book",
+        "book": {"id": "sample-novel", "version_no": 1},
+        "ignored_fields": [],
+        "normalized_embeddings": [],
+    }
+    # 올린 파일의 바이트가 그대로 reader에 넘어가고, 검증을 마친 책이 저장소에 넘어간다.
+    assert reader.received == [data]
+    assert book_store.calls == ["list_embedding_models", "save_book_version"]
+
+
+def test_response_carries_version_ignored_fields_and_normalized_embeddings(
+    client: TestClient, reader: FakeBundleReader, book_store: FakeBookStore
+) -> None:
+    draft = normal_bundle()
+    draft.scenes[0]["literary_tags"] = ["melancholy"]
+    draft.scenes[2]["literary_tags"] = ["dread"]
+    draft.scenes[1]["mentioned_tracks"] = [{"title": "곡", "artist": "가수", "composer": "작곡가"}]
+    vector_file = vector_file_name("muq-mulan")
+    scene_id, values = draft.vectors[vector_file][0]
+    draft.vectors[vector_file][0] = (scene_id, [2 * value for value in values])
+    reader.result = to_read_bundle(draft)
+    book_store.version_no = 3
+
+    response = upload(client, b"zip")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "bundle_type": "book",
+        "book": {"id": "sample-novel", "version_no": 3},
+        "ignored_fields": [
+            {"file": "scenes.jsonl", "field": "literary_tags"},
+            {"file": "scenes.jsonl", "field": "mentioned_tracks.composer"},
+        ],
+        "normalized_embeddings": [{"file": vector_file, "count": 1}],
+    }
+
+
+def test_file_name_and_content_type_do_not_decide_the_bundle(
+    client: TestClient, reader: FakeBundleReader
+) -> None:
+    """판단의 근거는 manifest.json뿐이다. .txt와 text/plain이어도 그대로 reader에 넘어간다."""
+    data = to_zip_bytes(normal_bundle())
+
+    response = upload(client, data, filename="notes.txt", content_type="text/plain")
+
+    assert response.status_code == 200, response.text
+    assert reader.received == [data]
+
+
+# --- TC-3.5.5 -----------------------------------------------------------------
+
+
+def test_file_in_a_field_with_another_name_is_a_validation_error(
+    client: TestClient, reader: FakeBundleReader, book_store: FakeBookStore
+) -> None:
+    """TC-3.5.5의 앞의 경우."""
+    response = upload(client, to_zip_bytes(normal_bundle()), field="bundle")
+
+    assert_validation_error(response)
+    assert reader.call_count == 0
+    assert book_store.calls == []
+
+
+def test_json_body_is_a_validation_error(
+    client: TestClient, reader: FakeBundleReader, book_store: FakeBookStore
+) -> None:
+    """TC-3.5.5의 뒤의 경우. file이라는 키가 있어도 multipart가 아니면 파일이 없는 것이다."""
+    response = client.post(BUNDLES_PATH, json={"file": "c2FtcGxl"}, headers=headers())
+
+    assert_validation_error(response)
+    assert reader.call_count == 0
+    assert book_store.calls == []
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body"),
+    [
+        # 경계(boundary)가 맞지 않는 깨진 multipart
+        (MULTIPART_CONTENT_TYPE, b"--other-boundary\r\nnot a part\r\n"),
+        # 경계가 적히지 않은 multipart
+        ("multipart/form-data", multipart_body(b"zip")),
+        # file 필드가 파일이 아니라 글자인 multipart
+        (MULTIPART_CONTENT_TYPE, multipart_body(b"zip", filename=None)),
+        # file 필드가 글자인 urlencoded
+        ("application/x-www-form-urlencoded", b"file=zip"),
+        # 본문이 없는 요청
+        (None, b""),
+    ],
+    ids=["broken-multipart", "no-boundary", "text-field", "urlencoded", "empty"],
+)
+def test_request_without_a_file_in_the_file_field_is_a_validation_error(
+    client: TestClient,
+    reader: FakeBundleReader,
+    book_store: FakeBookStore,
+    content_type: str | None,
+    body: bytes,
+) -> None:
+    extra = {} if content_type is None else {"Content-Type": content_type}
+
+    response = client.post(BUNDLES_PATH, content=body, headers=headers(**extra))
+
+    assert_validation_error(response)
+    assert reader.call_count == 0
+    assert book_store.calls == []
+
+
+# --- TC-3.5.6 -----------------------------------------------------------------
+
+
+def test_file_larger_than_the_limit_is_too_large(
+    client: TestClient,
+    reader: FakeBundleReader,
+    book_store: FakeBookStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TC-3.5.6의 첫 경우. 1MB는 1024×1024바이트다."""
+    set_max_size_mb(monkeypatch, 1)
+
+    response = upload(client, ONE_MIB_PLUS_ONE)
+
+    assert response.status_code == 413, response.text
+    assert response.json() == TOO_LARGE_BODY
+    assert reader.call_count == 0
+    assert book_store.calls == []
+
+
+def test_file_larger_than_the_limit_is_too_large_without_content_length(
+    client: TestClient,
+    reader: FakeBundleReader,
+    book_store: FakeBookStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TC-3.5.6의 둘째 경우. Content-Length가 없어도 파일의 실제 바이트 수로 판정한다."""
+    set_max_size_mb(monkeypatch, 1)
+
+    response = upload_chunked(client, multipart_body(ONE_MIB_PLUS_ONE))
+
+    assert response.status_code == 413, response.text
+    assert response.json() == TOO_LARGE_BODY
+    assert reader.call_count == 0
+    assert book_store.calls == []
+
+
+def test_file_as_large_as_the_limit_is_accepted(
+    client: TestClient, reader: FakeBundleReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TC-3.5.6의 마지막 경우. 상한과 같은 크기는 받는다."""
+    set_max_size_mb(monkeypatch, 1)
+
+    response = upload(client, EXACTLY_ONE_MIB, filename="random.bin")
+
+    assert response.status_code == 200, response.text
+    assert reader.received == [EXACTLY_ONE_MIB]
+
+
+def test_file_as_large_as_the_limit_is_accepted_without_content_length(
+    client: TestClient, reader: FakeBundleReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_max_size_mb(monkeypatch, 1)
+
+    response = upload_chunked(client, multipart_body(EXACTLY_ONE_MIB))
+
+    assert response.status_code == 200, response.text
+    assert reader.received == [EXACTLY_ONE_MIB]
+
+
+def test_body_far_larger_than_the_limit_is_rejected_while_reading(
+    client: TestClient, reader: FakeBundleReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """본문이 상한에 multipart의 여유를 더한 것보다 크면, 다 읽기 전에 413으로 거절한다.
+
+    file 필드가 없는 본문이어도 그렇다. 끝까지 읽어서 file 필드가 없다는 것을 알아내려면 상한이 없는
+    본문을 모두 받아 두어야 하기 때문이다(API.md 4.9절, E3 S3.5).
+    """
+    set_max_size_mb(monkeypatch, 1)
+    body = multipart_body(bytes(MIB + MULTIPART_OVERHEAD_BYTES), field="bundle")
+
+    response = upload_chunked(client, body)
+
+    assert response.status_code == 413, response.text
+    assert response.json() == TOO_LARGE_BODY
+    assert reader.call_count == 0
+
+
+def test_limit_is_read_when_the_request_arrives(
+    client: TestClient, reader: FakeBundleReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """앱을 만든 뒤에 바꾼 상한이 다음 요청부터 걸린다. 기본값(30)으로는 1MiB+1을 받는다."""
+    assert upload(client, ONE_MIB_PLUS_ONE).status_code == 200
+
+    set_max_size_mb(monkeypatch, 1)
+
+    assert upload(client, ONE_MIB_PLUS_ONE).status_code == 413
+    assert reader.call_count == 1
+
+
+# --- 관문이 본문보다 먼저다 -----------------------------------------------------
+
+
+def test_gate_comes_before_the_body(client: TestClient, reader: FakeBundleReader) -> None:
+    """쿠키 없이 file 없는 본문을 보내면 400이 아니라 401이다. 역할이 user면 403이다."""
+    no_file = multipart_body(b"zip", field="bundle")
+
+    for token, status_code, code in (
+        (None, 401, "NOT_AUTHENTICATED"),
+        (USER_TOKEN, 403, "ADMIN_ONLY"),
+    ):
+        response = client.post(
+            BUNDLES_PATH,
+            content=no_file,
+            headers=headers(token, **{"Content-Type": MULTIPART_CONTENT_TYPE}),
+        )
+        assert_error(response, status_code, code)
+        # 깨진 multipart도 본문을 해석하기 전에 관문에서 거절된다.
+        response = client.post(
+            BUNDLES_PATH,
+            content=b"not multipart",
+            headers=headers(token, **{"Content-Type": MULTIPART_CONTENT_TYPE}),
+        )
+        assert_error(response, status_code, code)
+
+    assert reader.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("token", "status_code"),
+    [(None, 401), (USER_TOKEN, 403)],
+    ids=["no-cookie", "user-role"],
+)
+async def test_body_is_not_received_unless_the_gate_passes(
+    app: FastAPI, token: str | None, status_code: int
+) -> None:
+    """관리자가 아닌 사람의 요청에서는 본문을 받지 않는다. ASGI의 receive를 부르지 않는다."""
+    received: list[Message] = []
+    body = multipart_body(to_zip_bytes(normal_bundle()))
+
+    async def receive() -> Message:
+        message: Message = {"type": "http.request", "body": body, "more_body": False}
+        received.append(message)
+        return message
+
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    request_headers = [
+        (b"host", b"testserver"),
+        (b"origin", TEST_FRONTEND_URL.encode()),
+        (b"content-type", MULTIPART_CONTENT_TYPE.encode()),
+        (b"content-length", str(len(body)).encode()),
+    ]
+    if token is not None:
+        request_headers.append((b"cookie", f"{SESSION_COOKIE}={token}".encode()))
+    scope: dict[str, Any] = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": BUNDLES_PATH,
+        "raw_path": BUNDLES_PATH.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": request_headers,
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+    }
+
+    await app(scope, receive, send)
+
+    assert sent[0]["type"] == "http.response.start"
+    assert sent[0]["status"] == status_code
+    assert received == []
+
+
+# --- TC-3.5.11 ----------------------------------------------------------------
+
+
+def resolve(document: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """$ref면 그것이 가리키는 components의 스키마, 아니면 그대로."""
+    ref = schema.get("$ref")
+    if ref is None:
+        return schema
+    prefix = "#/components/schemas/"
+    assert ref.startswith(prefix), ref
+    return document["components"]["schemas"][ref.removeprefix(prefix)]
+
+
+def test_openapi_documents_the_route_with_a_multipart_file(client: TestClient) -> None:
+    """TC-3.5.11. 경로 관문 테스트(TC-1.5.2, TC-1.5.4)는 tests/test_main_routes.py가 돌린다."""
+    document = client.get(OPENAPI_PATH).json()
+
+    operations = document["paths"][BUNDLES_PATH]
+    assert set(operations) == {"post"}
+    operation = operations["post"]
+
+    request_body = operation["requestBody"]
+    assert request_body["required"] is True
+    assert set(request_body["content"]) == {"multipart/form-data"}
+    form = resolve(document, request_body["content"]["multipart/form-data"]["schema"])
+    assert form["type"] == "object"
+    assert form["required"] == ["file"]
+    assert set(form["properties"]) == {"file"}
+    assert form["properties"]["file"]["type"] == "string"
+    assert form["properties"]["file"]["format"] == "binary"
+
+    success = resolve(
+        document, operation["responses"]["200"]["content"]["application/json"]["schema"]
+    )
+    # 빈 목록인 필드도 응답에서 빠지지 않는다.
+    assert set(success["required"]) == {
+        "bundle_type",
+        "book",
+        "ignored_fields",
+        "normalized_embeddings",
+    }
+    book = resolve(document, success["properties"]["book"])
+    assert set(book["required"]) == {"id", "version_no"}
+
+
+# --- 의존 방향 ------------------------------------------------------------------
+
+
+def imported_modules(path: Path) -> set[str]:
+    """파일이 import하는 모듈의 전체 이름. `from a.b import c`는 a.b.c로도 센다."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"{path}: 상대 import는 쓰지 않는다"
+            assert node.module is not None
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return found
+
+
+def admin_files_importing(package: str) -> set[str]:
+    return {
+        path.name
+        for path in sorted(ADMIN_DIR.glob("*.py"))
+        if any(name == package or name.startswith(f"{package}.") for name in imported_modules(path))
+    }
+
+
+def test_only_the_router_imports_books_and_no_admin_file_imports_adapters() -> None:
+    """ADR-048: app/admin/에서 app/books/를 import하는 곳은 router.py뿐이다.
+
+    어댑터를 아는 곳은 app/main.py뿐이므로 app/admin/의 어느 파일도 어댑터를 import하지 않는다.
+    """
+    # 전제: 훑는 파일이 맞다. 하나도 읽지 못하면 아래 검사는 언제나 초록이다.
+    assert "app.core.ports" in imported_modules(ADMIN_DIR / "service.py")
+
+    assert admin_files_importing("app.books") == {"router.py"}
+    assert admin_files_importing("app.adapters") == set()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import app.books.repository", {"app.books.repository"}),
+        ("from app.books import repository", {"app.books", "app.books.repository"}),
+        (
+            "def f():\n    from app.adapters.bundle import ZipBundleReader\n",
+            {"app.adapters.bundle", "app.adapters.bundle.ZipBundleReader"},
+        ),
+    ],
+)
+def test_import_detector(tmp_path: Path, source: str, expected: set[str]) -> None:
+    path = tmp_path / "module.py"
+    path.write_text(source, encoding="utf-8")
+
+    assert imported_modules(path) == expected
