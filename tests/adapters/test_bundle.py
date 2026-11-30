@@ -209,7 +209,8 @@ def bundle_with_total_size(total: int) -> bytes:
 def entry_open_counter(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """zip 안의 항목을 여는 함수(ZipFile.open, ZipFile.read)가 불릴 때마다 그 이름을 남긴다.
 
-    원래 함수는 그대로 부르므로 읽기는 평소처럼 된다.
+    원래 함수는 그대로 부르므로 읽기는 평소처럼 된다. zip을 만들 때(writestr)도 open이 불리므로,
+    테스트는 zip을 만든 뒤 읽기 직전에 목록을 비운다.
     """
     calls: list[str] = []
     original_open = zipfile.ZipFile.open
@@ -235,6 +236,7 @@ def test_total_uncompressed_size_equal_to_the_limit_is_accepted(
     data = bundle_with_total_size(ONE_MB)
     # 0으로 채운 파일은 아주 작게 압축된다. 압축된 크기로 판정하면 아래의 1바이트 초과를 받는다.
     assert len(data) < ONE_MB // 10
+    entry_open_counter.clear()
 
     bundle = read(data, limit=ONE_MB)
 
@@ -250,6 +252,7 @@ def test_total_uncompressed_size_over_the_limit_by_one_byte_is_rejected_before_o
     """TC-3.2.3: 1바이트라도 넘으면 file이 빈 문자열인 오류 하나이고, 어떤 항목도 열지 않는다."""
     data = bundle_with_total_size(ONE_MB + 1)
     assert len(data) < ONE_MB // 10
+    entry_open_counter.clear()
 
     bundle = read(data, limit=ONE_MB)
 
@@ -263,6 +266,7 @@ def test_size_check_counts_every_entry_even_the_ones_manifest_does_not_name(
 ) -> None:
     """푼 크기는 manifest.json에 적힌 파일만이 아니라 zip 안의 모든 항목을 더한다."""
     data = to_zip_bytes(normal_bundle(), extra={"unnamed.bin": b"\0" * (ONE_MB + 1)})
+    entry_open_counter.clear()
 
     bundle = read(data, limit=ONE_MB)
 
@@ -491,8 +495,12 @@ def test_line_with_a_non_standard_json_constant_is_not_json(constant: str) -> No
 
 
 def test_deeply_nested_line_is_an_error_not_an_exception() -> None:
-    """너무 깊게 중첩된 JSON은 json이 RecursionError를 낸다. 그것도 그 줄의 오류다."""
-    content = b'{"idx": 0}\n' + b"[" * 100_000 + b"]" * 100_000 + b"\n"
+    """너무 깊게 중첩된 JSON에는 json이 ValueError가 아닌 RecursionError를 낸다. 그 줄의 오류다.
+
+    Python 3.14의 json은 10만 겹은 읽고 100만 겹에서 RecursionError를 낸다.
+    """
+    depth = 1_000_000
+    content = b'{"idx": 0}\n' + b"[" * depth + b"]" * depth + b"\n"
 
     bundle = read(to_zip_bytes(normal_bundle(), overrides={SENTENCES: content}))
 
@@ -704,7 +712,9 @@ def test_manifest_naming_a_path_outside_reads_it_only_as_a_key_in_the_zip(
     draft = normal_bundle()
     draft.manifest["files"]["sentences"] = "../outside.jsonl"
     draft.manifest["files"]["scenes"] = "../missing.jsonl"
-    data = to_zip_bytes(draft, extra={"../outside.jsonl": b'{"from": "zip"}\n'})
+    data = to_zip_bytes(
+        draft, overrides={"../outside.jsonl": b'{"from": "zip"}\n', "../missing.jsonl": None}
+    )
 
     bundle = read(data)
 

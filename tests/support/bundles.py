@@ -7,21 +7,28 @@
 - normal_book_to_store(): 정상 묶음을 검증하고 챕터와 문단으로 묶은 결과인 BookToStore. repository와
   service의 테스트가 쓴다.
 - unit_vector(): 길이가 1인 벡터. 같은 인자에는 같은 값을 돌려준다.
+- to_zip_bytes(): 초안을 묶음 파일(zip)의 바이트로 바꾼다. 어댑터와 router의 테스트가 쓴다. 벡터
+  파일은 pyarrow로 Parquet를 만든다(테스트는 pyarrow를 쓸 수 있다, ADR-046).
 - FakeBundleReader, FakeBookStore: BundleReader와 BookStore 포트의 가짜. 받은 것을 기록한다.
 
-어댑터, 검증, service, router, 예시 묶음의 테스트가 이 도우미를 쓴다. zip 파일의 바이트를 만드는
-도우미는 Parquet를 써야 하므로 어댑터의 테스트 쪽에 둔다. 도우미가 지키는 약속은
+어댑터, 검증, service, router, 예시 묶음의 테스트가 이 도우미를 쓴다. 도우미가 지키는 약속은
 tests/support/test_bundles.py가 본다.
 """
 
 import copy
 import hashlib
+import io
+import json
 import math
 import threading
+import zipfile
 from array import array
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
+
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from app.core.ports import (
     BookToStore,
@@ -256,6 +263,78 @@ def _json_lines(values: list[Any]) -> list[JsonLine]:
         JsonLine(line_no=line_no, value=copy.deepcopy(value))
         for line_no, value in enumerate(values, start=1)
     ]
+
+
+MANIFEST_FILE = "manifest.json"
+
+
+def to_zip_bytes(
+    draft: BundleDraft,
+    *,
+    float_type: Literal["float32", "float64"] = "float32",
+    overrides: Mapping[str, bytes | None] | None = None,
+    extra: Mapping[str, bytes] | None = None,
+) -> bytes:
+    """초안을 묶음 파일(zip)의 바이트로 만든다. 항목은 모두 zip의 최상위에 압축(deflate)해서 담는다.
+
+    - manifest.json: draft.manifest의 JSON. 한글은 UTF-8 그대로 쓴다.
+    - draft.sentences_file, draft.scenes_file: 줄마다 JSON 하나를 쓰고 줄마다 `\n`으로 끝낸다.
+    - draft.vectors의 키마다 Parquet 하나. id 열은 문자열, embedding 열은 float_type의 목록이다.
+
+    한 곳을 깨뜨린 묶음은 아래 둘로 만든다. 이름을 잘못 적으면 아무 일도 하지 않고 지나가지 않도록,
+    없는 항목을 overrides에 적거나 있는 항목을 extra에 적으면 실패한다.
+
+    - overrides: 위 항목의 바이트를 바꿔 끼운다. 값이 None이면 그 항목을 뺀다.
+    - extra: 위 항목 뒤에 항목을 더한다. 이름은 적힌 그대로 쓴다(`../evil.txt`, 폴더 안의 이름 등).
+
+    JSON에 쓸 수 없는 값(NaN, 무한대)이 초안에 있으면 ValueError다. JSON이 아닌 글자를 몰래 쓰지
+    않기 위해서다. 초안은 바꾸지 않는다.
+    """
+    entries: dict[str, bytes] = {
+        MANIFEST_FILE: _json_bytes(draft.manifest),
+        draft.sentences_file: _jsonl_bytes(draft.sentences),
+        draft.scenes_file: _jsonl_bytes(draft.scenes),
+    }
+    arrow_float = pa.float32() if float_type == "float32" else pa.float64()
+    for name, rows in draft.vectors.items():
+        entries[name] = _parquet_bytes(rows, arrow_float)
+    for name, content in (overrides or {}).items():
+        if name not in entries:
+            raise KeyError(f"바꿔 끼울 항목이 묶음에 없다: {name}")
+        if content is None:
+            del entries[name]
+        else:
+            entries[name] = content
+    for name, content in (extra or {}).items():
+        if name in entries:
+            raise ValueError(f"더할 항목이 이미 묶음에 있다: {name}")
+        entries[name] = content
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def _json_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def _jsonl_bytes(values: list[Any]) -> bytes:
+    return b"".join(_json_bytes(value) + b"\n" for value in values)
+
+
+def _parquet_bytes(rows: list[tuple[Any, list[Any]]], arrow_float: pa.DataType) -> bytes:
+    table = pa.table(
+        {
+            "id": pa.array([row_id for row_id, _ in rows], pa.string()),
+            "embedding": pa.array([values for _, values in rows], pa.list_(arrow_float)),
+        }
+    )
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    return sink.getvalue().to_pybytes()
 
 
 class FakeBundleReader:
