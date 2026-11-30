@@ -88,7 +88,7 @@
       "status": "completed",
       "started_at": "2026-12-01T00:49:16+0900",
       "summary": "README의 \"허용 목록에 사람 넣고 빼기\" 다음에 ### 절 셋을 더했다: \"임베딩 모델 넣고 빼기\"(example-model 768을 넣는 블록·빼는 블록·목록 블록을 나눔, 이름의 대소문자, 벡터가 남은 모델은 못 뺀다는 것, ADR-043 링크), \"예시 묶음 만들고 올리기\"(gh api로 samples/books.json 받기, uv run python -m scripts.make_sample_bundles와 --input·--output-dir, 관리자 화면이나 curl -w '%{time_total}'·Origin·<diegesis_session 쿠키 값> 자리 표시·file=@samples/<책 ID>.zip으로 로컬 주소에 올리기, 운영은 <백엔드 주소>와 운영 FRONTEND_URL, 응답의 version_no와 다시 올리면 1 커짐, 운영의 걸린 시간은 INFRA.md 3.1절의 \"요청 시간 제한\"에 적음), \"예시 책 지우기\"(BEGIN; DELETE FROM books WHERE id IN (세 권); DELETE FROM embedding_models WHERE name = 'test-random'; COMMIT;, D-58·ADR-047). test_readme_allowlist.py의 section_lines·code_blocks·plain_dsn·fetch·run_blocks를 tests/support/readme.py로 옮기고(section_sql(markdown, title)이 절이 없거나 sql 블록이 없으면 ValueError, read_readme()) 그 테스트를 tests/support/test_readme.py로 옮겼으며, tests/infra/test_readme_bundle_sql.py가 TC-3.7.1(블록마다 embedding_models를 보고 넣기 전후의 차이로 예로 든 모델을 알아내며 seed 두 모델은 번호·차원·만든 시각까지 그대로), TC-3.7.2(BooksRepository로 test-random 예시 책 세 권(한 권은 두 버전)과 muq-mulan의 keep-me를 저장·커밋한 뒤 다섯 테이블을 책별로 보고 keep-me 행은 그대로, 전체 행 수, test-random만 사라짐), README를 틀리게 바꾼 문서(테이블 이름, muq-mulan 차원 변경, test-random 삭제, 빼는 문장 없음, 모델을 책보다 먼저, 조건 없는 DELETE, books 행이 남음)로 확인이 실패함, DELETE의 대상이 books·embedding_models 순서뿐, 바뀐 제목은 ValueError, 예시 묶음 절의 스크립트 명령(parse_args로 인자 확인, 기본 입력 경로)과 README_SECTION 일치, curl 예시의 file·Origin·쿠키 자리 표시, README 전체에 실제 같은 쿠키와 curl 안의 run.app이 없음(검출기 자체 테스트 포함)을 확인한다. 다른 문서와 어긋나는 것은 찾지 못했다",
-      "completed_at": "2026-12-01T01:00:47+0900"
+      "completed_at": "2026-12-01T01:02:31+0900"
     }
   ],
   "created_at": "2026-11-30T21:53:01+0900"
