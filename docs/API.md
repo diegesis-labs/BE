@@ -628,7 +628,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **설명**
     - 요청의 `first_sentence_idx`와 `last_sentence_idx`는 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지의 안에 있어야 합니다. 그리고 요청의 `first_sentence_idx`는 `last_sentence_idx`보다 클 수 없습니다. 이를 어기면 `400 VALIDATION_ERROR`를 응답합니다.
-    - 후보는 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `selection_reason`은 그 후보가 뽑힌 이유이며 `embedding`과 `designated` 두 값이 있습니다. `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, 장면과 가까운 순서로 둡니다. `designated`는 장면의 본문에 직접 언급된 바로 그 곡이며, 맨 앞에 둡니다. `designated`인 후보는 우리 음악 목록의 구간이 아니라 Spotify에서 그 곡을 재생하기 위한 정보를 담으며, 그 형식은 위치 알림을 만드는 Epic에서 정합니다(5절, [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)). 위의 응답 예시는 `embedding`인 후보의 모양입니다. 그 사용자가 싫어요를 누른 적이 있는 구간은 후보에 들어 있지 않습니다. 남은 구간이 없으면 `candidates`는 빈 목록입니다.
+    - `embedding`인 후보는 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `designated`인 후보는 이 수에 세지 않으므로, 후보는 모두 합쳐 k개보다 많을 수 있습니다. `selection_reason`은 그 후보가 뽑힌 이유이며 `embedding`과 `designated` 두 값이 있습니다. `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, 장면과 가까운 순서로 둡니다. `designated`는 장면의 본문에 직접 언급된 바로 그 곡이며, 맨 앞에 둡니다. `designated`인 후보는 우리 음악 목록의 구간이 아니라 Spotify에서 그 곡을 재생하기 위한 정보를 담으며, 그 형식은 위치 알림을 만드는 Epic에서 정합니다(5절, [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)). 위의 응답 예시는 `embedding`인 후보의 모양입니다. 그 사용자가 싫어요를 누른 적이 있는 구간은 후보에 들어 있지 않습니다. `embedding`인 후보와 `designated`인 후보가 모두 없으면 `candidates`는 빈 목록입니다.
     - `segment`는 그 후보의 구간 위치입니다. 프론트엔드는 곡의 맨 앞이 아니라 이 구간이 시작하는 위치(`start_ms`)부터 재생합니다.
     - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 보이는 범위에서 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 그래서 구간이 끝나서 멈췄거나 후보를 모두 넘겼다면, 다음 페이지에서 다시 곡이 나옵니다.
     - 후보의 `recommendation_id`는 다음 위치 알림의 `current_recommendation_id`와 4.8절의 반응 기록에 씁니다.
@@ -698,7 +698,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       "bundle_type": "book",
       "book": { "id": "sample-novel", "version_no": 2 },
       "ignored_fields": [
-        { "file": "scenes.jsonl", "field": "literary_tags" }
+        { "file": "scenes.jsonl", "field": "literary_tags" },
+        { "file": "scenes.jsonl", "field": "mentioned_tracks.composer" }
       ]
     }
     ```
@@ -707,7 +708,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | --- | --- |
     | `bundle_type` | 적재한 묶음의 종류입니다. |
     | `book` | 적재한 책의 ID와, 이번 적재로 만들어진 버전의 번호입니다. 처음 올린 책은 `version_no`가 `1`이고, 같은 `id`의 책을 다시 올릴 때마다 1씩 커집니다. |
-    | `ignored_fields` | 묶음에 들어 있었지만 규격에 없어서 백엔드가 읽지 않은 필드의 목록입니다. 한 파일의 같은 필드는 여러 줄에 있어도 한 번만 담습니다. 없으면 빈 목록입니다. |
+    | `ignored_fields` | 묶음에 들어 있었지만 규격에 없어서 백엔드가 읽지 않은 필드의 목록입니다. `field`는 그 필드의 이름이고, 안쪽의 필드는 `book.subtitle`처럼 점으로 잇습니다. 목록 안의 항목에 든 필드는 `mentioned_tracks.composer`처럼 항목의 인덱스 없이 적으며, 이 점이 `VALIDATION_ERROR`의 `field`(2.3절)와 다릅니다. 한 파일의 같은 필드는 여러 줄이나 여러 항목에 있어도 한 번만 담습니다. 없으면 빈 목록입니다. |
 
   - **Response Body** (`422 Unprocessable Entity`): 묶음이 규격에 어긋나면 아무것도 적재하지 않고 오류 목록을 응답합니다.
 
@@ -739,6 +740,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ```json
     { "code": "CONTENT_TOO_LARGE", "message": "묶음이 너무 큽니다." }
     ```
+
+    요청 본문이 배포 환경이 받는 크기(32MiB)를 넘으면, 요청이 백엔드에 닿기 전에 프론트엔드의 호스팅이나 Cloud Run이 `413`을 응답합니다. 이 응답은 2.3절의 형식이 아니어서 `code`가 없을 수 있습니다. 그래서 프론트엔드는 `413`을 `code`가 아니라 HTTP 상태로 구분하고, 올리기 전에 파일의 크기를 확인합니다.
 
   - **설명**
     - 에러의 형식은 2.3절과 같고, `BUNDLE_INVALID`의 `detail`은 `{ "file", "line_no", "reason" }`의 목록입니다. `file`은 문제가 있는 파일의 이름이며, 특정 파일을 가리킬 수 없으면 빈 문자열 `""`입니다. `line_no`는 그 파일에서 문제가 있는 줄의 번호이며 1부터 셉니다. `manifest.json`이나 Parquet 파일처럼 줄을 가리킬 수 없는 오류에는 `line_no`가 없습니다.
