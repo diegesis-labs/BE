@@ -723,6 +723,74 @@ def test_입력의_모양이_틀리면_틀린_곳을_알리고_어느_책의_zip
     assert files_in(output_dir) == []
 
 
+def put_in_beta(books: list[dict[str, Any]], path: tuple[str | int, ...], value: str) -> None:
+    """book-beta 안의 path 자리에 value를 넣는다."""
+    node: Any = books[1]
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+
+
+# 백엔드가 저장하지 못해 거부하는 글자(3차 리뷰 COR-4). U+0000은 데이터베이스의 text에 담기지 않고,
+# 짝이 없는 서로게이트는 UTF-8로 나타낼 수 없다. 입력에는 JSON의 \u 이스케이프로 들어온다.
+# (book-beta 안의 자리, 넣는 값, 알려야 하는 위치, 알려야 하는 글자)
+UNSTORABLE_INPUTS = [
+    pytest.param(("title",), "견본\u0000", "books[1].title", "U+0000", id="title-nul"),
+    pytest.param(("author",), "작가\ud800", "books[1].author", "U+D800", id="author-surrogate"),
+    pytest.param(("language",), "k\u0000o", "books[1].language", "U+0000", id="language-nul"),
+    pytest.param(
+        ("chapters", 0, "title"),
+        "제1\udfff장",
+        "books[1].chapters[0].title",
+        "U+DFFF",
+        id="chapter-title-surrogate",
+    ),
+    pytest.param(
+        ("chapters", 0, "paragraphs", 0, 1),
+        "문장\u0000이다.",
+        "books[1].chapters[0].paragraphs[0][1]",
+        "U+0000",
+        id="sentence-nul",
+    ),
+    pytest.param(
+        ("chapters", 1, "paragraphs", 2, 0),
+        "\udc00문장이다.",
+        "books[1].chapters[1].paragraphs[2][0]",
+        "U+DC00",
+        id="sentence-surrogate",
+    ),
+]
+
+
+@pytest.mark.parametrize(("path", "value", "where", "character"), UNSTORABLE_INPUTS)
+def test_입력에_저장할_수_없는_글자가_있으면_틀린_곳을_알리고_어느_책의_zip도_만들지_않는다(
+    tmp_path: Path,
+    no_setting_env: None,
+    capsys: pytest.CaptureFixture[str],
+    path: tuple[str | int, ...],
+    value: str,
+    where: str,
+    character: str,
+) -> None:
+    """만든 묶음은 백엔드의 검증을 오류 없이 통과해야 한다(E3 S3.6). 백엔드가 거부할 글자가 든
+    입력으로 묶음을 만들거나, traceback으로 끝나면 안 된다. 입력이 틀렸을 때의 종료 코드 2로 끝난다.
+    """
+    books = sample_books()
+    put_in_beta(books, path, value)
+    input_path = tmp_path / "books.json"
+    # 짝이 없는 서로게이트는 UTF-8로 쓸 수 없으므로 \u 이스케이프로 쓴다.
+    input_path.write_text(json.dumps(books, ensure_ascii=True), encoding="utf-8")
+    output_dir = tmp_path / "out"
+
+    code = run(input_path, output_dir)
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert where in captured.err
+    assert character in captured.err
+    assert files_in(output_dir) == []
+
+
 def test_입력이_JSON이_아니면_알리고_아무_파일도_만들지_않는다(
     tmp_path: Path, no_setting_env: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

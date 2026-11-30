@@ -688,27 +688,49 @@ def changed_from(draft: BundleDraft, *mutations: Mutation) -> BundleDraft:
     return copied
 
 
+S3_VECTOR_MISSING = (MUQ_VECTORS, None)
+
 # 장면의 ID를 다 알 수 없는 경우. (읽은 묶음을 만드는 함수, 기대하는 오류의 (file, line_no)).
-# 어느 경우든 벡터 파일에 없는 장면(ghost)의 행을 더하고 s3의 행을 빼도, 벡터 파일의 오류는 없다.
+# 어느 경우든 벡터 파일에 없는 장면(ghost)의 행을 더하고 s3의 행을 뺀다. ghost의 행은 오류가 아니다.
+# s3의 줄을 읽었으면 s3의 벡터가 없다는 오류 하나가 나온다(S3_VECTOR_MISSING).
 UNKNOWN_SCENE_ID_CASES = [
     pytest.param(
         lambda draft: to_read_bundle(changed_from(draft, drop_field("scenes", 2, "id"))),
-        [(SCENES, 2)],
+        [(SCENES, 2), S3_VECTOR_MISSING],
         id="id-missing",
     ),
     pytest.param(
         lambda draft: to_read_bundle(changed_from(draft, put_field("scenes", 2, "id", 7))),
-        [(SCENES, 2)],
+        [(SCENES, 2), S3_VECTOR_MISSING],
         id="id-number",
     ),
     pytest.param(
+        lambda draft: to_read_bundle(changed_from(draft, put_field("scenes", 2, "id", "s2\u0000"))),
+        [(SCENES, 2), S3_VECTOR_MISSING],
+        id="id-nul",
+    ),
+    pytest.param(
+        lambda draft: to_read_bundle(
+            changed_from(
+                draft, put_field("scenes", 2, "id", "s2\u0000"), set_row_id("s2", "s2\u0000")
+            )
+        ),
+        [(SCENES, 2), S3_VECTOR_MISSING],
+        id="id-nul-in-both",
+    ),
+    pytest.param(
+        lambda draft: to_read_bundle(changed_from(draft, put_field("scenes", 2, "id", "s2\ud800"))),
+        [(SCENES, 2), S3_VECTOR_MISSING],
+        id="id-surrogate",
+    ),
+    pytest.param(
         lambda draft: to_read_bundle(changed_from(draft, replace_line("scenes", 2, ["s2"]))),
-        [(SCENES, 2)],
+        [(SCENES, 2), S3_VECTOR_MISSING],
         id="line-is-list",
     ),
     pytest.param(
         lambda draft: without_lines(to_read_bundle(draft), SCENES, 2),
-        [],
+        [S3_VECTOR_MISSING],
         id="line-unread-by-adapter",
     ),
     pytest.param(
@@ -730,13 +752,15 @@ UNKNOWN_SCENE_ID_CASES = [
 
 
 @pytest.mark.parametrize(("make_bundle", "expected"), UNKNOWN_SCENE_ID_CASES)
-def test_unknown_scene_ids_skip_the_reference_checks(
+def test_unknown_scene_ids_skip_only_the_check_for_rows_of_missing_scenes(
     make_bundle: Callable[[BundleDraft], ReadBundle], expected: list[tuple[str, int | None]]
 ) -> None:
-    """장면의 ID를 다 알 수 없으면 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"를 견주지 않는다.
+    """장면의 ID를 다 알 수 없으면 "없는 장면을 가리킨다"를 견주지 않는다. 하지만 ID를 읽은 장면에
+    벡터가 없다는 것은 다른 줄의 ID와 관계없이 판정할 수 있으므로 낸다(3차 리뷰 COR-2).
 
-    id를 읽을 수 없는 줄, 어댑터가 읽지 못한 줄, 읽지 못한 장면 파일, 어느 파일인지 알 수 없는
-    장면 파일, 장면이 하나도 없는 파일이 여기에 해당한다.
+    id를 읽을 수 없거나 저장할 수 없는 줄, 어댑터가 읽지 못한 줄, 읽지 못한 장면 파일, 어느
+    파일인지 알 수 없는 장면 파일, 장면이 하나도 없는 파일이 여기에 해당한다. 오류를 모두 모아 한
+    번에 응답하므로(E3 "못 박을 것"), ID를 고쳐 다시 올린 뒤에야 빠진 벡터를 알게 되면 안 된다.
     """
     draft = changed(add_row("ghost", unit_vector(512, seed=99)), remove_row("s3"))
 
@@ -744,6 +768,10 @@ def test_unknown_scene_ids_skip_the_reference_checks(
 
     assert error_keys(result) == expected, result.errors
     assert result.book is None
+    vector_reasons = [error.reason for error in result.errors if error.file == MUQ_VECTORS]
+    assert all("s3" in reason and "ghost" not in reason for reason in vector_reasons), (
+        vector_reasons
+    )
 
 
 def test_values_are_checked_even_when_scene_ids_are_unknown() -> None:
