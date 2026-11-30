@@ -48,7 +48,7 @@
       "status": "completed",
       "started_at": "2026-11-30T23:07:59+0900",
       "summary": "app/admin/validation.py에 IgnoredField(file, field)·NormalizedEmbeddings(file, count)·BookValidation(book, errors, ignored_fields, normalized_embeddings)과 순수 함수 validate_book_bundle(bundle, *, registered_models, accepted_schema_version_no)를 두었다(app/에서는 app.core.ports만, 그 밖에는 json·re·collections.abc·dataclasses·typing만 import). manifest가 객체가 아니거나 bundle_type이 book이 아니거나 schema_version_no가 인자와 다르면 manifest.json의 오류 하나로 끝내고, 아니면 _BookChecker가 manifest(created_at, book의 필드, book.id 형식과 64자, embedding_models의 등록·차원·중복, files와 files.embeddings의 짝. 등록되지 않은 모델은 짝 검사에서 빼고, embedding_models를 다 읽지 못하면 짝을 보지 않음) → sentences(idx 연속. idx를 읽지 못한 줄과 어댑터가 읽지 못한 줄은 기대한 인덱스로 치고, 이어지지 않은 줄 다음은 두 해석을 모두 받으며, 마지막 문장 인덱스를 돌려줌) → 챕터(chapter_no는 목록의 위치로, first_sentence_idx는 첫 챕터 0, 앞의 맞는 챕터보다 큼, 마지막 문장 인덱스 이하) → scenes(id 중복은 뒤의 줄, 범위, 범위가 맞는 장면끼리만 겹침 검사, 평가 라벨, mentioned_tracks)의 순서로 오류를 모두 모은다. 어댑터가 읽지 못한 파일은 그 파일에 기대는 검사를 건너뛰고, 오류 없이 빠진 파일은 그 파일의 오류를 낸다. book은 이 로직의 오류나 bundle.errors가 하나라도 있으면 None이다. 다음 step이 채울 자리: _BookChecker._check_chapters의 content={\"paragraphs\": []}, _BookChecker._embeddings_as_read(검사 없이 같은 id의 첫 행 값을 모델별로 모으고 check()가 장면마다 담음), validate_book_bundle의 ignored_fields=()와 normalized_embeddings=(). tests/admin/test_validation.py가 TC-3.3.1~3.3.4(하위 표의 모든 행, 모델 이름을 두 곳에서 함께 바꾼 경우 더함), TC-3.3.6의 뒤의 경우, TC-3.3.11~3.3.13, 따라 나오는 오류의 경우들, 해시 시드를 바꾼 두 프로세스의 오류 순서, validation.py의 import(AST)를 확인한다",
-      "completed_at": "2026-11-30T23:34:40+0900"
+      "completed_at": "2026-11-30T23:36:37+0900"
     },
     {
       "step": 6,
