@@ -172,13 +172,15 @@ sequenceDiagram
   end
 ```
 
-적재는 묶음 단위로 전부 성공하거나 전부 실패합니다. 다시 말해 검증에서 하나라도 문제가 발견되면 데이터베이스에는 아무것도 들어가지 않으며, 무엇이 잘못됐는지를 오류 목록으로 응답합니다. 다만 규격에 없는 필드는 문제로 보지 않고 무시하며, 무시한 필드의 이름을 성공 응답에 담아 알립니다([ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)). 요청과 응답의 형식과 자세한 동작 순서는 [API.md 4.9절](API.md#49-관리자-산출물-묶음-적재)에 있습니다.
+적재는 묶음 단위로 전부 성공하거나 전부 실패합니다. 다시 말해 검증에서 하나라도 문제가 발견되면 데이터베이스에는 아무것도 들어가지 않으며, 무엇이 잘못됐는지를 오류 목록으로 응답합니다. 다만 규격에 없는 필드는 문제로 보지 않고 무시하며, 무시한 필드의 이름을 성공 응답에 담아 알립니다([ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)). 길이가 1이 아닌 벡터도 문제로 보지 않고, 백엔드가 정규화해서 저장한 뒤 그 수를 성공 응답에 담아 알립니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)). 요청과 응답의 형식과 자세한 동작 순서는 [API.md 4.9절](API.md#49-관리자-산출물-묶음-적재)에 있습니다.
+
+묶음은 메모리에서 풀어 읽습니다. 그래서 zip을 풀기 전에 목차에 적힌 크기의 합을 확인하고, 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))를 넘는 묶음은 풀지 않고 거부합니다.
 
 백엔드는 검증과 저장을 모두 마친 뒤에 응답합니다. 그래서 적재의 결과는 업로드 요청의 응답에 들어 있으며, 적재 작업을 따로 기록하거나 조회하지 않습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)).
 
 책 묶음의 문장들은 적재할 때 `manifest.json`에 적힌 챕터의 첫 문장 인덱스에 따라 챕터별로 나누고, 문장마다 붙은 문단 시작 표시에 따라 문단으로 묶어서, 챕터마다 JSON 하나로 저장합니다(6절의 `chapters`).
 
-같은 책을 다시 올리면 기존 내용을 지우지 않고 **새 버전**으로 쌓습니다. 독자에게는 가장 최신 버전만 보이지만, 과거의 선곡 기록은 그 당시 버전의 장면을 계속 가리킵니다.
+같은 책을 다시 올리면 기존 내용을 지우지 않고 **새 버전**으로 쌓습니다. 독자에게는 가장 최신 버전만 보이지만, 과거의 선곡 기록은 그 당시 버전의 장면을 계속 가리킵니다. 같은 책의 묶음이 동시에 올라오면 `books`의 행 잠금으로 한 번에 하나씩 저장합니다([ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)).
 
 한편 음악 묶음은 AI 레포가 붙인 곡 ID를 기준으로 **새 곡은 추가하고 기존 곡은 갱신**합니다. 곡과 구간은 지우지 않으며, 구간을 새로 나눈 묶음을 올리면 그 곡의 옛 구간은 **비활성화**하여 검색에서만 뺍니다. 그래서 과거의 선곡 기록이 가리키는 곡과 구간은 언제나 남아 있습니다. 다시 올릴 때의 자세한 규칙은 [AI_CONTRACT.md 6절](AI_CONTRACT.md#6-같은-것을-다시-올릴-때)에, 이렇게 정한 이유는 [ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)에 있습니다.
 
@@ -224,40 +226,42 @@ erDiagram
   book_versions ||--o{ chapters : "포함한다"
   book_versions ||--o{ scenes : "포함한다"
   books {
-    string id PK "AI 레포가 붙인 ID"
-    string title
-    string author
-    string language
+    text id PK "AI 레포가 붙인 ID. 영소문자, 숫자, 하이픈만 (CHECK)"
+    text title
+    text author "없을 수 있음 (NULL)"
+    text language
+    timestamptz created_at "기본값 now()"
+    timestamptz updated_at "마지막으로 적재한 시각"
   }
   book_versions {
     uuid id PK
-    string book_id FK
-    int version_no "1부터 세는 버전 번호"
-    bool is_current "독자에게 보이는 버전인지"
-    timestamp created_at
+    text book_id FK "books 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    int version_no "1부터 세는 버전 번호. 책 안에서 겹치지 않음 (UNIQUE)"
+    boolean is_current "독자에게 보이는 버전인지. 책마다 true는 하나 (부분 UNIQUE)"
+    timestamptz created_at "기본값 now()"
   }
   chapters {
-    uuid book_version_id PK
-    int chapter_no PK
-    string title
+    uuid book_version_id PK "FK. 버전을 지우면 함께 지움 (ON DELETE CASCADE)"
+    int chapter_no PK "1부터 세는 챕터 번호"
+    text title
     int first_sentence_idx "챕터의 첫 문장 인덱스"
     int last_sentence_idx "챕터의 마지막 문장 인덱스"
-    json content "문단과 문장으로 묶은 챕터 본문"
+    jsonb content "문단과 문장으로 묶은 챕터 본문"
   }
   scenes ||--o{ scene_embeddings : "벡터를 가진다"
   scenes ||--o{ recommendations : "선곡의 근거가 된다"
   scenes {
     uuid id PK
-    uuid book_version_id FK
-    string external_id "AI 레포가 붙인 ID"
+    uuid book_version_id FK "버전을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text external_id "AI 레포가 붙인 ID. 버전 안에서 겹치지 않음 (UNIQUE)"
     int start_sentence_idx
     int end_sentence_idx
     text caption
-    float valence "평가 라벨 (없을 수 있음)"
-    float arousal "평가 라벨 (없을 수 있음)"
-    json tags "평가 라벨 (없을 수 있음)"
-    json gems "평가 라벨 (없을 수 있음)"
-    json mentioned_tracks "본문에 언급된 곡의 목록 (제목, 아티스트)"
+    real valence "평가 라벨. 없을 수 있음 (NULL)"
+    real arousal "평가 라벨. 없을 수 있음 (NULL)"
+    jsonb tags "평가 라벨. 없을 수 있음 (NULL)"
+    jsonb gems "평가 라벨. 없을 수 있음 (NULL)"
+    jsonb mentioned_tracks "본문에 언급된 곡의 목록 (제목, 아티스트). 없으면 빈 목록"
   }
 
   tracks ||--o{ track_segments : "나뉜다"
@@ -289,14 +293,15 @@ erDiagram
   embedding_models ||--o{ scene_embeddings : "만든다"
   embedding_models ||--o{ segment_embeddings : "만든다"
   embedding_models {
-    int id PK
-    string name "예: muq-mulan"
-    int dim "차원"
+    int id PK "데이터베이스가 붙이는 번호 (IDENTITY)"
+    text name UK "예: muq-mulan"
+    int dim "차원. 1 이상 (CHECK)"
+    timestamptz created_at "기본값 now()"
   }
   scene_embeddings {
-    uuid scene_id PK
-    int embedding_model_id PK
-    vector embedding
+    uuid scene_id PK "FK. 장면을 지우면 함께 지움 (ON DELETE CASCADE)"
+    int embedding_model_id PK "FK. 벡터가 남아 있는 모델은 지울 수 없음"
+    vector embedding "차원을 고정하지 않음. 길이 1로 정규화한 값"
   }
   segment_embeddings {
     string segment_id PK
@@ -361,11 +366,13 @@ erDiagram
 
   따로 도는 정리 작업은 두지 않습니다. 만료된 행은 조회할 때 거르고, 그 사용자가 다시 로그인할 때 지웁니다. 로그인 상태를 오래 쓰지 않아도 만료 시각 전에는 끊지 않습니다. 즉 유휴 만료는 두지 않습니다.
 
-- **책 영역**에서는 책 한 권이 여러 버전을 가질 수 있고, 챕터와 장면은 특정 버전에 속합니다. 챕터의 본문은 문단과 문장으로 묶은 JSON 하나로 `content`에 저장하며, 그 모양은 [API.md 4.6절](API.md#46-챕터-본문) 응답의 `paragraphs`와 같습니다. 따라서 문장 인덱스는 `content` 안에 들어 있고, 문장마다 행을 따로 두지 않습니다. 그 대신 챕터의 첫 문장 인덱스와 마지막 문장 인덱스를 컬럼으로 두어, 위치 알림으로 받은 문장 인덱스가 그 챕터 안에 있는지 확인합니다. 그리고 장면은 시작 문장 인덱스와 끝 문장 인덱스로 범위를 표현합니다.
+- **책 영역**에서는 책 한 권이 여러 버전을 가질 수 있고, 챕터와 장면은 특정 버전에 속합니다. `books`의 제목, 저자, 언어는 가장 최근에 적재한 묶음의 값이며, 같은 책을 다시 올리면 덮어씁니다. 버전의 번호는 책 안에서 겹치지 않고(`UNIQUE (book_id, version_no)`), 독자에게 보이는 버전은 책마다 하나뿐입니다(`is_current`가 `true`인 행에 건 `book_id`의 부분 유니크 인덱스). 장면의 `external_id`는 묶음 안에서 장면과 벡터를 잇는 ID이며 한 버전 안에서만 겹치지 않습니다(`UNIQUE (book_version_id, external_id)`). 그래서 같은 장면이라도 버전이 다르면 `scenes`의 다른 행입니다. 위치 알림이 문장 인덱스로 장면을 찾을 수 있도록 `scenes(book_version_id, start_sentence_idx)`에 인덱스를 둡니다. 이 영역의 컬럼은 `books.author`와 평가 라벨 네 컬럼을 빼면 모두 `NOT NULL`입니다. 챕터의 본문은 문단과 문장으로 묶은 JSON 하나로 `content`에 저장하며, 그 모양은 [API.md 4.6절](API.md#46-챕터-본문) 응답의 `paragraphs`와 같습니다. 따라서 문장 인덱스는 `content` 안에 들어 있고, 문장마다 행을 따로 두지 않습니다. 그 대신 챕터의 첫 문장 인덱스와 마지막 문장 인덱스를 컬럼으로 두어, 위치 알림으로 받은 문장 인덱스가 그 챕터 안에 있는지 확인합니다. 그리고 장면은 시작 문장 인덱스와 끝 문장 인덱스로 범위를 표현합니다.
+
+  책 영역 안의 외래 키는 모두 `ON DELETE CASCADE`입니다. 그래서 `books`의 행 하나를 지우면 그 책의 버전, 챕터, 장면, 장면 벡터가 함께 지워집니다. 운영 중에 책을 지우는 기능은 없으며, 이 규칙은 예시 묶음의 책을 SQL 한 줄로 지우기 위한 것입니다([DECISIONS.md](DECISIONS.md)의 D-58). 제약을 이렇게 정한 이유는 [ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)에 있습니다.
 - **평가 라벨**은 장면과 구간에 같은 네 컬럼(`valence`, `arousal`, `tags`, `gems`)으로 붙습니다. 네 컬럼은 모두 비어 있을 수 있습니다. 묶음이 라벨을 담지 않아도 되기 때문입니다. 선곡에는 쓰지 않고, 평가 자료를 내보낼 때 선곡 기록과 함께 내보냅니다. 값의 규칙은 [AI_CONTRACT.md 2절](AI_CONTRACT.md#라벨에-대한-규칙)에, 이렇게 정한 이유는 [ADR-041](ADR.md#adr-041-평가-라벨을-선택으로-받는다)에 있습니다.
 - **직접 언급된 곡**은 장면의 `mentioned_tracks`에 제목과 아티스트의 목록으로 담습니다. 언급된 곡이 없는 장면은 빈 목록입니다. 장면은 음악 영역의 곡을 가리키지 않으므로, 책 묶음과 음악 묶음은 어느 쪽을 먼저 올려도 됩니다.
 - **음악 영역**에서는 곡이 여러 구간으로 나뉘고, 벡터는 구간마다 붙습니다. 곡과 구간의 ID는 AI 레포가 붙인 것을 그대로 씁니다. 그리고 구간의 `is_active`는 검색 대상인지를 뜻하며, 곡과 구간은 지우지 않습니다(5절).
-- **임베딩 영역**에서는 장면의 벡터와 구간의 벡터가 각각 "어떤 모델이 만들었는지"를 함께 저장합니다. `embedding_models`는 백엔드가 받는 임베딩 모델의 허용 목록이며, 묶음은 이 테이블에 있는 모델의 벡터만 담을 수 있습니다(7절). 이 구조 덕분에 같은 장면에 대해 MuQ-MuLan의 벡터와 LAION-CLAP의 벡터를 나란히 가질 수 있습니다.
+- **임베딩 영역**에서는 장면의 벡터와 구간의 벡터가 각각 "어떤 모델이 만들었는지"를 함께 저장합니다. `embedding_models`는 백엔드가 받는 임베딩 모델의 허용 목록이며, 묶음은 이 테이블에 있는 모델의 벡터만 담을 수 있습니다(7절). 이 구조 덕분에 같은 장면에 대해 MuQ-MuLan의 벡터와 LAION-CLAP의 벡터를 나란히 가질 수 있습니다. 모델의 이름은 겹치지 않습니다(`UNIQUE (name)`). 벡터에서 모델로 가는 외래 키에는 `ON DELETE CASCADE`를 걸지 않으므로, 벡터가 남아 있는 모델은 지워지지 않습니다. 벡터는 길이가 1이 되도록 정규화한 값으로 저장합니다(5절).
 - **읽기 상태**는 `reading_progress`가 사용자와 책의 쌍마다 한 줄씩 담습니다. 여기에는 마지막으로 읽은 위치가 들어가며, 위치 알림을 받을 때마다 갱신합니다.
 - **기록 영역**에서는 `recommendations`가 평가의 중심입니다. 한 행이 후보 하나이며, 누구에게, 어느 장면 때문에, 어떤 모델로, 어떤 이유로, 목록의 몇 번째 후보로 이 구간이 올랐는지를 남깁니다. 위치 알림 응답 하나에 담긴 후보들은 같은 `candidate_list_id`로 묶이므로, 나중에 "그때 어떤 후보들이 함께 나왔는지"를 되짚어 볼 수 있습니다. 후보 가운데 실제로 재생된 것은 `playback_events`의 `started`로 압니다. 또한 3절에서 설명한 `keep` 판단도 이 기록의 `scene_id`를 읽어서 합니다. 한편 `segment_blocks`는 사용자가 싫어요를 누른 구간을, `track_likes`는 사용자가 좋아요를 누른 곡을 담습니다. 싫어요는 구간에, 좋아요는 곡에 답니다([ADR-022](ADR.md#adr-022-싫어요는-구간-단위로-기록한다)).
 
@@ -482,6 +489,7 @@ BE/
 | 데이터베이스와 벡터 검색       | PostgreSQL, pgvector                  | [ADR-002](ADR.md#adr-002-데이터베이스와-벡터-검색)                        |
 | 데이터베이스 접근과 구조 변경 관리 | SQLAlchemy(비동기), Alembic              | [ADR-009](ADR.md#adr-009-데이터베이스-접근-도구와-개발-도구)                  |
 | 통합 테스트용 데이터베이스      | testcontainers                        | [ADR-011](ADR.md#adr-011-통합-테스트용-데이터베이스)                       |
+| 묶음의 벡터 파일(Parquet) 읽기 | pyarrow                               | [ADR-046](ADR.md#adr-046-parquet를-읽는-도구)                       |
 | 로그인                 | Google OAuth 2.0(httpx로 직접 통신), 서버에 저장하는 로그인 상태와 쿠키 | [ADR-006](ADR.md#adr-006-로그인과-접근-제한), [ADR-028](ADR.md#adr-028-google과-통신하는-방법) |
 | 패키지 관리와 코드 품질       | uv, ruff, pyright, pytest, actionlint | [ADR-009](ADR.md#adr-009-데이터베이스-접근-도구와-개발-도구)                  |
 | 배포                  | Docker 컨테이너                           | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md)          |
