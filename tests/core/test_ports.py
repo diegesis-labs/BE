@@ -16,9 +16,10 @@ from typing import cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.bundle import ZipBundleReader
 from app.auth.repository import AuthRepository
 from app.books.repository import BooksRepository, get_books_repository
-from app.core.ports import AuthStore, BookStore, LoginLookup
+from app.core.ports import AuthStore, BookStore, BundleReader, LoginLookup
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -135,3 +136,13 @@ def test_books_repository_satisfies_book_store_port() -> None:
 
     assert isinstance(store, BooksRepository)
     assert isinstance(from_dependency, BooksRepository)
+
+
+def test_zip_bundle_reader_satisfies_bundle_reader_port() -> None:
+    """ZipBundleReader는 묶음 적재 service의 BundleReader를 만족한다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름이나 시그니처가 어긋나면 검사가 실패한다.
+    """
+    reader: BundleReader = ZipBundleReader(max_uncompressed_bytes=1)
+
+    assert isinstance(reader, ZipBundleReader)

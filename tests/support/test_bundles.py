@@ -10,12 +10,17 @@
 """
 
 import asyncio
+import io
+import json
 import math
 import threading
+import zipfile
 from array import array
 from collections.abc import Callable, Iterable
 from typing import Any, cast
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from app.core.ports import (
@@ -36,6 +41,7 @@ from tests.support.bundles import (
     normal_book_to_store,
     normal_bundle,
     to_read_bundle,
+    to_zip_bytes,
     unit_vector,
 )
 
@@ -382,6 +388,130 @@ def test_to_read_bundle_is_a_snapshot_not_affected_by_later_changes_to_the_draft
     draft.vectors[MUQ_FILE][0][1][0] = 2.0
 
     assert read == to_read_bundle(normal_bundle())
+
+
+# --- to_zip_bytes: zip 파일의 바이트 ---------------------------------------------
+#
+# 어댑터의 테스트가 이 zip을 읽어 "넣은 값 그대로 읽힌다"를 확인한다. 그래서 여기서는 어댑터를 쓰지
+# 않고 zipfile, json, pyarrow로 직접 열어 본다.
+
+
+def zip_entries(data: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return {info.filename: archive.read(info) for info in archive.infolist()}
+
+
+def jsonl_values(content: bytes) -> list[Any]:
+    text = content.decode("utf-8")
+    assert text.endswith("\n")
+    return [json.loads(line) for line in text.split("\n")[:-1]]
+
+
+def parquet_table(content: bytes) -> pa.Table:
+    return pq.read_table(pa.BufferReader(content))
+
+
+def test_to_zip_bytes_puts_manifest_jsonl_and_parquet_files_at_the_top() -> None:
+    draft = normal_bundle()
+
+    entries = zip_entries(to_zip_bytes(draft))
+
+    assert list(entries) == ["manifest.json", "sentences.jsonl", "scenes.jsonl", MUQ_FILE]
+    assert json.loads(entries["manifest.json"].decode("utf-8")) == draft.manifest
+    assert jsonl_values(entries["sentences.jsonl"]) == draft.sentences
+    assert jsonl_values(entries["scenes.jsonl"]) == draft.scenes
+    # 한 줄에 JSON 하나다. 한글은 UTF-8 그대로 담는다.
+    sentence_lines = entries["sentences.jsonl"].decode("utf-8").split("\n")
+    assert len(sentence_lines) == 11
+    assert sentence_lines[0].startswith('{"idx": 0')
+    assert "기차가" in sentence_lines[0]
+
+
+def test_to_zip_bytes_writes_vectors_as_string_ids_and_float32_lists_by_default() -> None:
+    draft = normal_bundle()
+
+    table = parquet_table(zip_entries(to_zip_bytes(draft))[MUQ_FILE])
+
+    assert table.column_names == ["id", "embedding"]
+    assert table.schema.field("id").type == pa.string()
+    assert table.schema.field("embedding").type == pa.list_(pa.float32())
+    assert table.column("id").to_pylist() == ["s1", "s2", "s3"]
+    assert table.column("embedding").to_pylist() == [v for _, v in draft.vectors[MUQ_FILE]]
+
+
+def test_to_zip_bytes_writes_float64_lists_when_asked() -> None:
+    draft = normal_bundle()
+
+    table = parquet_table(zip_entries(to_zip_bytes(draft, float_type="float64"))[MUQ_FILE])
+
+    assert table.schema.field("embedding").type == pa.list_(pa.float64())
+    assert table.column("embedding").to_pylist() == [v for _, v in draft.vectors[MUQ_FILE]]
+
+
+def test_to_zip_bytes_compresses_entries() -> None:
+    """푼 크기와 압축된 크기가 달라야, 압축된 크기로 판정하는 틀린 어댑터를 TC-3.2.3이 걸러 낸다."""
+    data = to_zip_bytes(normal_bundle(), extra={"zeros.bin": b"\0" * 100_000})
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        infos = archive.infolist()
+    assert all(info.compress_type == zipfile.ZIP_DEFLATED for info in infos)
+    zeros = next(info for info in infos if info.filename == "zeros.bin")
+    assert zeros.file_size == 100_000
+    assert zeros.compress_size < 1_000
+
+
+def test_to_zip_bytes_names_files_as_written_in_manifest() -> None:
+    draft = normal_bundle()
+    draft.manifest["files"]["sentences"] = "lines.jsonl"
+    draft.manifest["files"]["scenes"] = "장면.jsonl"
+    draft.vectors = {"vectors.bin": draft.vectors[MUQ_FILE]}
+
+    entries = zip_entries(to_zip_bytes(draft))
+
+    assert list(entries) == ["manifest.json", "lines.jsonl", "장면.jsonl", "vectors.bin"]
+
+
+def test_to_zip_bytes_replaces_or_removes_entries_with_overrides() -> None:
+    entries = zip_entries(
+        to_zip_bytes(normal_bundle(), overrides={"scenes.jsonl": None, MUQ_FILE: b"\x00\xff"})
+    )
+
+    assert list(entries) == ["manifest.json", "sentences.jsonl", MUQ_FILE]
+    assert entries[MUQ_FILE] == b"\x00\xff"
+
+
+def test_to_zip_bytes_adds_entries_with_extra_under_names_as_given() -> None:
+    extra = {"../evil.txt": b"a", "/tmp/evil.txt": b"b", "bundle/manifest.json": b"{}"}
+
+    entries = zip_entries(to_zip_bytes(normal_bundle(), extra=extra))
+
+    assert list(entries)[:4] == ["manifest.json", "sentences.jsonl", "scenes.jsonl", MUQ_FILE]
+    assert {name: entries[name] for name in list(entries)[4:]} == extra
+
+
+def test_to_zip_bytes_refuses_overrides_of_absent_entries_and_extra_of_present_ones() -> None:
+    """이름을 잘못 적은 바꿔 끼우기가 아무 일도 하지 않은 채 지나가지 않는다."""
+    with pytest.raises(KeyError):
+        to_zip_bytes(normal_bundle(), overrides={"scene.jsonl": None})
+    with pytest.raises(ValueError):
+        to_zip_bytes(normal_bundle(), extra={"scenes.jsonl": b""})
+
+
+def test_to_zip_bytes_refuses_nan_in_json_files() -> None:
+    """JSON에는 NaN이 없다. 도우미가 JSON이 아닌 글자를 몰래 쓰지 않는다."""
+    draft = normal_bundle()
+    draft.scenes[0]["valence"] = math.nan
+
+    with pytest.raises(ValueError):
+        to_zip_bytes(draft)
+
+
+def test_to_zip_bytes_does_not_change_the_draft() -> None:
+    draft = normal_bundle()
+
+    to_zip_bytes(draft, overrides={"scenes.jsonl": None}, extra={"x.txt": b"x"})
+
+    assert draft == normal_bundle()
 
 
 # --- FakeBundleReader ----------------------------------------------------------

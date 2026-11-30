@@ -196,13 +196,11 @@ def test_app_file_scan_finds_imports() -> None:
 
 
 def test_only_bundle_adapter_imports_pyarrow() -> None:
-    """TC-3.2.11: `app/` 안에서 pyarrow를 import하는 파일은 묶음을 읽는 어댑터뿐이다.
+    """TC-3.2.11: `app/` 안에서 pyarrow를 import하는 파일은 묶음을 읽는 어댑터 하나뿐이다.
 
-    그 어댑터는 뒤의 step에서 만들므로, 지금은 부분집합으로 확인한다.
+    부분집합이 아니라 같음으로 확인한다. 어댑터가 pyarrow를 쓰지 않게 바뀌면 이 목록도 고쳐야 한다.
     """
-    importers = app_files_importing("pyarrow")
-
-    assert importers <= PYARROW_IMPORTERS, importers - PYARROW_IMPORTERS
+    assert app_files_importing("pyarrow") == PYARROW_IMPORTERS
 
 
 def test_pandas_and_numpy_are_not_direct_dependencies() -> None:
