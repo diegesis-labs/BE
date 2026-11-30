@@ -21,7 +21,7 @@ description: 백엔드를 어디에 어떻게 배포할지에 관해 이미 정�
 | 데이터베이스 | Neon의 무료 등급이며, 리전은 싱가포르(`aws-ap-southeast-1`)이고 PostgreSQL은 로컬과 같은 버전입니다. 연결 풀러를 거치지 않고 직접 연결합니다. 자세한 내용은 [3.2절](#32-postgresql을-어디에-둘-것인가)에 있습니다. |
 | 운영의 설정값 | 레포 최상위의 `.env.prod`가 원본이며, `scripts/prod_env.py`가 Secret Manager에 올려 Cloud Run의 서비스와 마이그레이션 Job에 겁니다. 자세한 내용은 [3.6절](#36-비밀값-관리)에 있습니다. |
 | 자동 배포 | 코드가 `main` 브랜치에 합쳐지면 CI가 컨테이너 이미지를 만들어 Docker Hub에 올리고, `deploy` job이 마이그레이션 Job을 실행한 뒤 서비스의 이미지를 바꿉니다. 자세한 내용은 [3.7절](#37-자동-배포)에 있습니다. |
-| 컨테이너 이미지의 보관 | 만든 이미지는 Docker Hub의 공개 저장소에 저장하며, `linux/amd64` 이미지만 올립니다([ADR-014](ADR.md#adr-014-ci-검사와-컨테이너-이미지)). |
+| 컨테이너 이미지의 보관 | 만든 이미지는 Docker Hub의 공개 저장소에 저장하며, `linux/amd64` 이미지만 올립니다([ADR-014](ADR.md#adr-014-ci-검사와-컨테이너-이미지)). Cloud Run은 이 이미지를 Artifact Registry의 원격 저장소 `dockerhub`로 받습니다([3.7절](#37-자동-배포)). |
 | 같은 도메인 조건을 맞추는 방식 | 프론트엔드의 호스팅이 `/api`로 시작하는 요청을 백엔드로 넘겨줍니다. 자세한 내용은 [2.1절](#21-주소-하나를-함께-쓰는-구성)에 있습니다. |
 | 도메인 | Cloudflare에서 삽니다. |
 | 음원 저장소 | Cloudflare R2를 씁니다. 저장소는 비공개로 두고, 백엔드가 발급한 서명된 주소로만 음원을 받을 수 있게 합니다. |
@@ -62,7 +62,7 @@ flowchart LR
 
 ### 3.1 백엔드를 GCP의 어느 서비스에 올릴 것인가
 
-백엔드는 Cloud Run에 올립니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)). 서비스는 GCP 프로젝트 `diegesis-front`의 `diegesis-be`이고, 리전은 데이터베이스와 같은 지역인 asia-southeast1(싱가포르)입니다. 서비스는 Docker Hub의 이미지를 언제나 `sha-<커밋>` 태그로 직접 받습니다(3.7절). 그리고 프론트엔드의 호스팅이 `/api` 요청을 이 서비스로 넘기므로(2.1절), 서비스는 인증 없이 부를 수 있게 둡니다. 서버는 런타임 서비스 계정 `be-run`으로 돌며, 서비스 계정, 포트, 인스턴스 수 같은 서비스의 설정은 `scripts/prod_env.py` 한 곳에서 정합니다.
+백엔드는 Cloud Run에 올립니다([ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리)). 서비스는 GCP 프로젝트 `diegesis-front`의 `diegesis-be`이고, 리전은 데이터베이스와 같은 지역인 asia-southeast1(싱가포르)입니다. 서비스는 Docker Hub의 이미지를 Artifact Registry의 원격 저장소로, 언제나 `sha-<커밋>` 태그로 받습니다(3.7절). 그리고 프론트엔드의 호스팅이 `/api` 요청을 이 서비스로 넘기므로(2.1절), 서비스는 인증 없이 부를 수 있게 둡니다. 서버는 런타임 서비스 계정 `be-run`으로 돌며, 서비스 계정, 포트, 인스턴스 수 같은 서비스의 설정은 `scripts/prod_env.py` 한 곳에서 정합니다.
 
 남은 고려사항은 아래와 같습니다. 구체적인 숫자는 자주 바뀌므로, 확인하는 시점에 GCP의 공식 안내를 직접 봅니다.
 
@@ -134,7 +134,8 @@ flowchart LR
   M["main에 합쳐짐"] --> C2["검사와<br/>compose 스모크"]
   C2 --> B2["linux/amd64<br/>이미지 빌드"]
   B2 --> HUB[("Docker Hub<br/>공개 저장소")]
-  HUB --> W
+  HUB --> AR[("Artifact Registry<br/>원격 저장소 dockerhub")]
+  AR --> W
   subgraph DEP["deploy job"]
     W["Workload Identity<br/>Federation으로<br/>인증"] --> J["마이그레이션 Job을<br/>sha-커밋 이미지로 실행"]
     J -- "성공" --> S["서비스의 이미지를<br/>sha-커밋으로 바꿈"]
@@ -149,6 +150,7 @@ flowchart LR
   2. 마이그레이션 Job `diegesis-be-migrate`의 이미지를 바꾸고 실행해서 끝나기를 기다립니다. Job은 `alembic upgrade head`를 실행합니다.
   3. 마이그레이션이 실패하면 서비스를 바꾸지 않고 실패로 끝납니다.
   4. 다시 최신인지, 그리고 마이그레이션 실행이 그 digest의 이미지로 돌았는지 확인한 뒤 서비스의 이미지를 바꿉니다. 그다음 `/api/health`의 응답, 서비스가 쓰는 이미지, 트래픽을 모두 받는 리비전이 그 digest의 이미지로 도는지를 확인합니다.
+- Cloud Run은 이미지를 Docker Hub에서 직접 받지 않고, GCP 프로젝트 `diegesis-front`의 asia-southeast1에 둔 Artifact Registry의 원격 저장소 `dockerhub`로 받습니다. 이 저장소는 Docker Hub를 upstream으로 두며, 처음 요청받은 태그를 Docker Hub에서 받아 옵니다. 그래서 반영하는 이미지의 이름은 `asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/<이름>/<저장소>:sha-<커밋>`입니다([ADR-040](ADR.md#adr-040-cloud-run이-이미지를-받는-곳)).
 - CI는 서비스와 Job의 이미지만 바꿉니다. 시크릿의 참조, 서비스 계정, 인스턴스 수 같은 설정은 `scripts/prod_env.py`에서만 바꿉니다(3.6절).
 - PR을 합치는 관문은 `main`의 ruleset입니다. PR을 거쳐야만 합칠 수 있고, CI의 검사가 통과해야 합니다(D-38).
 
@@ -156,7 +158,7 @@ flowchart LR
 
 - **`sha-<커밋>` 태그로 반영합니다.** `latest`는 쓰지 않습니다. `main`에 거의 동시에 두 번 합쳐지면 두 CI 실행이 서로를 기다리지 않으므로, `latest`가 더 오래된 커밋의 이미지를 가리킬 수 있기 때문입니다.
 - **마이그레이션은 서비스보다 먼저, 서비스와 같은 이미지의 Cloud Run Job으로 실행합니다.** 실패하면 서비스의 이미지를 바꾸지 않습니다. 새 코드가 옛 스키마 위에서 돌면 안 되기 때문입니다. 로컬에서 일회성 서비스 `migrate`로 실행하는 것과 같은 방식입니다([ADR-015](ADR.md#adr-015-로컬-실행-구성과-헬스체크)).
-- **실제로 돈 이미지는 digest로 확인합니다.** Cloud Run은 서비스와 Job의 정의에는 넘긴 태그를 그대로 두지만, Job의 실행과 리비전에는 `mirror.gcr.io/<이름>/<저장소>@sha256:…`(linux/amd64 이미지의 digest)를 기록합니다. 그래서 반영 스크립트는 그 기록을 Docker Hub에서 읽은 digest와 대조합니다. Docker Hub는 공개 저장소라 익명으로 읽습니다([ADR-038](ADR.md#adr-038-반영한-이미지를-digest로-확인하는-방법)).
+- **실제로 돈 이미지는 digest로 확인합니다.** Cloud Run은 서비스와 Job의 정의에는 넘긴 태그를 그대로 두지만, Job의 실행과 리비전에는 `asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/<이름>/<저장소>@sha256:…`(linux/amd64 이미지의 digest)를 기록합니다. 그래서 반영 스크립트는 그 기록을 Docker Hub에서 읽은 digest와 대조합니다. Docker Hub는 공개 저장소라 익명으로 읽습니다([ADR-038](ADR.md#adr-038-반영한-이미지를-digest로-확인하는-방법), [ADR-040](ADR.md#adr-040-cloud-run이-이미지를-받는-곳)).
 - **데이터베이스까지 확인하는 준비 상태 엔드포인트는 만들지 않습니다.** Cloud Run은 준비 상태 확인을 요구하지 않습니다. 서버가 데이터베이스에 연결되는지는 같은 이미지로 실행한 마이그레이션이 확인하고, 반영한 뒤에는 `/api/health`가 `{"status":"ok"}`를 답하는지를 확인합니다([ADR-015](ADR.md#adr-015-로컬-실행-구성과-헬스체크)).
 - **배포용 서비스 계정 `be-deploy`는 백엔드의 서비스와 Job에만 Cloud Run 권한을 가집니다.** `roles/run.developer`를 프로젝트가 아니라 서비스 `diegesis-be`와 Job `diegesis-be-migrate`에 줍니다. `diegesis-front`는 프론트엔드와 함께 쓰는 프로젝트이기 때문입니다. 그 밖에는 두 리소스를 `be-run`으로 돌리는 권한만 가집니다([ADR-037](ADR.md#adr-037-처음-배포의-순서와-운영-자격-증명의-범위)).
 - **처음 배포에서도 마이그레이션이 먼저입니다.** 서비스가 없으면 `scripts/prod_env.py`가 마이그레이션 Job을 실행해 성공한 뒤에 서비스를 만듭니다(ADR-037).
@@ -185,7 +187,7 @@ GCP의 무료 크레딧으로 비용을 감당한다면 아래 내용을 추가�
 
 - 신규 계정에 주는 무료 크레딧의 금액과 사용 기한을 확인해야 합니다.
 - 크레딧과 무관하게 계속 무료인 범위가 무엇인지, 그리고 그 범위가 우리가 쓰는 리전(백엔드의 asia-southeast1, 프론트엔드의 asia-northeast3)에서도 적용되는지 확인해야 합니다.
-- 계정이나 프로젝트를 옮길 일이 생기면 운영 환경을 다시 세웁니다. 이때 다시 만들어야 하는 것은 Cloud Run의 서비스와 Job, Secret Manager의 값(`.env.prod`에서 다시 반영합니다), 서비스 계정과 Workload Identity Federation, GitHub의 variables, 도메인 연결, Google 로그인 설정입니다. 컨테이너 이미지(Docker Hub), 데이터베이스(Neon), 음원 파일(Cloudflare R2)은 GCP 밖에 있으므로 옮기지 않아도 됩니다.
+- 계정이나 프로젝트를 옮길 일이 생기면 운영 환경을 다시 세웁니다. 이때 다시 만들어야 하는 것은 Cloud Run의 서비스와 Job, Secret Manager의 값(`.env.prod`에서 다시 반영합니다), Artifact Registry의 원격 저장소 `dockerhub`, 서비스 계정과 Workload Identity Federation, GitHub의 variables, 도메인 연결, Google 로그인 설정입니다. 컨테이너 이미지(Docker Hub), 데이터베이스(Neon), 음원 파일(Cloudflare R2)은 GCP 밖에 있으므로 옮기지 않아도 됩니다.
 - 실사용 테스트 기간(2026년 12월 21일부터 27일까지) 도중에 계정을 옮기는 일이 생기지 않도록 크레딧의 기한을 일정과 맞춰야 합니다.
 
 ## 4. 결정에 필요한 정보와 그 정보를 가진 사람
