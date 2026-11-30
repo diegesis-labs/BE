@@ -985,25 +985,46 @@ def test_errors_beyond_a_common_cap_are_all_returned() -> None:
 
 
 class CountingName(str):
-    """견줄 때마다 수를 세는 이름. 모델과 파일의 이름이 늘 때 검증이 몇 번 견주는지 본다."""
+    """다룰 때마다 수를 세는 이름. 모델과 파일의 이름이 늘 때 검증이 몇 번 다루는지 본다.
+
+    comparisons는 `==`만 센다. uses는 `==`에 더해 해시, `in`, 글자 꺼내기, str(), 모든 속성 접근을
+    센다(3차 리뷰 TST-1). 조회마다 집합을 새로 만들면 `==` 없이 해시만 n²번 부르기 때문이다.
+    """
 
     comparisons = 0
+    uses = 0
 
     def __eq__(self, other: object) -> bool:
         CountingName.comparisons += 1
+        CountingName.uses += 1
         return str.__eq__(self, other)
 
-    __hash__ = str.__hash__
+    def __hash__(self) -> int:
+        CountingName.uses += 1
+        return str.__hash__(self)
+
+    def __contains__(self, key: object) -> bool:
+        CountingName.uses += 1
+        return str.__contains__(self, str(key))
+
+    def __getitem__(self, key: Any) -> str:
+        CountingName.uses += 1
+        return str.__getitem__(self, key)
+
+    def __str__(self) -> str:
+        CountingName.uses += 1
+        return str.__str__(self)
+
+    def __getattribute__(self, name: str) -> Any:
+        CountingName.uses += 1
+        return super().__getattribute__(name)
 
 
-def test_many_model_names_are_checked_without_comparing_every_pair() -> None:
-    """모델과 벡터 파일의 이름이 늘어도 견주는 횟수가 이름 수의 제곱으로 늘지 않는다.
+def unregistered_models_bundle(count: int) -> ReadBundle:
+    """등록되지 않은 모델 count개가 저마다 읽지 못한 벡터 파일을 가리키는 묶음.
 
-    2차 리뷰 SEC-1. 등록되지 않은 모델 n개가 저마다 읽지 못한 벡터 파일을 가리킨다. 이름을
-    목록에서 `in`으로 찾거나, 읽지 못한 파일마다 읽기 오류 전체를 훑으면 n²/2번씩 견준다. 그러면
-    수백 KB의 묶음 하나로 검증 스레드를 수십 초 붙잡을 수 있다.
+    모델과 벡터 파일의 이름은 세는 이름(CountingName)이다.
     """
-    count = 1000
     names = [CountingName(f"model-{n}") for n in range(count)]
     draft = normal_bundle()
     draft.manifest["embedding_models"] = [{"name": name, "dim": 512} for name in names]
@@ -1014,7 +1035,29 @@ def test_many_model_names_are_checked_without_comparing_every_pair() -> None:
         BundleError(file=CountingName(f"vectors-{n}.parquet"), reason=UNREAD_FILE)
         for n in range(count)
     ]
-    bundle = to_read_bundle(draft, errors=read_errors)
+    return to_read_bundle(draft, errors=read_errors)
+
+
+def unregistered_models_uses(count: int) -> int:
+    """unregistered_models_bundle(count)을 검증하며 이름을 다룬 횟수."""
+    bundle = unregistered_models_bundle(count)
+    CountingName.uses = 0
+    result = validate(bundle)
+    assert error_keys(result) == [(MANIFEST, None)] * count
+    return CountingName.uses
+
+
+def test_many_model_names_are_checked_without_comparing_every_pair() -> None:
+    """모델과 벡터 파일의 이름이 늘어도 견주는 횟수가 이름 수의 제곱으로 늘지 않는다.
+
+    2차 리뷰 SEC-1. 등록되지 않은 모델 n개가 저마다 읽지 못한 벡터 파일을 가리킨다. 이름을
+    목록에서 `in`으로 찾거나, 읽지 못한 파일마다 읽기 오류 전체를 훑으면 n²/2번씩 견준다. 그러면
+    수백 KB의 묶음 하나로 검증 스레드를 수십 초 붙잡을 수 있다. 찾을 때마다 집합을 새로 만들어도
+    n²번 해시한다(3차 리뷰 TST-1). 그래서 다룬 횟수를 이름 수가 4배인 경우와도 견준다. 비례하면
+    4배이고 제곱이면 16배다.
+    """
+    count = 1000
+    bundle = unregistered_models_bundle(count)
     CountingName.comparisons = 0
 
     result = validate(bundle)
@@ -1022,6 +1065,8 @@ def test_many_model_names_are_checked_without_comparing_every_pair() -> None:
     # 전제: 이름마다 등록되지 않은 모델의 오류가 하나씩이고, 읽지 못한 파일의 오류를 더하지 않는다.
     assert error_keys(result) == [(MANIFEST, None)] * count
     assert CountingName.comparisons < 5 * count
+    small, large = unregistered_models_uses(count // 4), unregistered_models_uses(count)
+    assert large < 6 * small
 
 
 # --- 저장할 수 없는 글자 (1차 리뷰 COR-1) ------------------------------------------------

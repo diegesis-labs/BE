@@ -1033,15 +1033,47 @@ def test_name_missing_as_both_a_jsonl_and_a_vector_file_is_reported_once() -> No
 
 
 class CountingName(str):
-    """견줄 때마다 수를 세는 파일 이름. 이름을 겹치지 않게 모으는 데 몇 번 견주는지 본다."""
+    """다룰 때마다 수를 세는 파일 이름. 이름을 겹치지 않게 모으는 데 몇 번 다루는지 본다.
+
+    comparisons는 `==`만 센다. uses는 `==`에 더해 해시, `in`, 글자 꺼내기, str(), 모든 속성 접근을
+    센다(3차 리뷰 TST-1). 조회마다 집합을 새로 만들면 `==` 없이 해시만 n²번 부르기 때문이다.
+    """
 
     comparisons = 0
+    uses = 0
 
     def __eq__(self, other: object) -> bool:
         CountingName.comparisons += 1
+        CountingName.uses += 1
         return str.__eq__(self, other)
 
-    __hash__ = str.__hash__
+    def __hash__(self) -> int:
+        CountingName.uses += 1
+        return str.__hash__(self)
+
+    def __contains__(self, key: object) -> bool:
+        CountingName.uses += 1
+        return str.__contains__(self, cast(str, key))
+
+    def __getitem__(self, key: Any) -> str:
+        CountingName.uses += 1
+        return str.__getitem__(self, key)
+
+    def __str__(self) -> str:
+        CountingName.uses += 1
+        return str.__str__(self)
+
+    def __getattribute__(self, name: str) -> Any:
+        CountingName.uses += 1
+        return super().__getattribute__(name)
+
+
+def unique_names_uses(count: int) -> int:
+    """이름 count개(와 겹친 이름 하나, 문자열이 아닌 값 둘)를 모으며 이름을 다룬 횟수."""
+    names = [CountingName(f"vectors-{n}.parquet") for n in range(count)]
+    CountingName.uses = 0
+    assert _unique_names([*names, names[0], 7, None]) == names
+    return CountingName.uses
 
 
 def test_collecting_named_files_does_not_compare_every_pair_of_names() -> None:
@@ -1050,7 +1082,9 @@ def test_collecting_named_files_does_not_compare_every_pair_of_names() -> None:
     1차 리뷰 SEC-4.
 
     이름을 목록에 모으며 `in`으로 겹침을 보면, 이름 n개에 n²/2번을 견준다. manifest.json 하나로
-    요청 스레드를 오래 붙잡을 수 있다.
+    요청 스레드를 오래 붙잡을 수 있다. `in set(found)`처럼 조회마다 집합을 새로 만들어도 n²/2번
+    해시한다(3차 리뷰 TST-1). 그래서 다룬 횟수를 이름 수가 4배인 경우와 견준다. 비례하면 4배이고
+    제곱이면 16배다.
     """
     names = [CountingName(f"vectors-{n}.parquet") for n in range(2000)]
     CountingName.comparisons = 0
@@ -1059,13 +1093,19 @@ def test_collecting_named_files_does_not_compare_every_pair_of_names() -> None:
 
     assert unique == names
     assert CountingName.comparisons < len(names)
+    small, large = unique_names_uses(500), unique_names_uses(2000)
+    assert large < 3 * 2000
+    assert large < 6 * small
 
 
 class CountingEntryName(str):
-    """zip 항목의 이름. 견주거나(`==`, `in`) 메서드를 부를 때마다 수를 센다.
+    """zip 항목의 이름. 견주거나(`==`, `in`) 해시하거나 글자를 꺼내거나 속성에 닿을 때마다 센다.
 
     없는 파일의 reason을 만들며 항목의 이름을 몇 번 다루는지 본다. 어떤 방식으로 견주든(rsplit,
-    endswith, in, ==) 세어지도록 메서드 호출을 모두 센다.
+    endswith, in, ==) 세어지도록 메서드 호출을 모두 센다. `__class__`처럼 `__`로 시작하는 속성도
+    센다. pathlib은 이름을 C에서 나누므로, PurePosixPath(이름)이 이름에 닿는 것은 `__class__`를
+    읽는 것 하나뿐이다(3차 리뷰 TST-1). 해시도 센다. 조회마다 집합을 새로 만드는 구현은 `==` 없이
+    해시만 부른다.
     """
 
     uses = 0
@@ -1074,28 +1114,30 @@ class CountingEntryName(str):
         CountingEntryName.uses += 1
         return str.__eq__(self, other)
 
-    __hash__ = str.__hash__
+    def __hash__(self) -> int:
+        CountingEntryName.uses += 1
+        return str.__hash__(self)
 
     def __contains__(self, key: object) -> bool:
         CountingEntryName.uses += 1
         return str.__contains__(self, cast(str, key))
 
+    def __getitem__(self, key: Any) -> str:
+        CountingEntryName.uses += 1
+        return str.__getitem__(self, key)
+
+    def __str__(self) -> str:
+        CountingEntryName.uses += 1
+        return str.__str__(self)
+
     def __getattribute__(self, name: str) -> Any:
-        if not name.startswith("__"):
-            CountingEntryName.uses += 1
+        CountingEntryName.uses += 1
         return super().__getattribute__(name)
 
 
-def test_missing_files_are_reported_without_scanning_every_entry_for_each(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """폴더 안의 항목 n개와 manifest.json에 적힌 없는 파일 n개를 읽어도, 항목의 이름을 다루는
-    횟수가 n의 제곱으로 늘지 않는다(2차 리뷰 TST-3, 1차 리뷰 SEC-4).
-
-    없는 파일마다 모든 항목을 훑어 폴더 안에 같은 이름이 있는지 찾으면 n²번 다룬다. 그러면 30MB의
-    묶음 하나로 요청 스레드를 수십 초 붙잡을 수 있다.
-    """
-    count = 500
+def missing_files_uses(count: int, monkeypatch: pytest.MonkeyPatch) -> int:
+    """폴더 안의 항목 count개와 manifest.json에 적힌 없는 파일 count개를 읽으며 항목의 이름을 다룬
+    횟수. 없는 파일마다 오류가 하나씩인지도 확인한다."""
     draft = normal_bundle()
     draft.manifest["files"]["embeddings"] = {
         f"model-{n}": f"missing-{n}.parquet" for n in range(count)
@@ -1109,15 +1151,39 @@ def test_missing_files_are_reported_without_scanning_every_entry_for_each(
             info.filename = CountingEntryName(info.filename)
         return infos
 
-    monkeypatch.setattr(zipfile.ZipFile, "infolist", counting_infolist)
-    CountingEntryName.uses = 0
+    with monkeypatch.context() as patch:
+        patch.setattr(zipfile.ZipFile, "infolist", counting_infolist)
+        CountingEntryName.uses = 0
+        bundle = read(data)
 
-    bundle = read(data)
-
-    # 전제: 없는 파일마다 오류가 하나씩이고, 세는 이름이 실제로 쓰였다.
     assert error_keys(bundle) == [(f"missing-{n}.parquet", None) for n in range(count)]
-    assert CountingEntryName.uses > 0
-    assert CountingEntryName.uses < 10 * count
+    return CountingEntryName.uses
+
+
+def test_missing_files_are_reported_without_scanning_every_entry_for_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """폴더 안의 항목 n개와 manifest.json에 적힌 없는 파일 n개를 읽어도, 항목의 이름을 다루는
+    횟수가 n의 제곱으로 늘지 않는다(2차 리뷰 TST-3, 1차 리뷰 SEC-4).
+
+    없는 파일마다 모든 항목을 훑어 폴더 안에 같은 이름이 있는지 찾으면 n²번 다룬다. 그러면 30MB의
+    묶음 하나로 요청 스레드를 수십 초 붙잡을 수 있다. 없는 파일마다 모든 항목을 pathlib으로 견주어도
+    같다(3차 리뷰 TST-1). 그래서 다룬 횟수를 항목과 없는 파일이 4배인 경우와도 견준다. 비례하면
+    4배이고 제곱이면 16배다.
+    """
+    count = 500
+
+    uses = missing_files_uses(count, monkeypatch)
+
+    # 전제: 세는 이름이 실제로 쓰였다. 없는 파일마다 오류가 하나씩인 것은 missing_files_uses가 본다.
+    assert uses > 0
+    assert uses < 10 * count
+    small, large = (
+        missing_files_uses(count // 2, monkeypatch),
+        missing_files_uses(2 * count, monkeypatch),
+    )
+    assert large < 10 * 2 * count
+    assert large < 6 * small
 
 
 # --- 생성 -----------------------------------------------------------------------

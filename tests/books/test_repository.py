@@ -533,7 +533,15 @@ async def test_labels_are_stored_as_32_bit_reals_even_when_they_round_to_zero(
     plain = normal_book_to_store()
     vanishing = replace(LABELED_SCENE, valence=5e-324, arousal=-1e-46)
     subnormal = replace(MENTIONING_SCENE, valence=1e-40, arousal=-3e-39)
-    book = replace(plain, scenes=(*plain.scenes, vanishing, subnormal))
+    # 3차 리뷰 TST-2. 32비트 실수가 0으로 떨어지는 경계는 2^-150(약 7.0065e-46)이다. 그보다 조금
+    # 작은 값은 0이 되고, 조금 큰 값은 가장 작은 subnormal(2^-149)이 된다. 경계에서 먼 값만 보면
+    # "절댓값이 3e-46 미만이면 0" 같은 임의의 문턱도 통과하고, 그 구현은 경계 바로 아래의 값을
+    # 여전히 500으로 만든다.
+    below_boundary = replace(LABELED_SCENE, external_id="s6", valence=7.0e-46, arousal=-7.0e-46)
+    above_boundary = replace(LABELED_SCENE, external_id="s7", valence=7.1e-46, arousal=-7.1e-46)
+    book = replace(
+        plain, scenes=(*plain.scenes, vanishing, subnormal, below_boundary, above_boundary)
+    )
 
     await save_and_commit(db_session_factory, book)
 
@@ -542,6 +550,12 @@ async def test_labels_are_stored_as_32_bit_reals_even_when_they_round_to_zero(
     assert (scenes["s4"].valence, scenes["s4"].arousal) == (0.0, 0.0)
     assert (scenes["s5"].valence, scenes["s5"].arousal) == tuple(float32([1e-40, -3e-39]))
     assert 0 not in (scenes["s5"].valence, scenes["s5"].arousal)
+    assert (scenes["s6"].valence, scenes["s6"].arousal) == (0.0, 0.0)
+    smallest_subnormal = 2.0**-149  # 1.401298464324817e-45
+    assert (scenes["s7"].valence, scenes["s7"].arousal) == (
+        smallest_subnormal,
+        -smallest_subnormal,
+    )
 
 
 # --- TC-3.1.12 -----------------------------------------------------------------------
