@@ -156,7 +156,7 @@ AUDIO_URL_TTL_SECONDS=3600
 
 ```dotenv
 # 서버
-FRONTEND_URL=https://localhost:5173
+FRONTEND_URL=<프론트엔드의 주소. INFRA.md 3.5절>
 LOG_LEVEL=INFO
 
 # 데이터베이스 (3.2절의 꼴)

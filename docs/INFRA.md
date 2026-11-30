@@ -17,7 +17,7 @@ description: 백엔드를 어디에 어떻게 배포할지에 관해 이미 정�
 | 로컬 개발 환경 | Docker Compose로 API 서버와 PostgreSQL을 함께 띄웁니다. 띄우는 방법은 [README](../README.md)에 있습니다. |
 | 로컬의 마이그레이션 | compose의 일회성 서비스 `migrate`가 실행하고, API 서버는 그 서비스가 성공한 뒤에 뜹니다([ADR-015](ADR.md#adr-015-로컬-실행-구성과-헬스체크)). |
 | 백엔드를 올린 곳 | GCP 프로젝트 `diegesis-front`의 Cloud Run 서비스 `diegesis-be`이며, 리전은 asia-southeast1(싱가포르)입니다. 자세한 내용은 [3.1절](#31-백엔드를-gcp의-어느-서비스에-올릴-것인가)에 있습니다. |
-| 프론트엔드를 올린 곳 | 같은 프로젝트의 Cloud Run이며, 리전은 asia-northeast3(서울)입니다. |
+| 프론트엔드를 올린 곳 | 같은 프로젝트의 Cloud Run 서비스 `diegesis-fe`이며, 리전은 asia-northeast3(서울)입니다. |
 | 데이터베이스 | Neon의 무료 등급이며, 리전은 싱가포르(`aws-ap-southeast-1`)이고 PostgreSQL은 로컬과 같은 버전입니다. 연결 풀러를 거치지 않고 직접 연결합니다. 자세한 내용은 [3.2절](#32-postgresql을-어디에-둘-것인가)에 있습니다. |
 | 운영의 설정값 | 레포 최상위의 `.env.prod`가 원본이며, `scripts/prod_env.py`가 Secret Manager에 올려 Cloud Run의 서비스와 마이그레이션 Job에 겁니다. 자세한 내용은 [3.6절](#36-비밀값-관리)에 있습니다. |
 | 자동 배포 | 코드가 `main` 브랜치에 합쳐지면 CI가 컨테이너 이미지를 만들어 Docker Hub에 올리고, `deploy` job이 마이그레이션 Job을 실행한 뒤 서비스의 이미지를 바꿉니다. 자세한 내용은 [3.7절](#37-자동-배포)에 있습니다. |
@@ -26,7 +26,7 @@ description: 백엔드를 어디에 어떻게 배포할지에 관해 이미 정�
 | 도메인 | Cloudflare에서 삽니다. |
 | 음원 저장소 | Cloudflare R2를 씁니다. 저장소는 비공개로 두고, 백엔드가 발급한 서명된 주소로만 음원을 받을 수 있게 합니다. |
 | 음원의 라이선스 | 현재는 퍼블릭 도메인이거나 저작권의 제약이 없는 음원만 씁니다. |
-| 로그인이 동작하는 곳 | 로컬과 운영에서 Google 로그인이 동작해야 합니다. 프론트엔드가 배포된 백엔드에 연결되기 전에는, 백엔드 담당자의 컴퓨터에 띄운 HTTPS 대역 서버를 운영의 백엔드 앞에 세워 운영의 로그인을 확인합니다([ADR-035](ADR.md#adr-035-운영-로그인-점검)). 확인하는 방법은 [phases/2-deploy/MANUAL.md](../phases/2-deploy/MANUAL.md)에 있습니다. |
+| 로그인이 동작하는 곳 | 로컬과 운영에서 Google 로그인이 동작해야 합니다. 운영에서는 프론트엔드의 주소에서 로그인하며, 그 주소와 돌아올 주소는 [3.5절](#35-google-로그인-설정)에 있습니다. |
 | 프로젝트의 성격 | 포트폴리오용이며 창업 계획은 없습니다. 따라서 비용을 거의 들이지 않는 것이 우선입니다. |
 
 ## 2. 반드시 충족해야 하는 조건
@@ -102,15 +102,15 @@ PostgreSQL은 Neon의 무료 등급에 둡니다([ADR-034](ADR.md#adr-034-배포
 
 ### 3.5 Google 로그인 설정
 
-- Google Cloud 콘솔에서 로그인용 OAuth 클라이언트(웹 애플리케이션)를 만듭니다. 클라이언트를 어느 계정으로 만들지는 팀장과 백엔드 담당자가 정합니다.
-- 로그인 뒤에 돌아올 주소로 아래 주소를 등록합니다. 백엔드는 설정값 `FRONTEND_URL` 뒤에 `/api/auth/google/callback`을 붙여 돌아올 주소를 만들기 때문입니다([ADR-025](ADR.md#adr-025-google-로그인-흐름의-세부)). 로컬에서는 프론트엔드의 개발 서버가 이 요청을 백엔드로 넘겨줍니다. 백엔드 담당자가 프론트엔드 없이 로그인을 점검할 때에는 대역 서버가 그 환경의 `FRONTEND_URL`에 떠서 이 일을 대신하므로, 주소를 더 등록하지 않습니다. 로컬 로그인 점검의 대역 서버는 `http://localhost:5173`에([ADR-026](ADR.md#adr-026-로컬에서-실제-google-로그인을-점검하는-방법)), 운영 로그인 점검의 대역 서버는 `https://localhost:5173`에 뜹니다([ADR-035](ADR.md#adr-035-운영-로그인-점검)).
+- 운영의 로그인용 OAuth 클라이언트(웹 애플리케이션)는 GCP 프로젝트 `diegesis-front`에 만든 것을 씁니다.
+- 로그인 뒤에 돌아올 주소로 아래 주소를 등록합니다. 백엔드는 설정값 `FRONTEND_URL` 뒤에 `/api/auth/google/callback`을 붙여 돌아올 주소를 만들기 때문입니다([ADR-025](ADR.md#adr-025-google-로그인-흐름의-세부)). 로컬에서는 프론트엔드의 개발 서버가, 운영에서는 프론트엔드의 Cloud Run 서비스 `diegesis-fe`가 이 요청을 백엔드로 넘겨줍니다. 백엔드 담당자가 프론트엔드 없이 로컬에서 로그인을 점검할 때에는 대역 서버가 `http://localhost:5173`에 떠서 이 일을 대신하므로, 주소를 더 등록하지 않습니다([ADR-026](ADR.md#adr-026-로컬에서-실제-google-로그인을-점검하는-방법)).
 
   | 환경 | 돌아올 주소 |
   | --- | --- |
   | 로컬 | `http://localhost:5173/api/auth/google/callback` |
-  | 운영 | `https://localhost:5173/api/auth/google/callback` |
+  | 운영 | `https://diegesis-fe-fcfmer236q-du.a.run.app/api/auth/google/callback` |
 
-- 운영의 `FRONTEND_URL`은 운영 로그인 점검에 맞춰 `https://localhost:5173`이며, 점검을 마친 뒤에도 프론트엔드가 배포된 백엔드에 연결될 때까지 이 값을 그대로 둡니다. 프론트엔드를 연결할 때 `.env.prod`의 `FRONTEND_URL`을 프론트엔드의 주소로 바꿔 반영하고(3.6절), 운영의 돌아올 주소도 그 주소 뒤에 `/api/auth/google/callback`을 붙인 것으로 등록합니다([ADR-035](ADR.md#adr-035-운영-로그인-점검)).
+- 운영의 `FRONTEND_URL`은 프론트엔드의 주소인 `https://diegesis-fe-fcfmer236q-du.a.run.app`입니다. 도메인을 연결하는 것처럼 프론트엔드의 주소가 바뀌면, `.env.prod`의 `FRONTEND_URL`을 새 주소로 바꿔 반영하고(3.6절) 돌아올 주소도 새 주소 뒤에 `/api/auth/google/callback`을 붙인 것으로 등록합니다.
 - 백엔드는 Google에 이름, 이메일, 프로필(`openid`, `email`, `profile`)만 요청합니다. 이 범위만 요청하면 사용자에게 테스트 중인 앱이라는 경고 화면이 보이지 않고, 동의가 7일 뒤에 만료되지도 않습니다.
 - 같은 이유로 동의 화면의 게시 상태("테스트"나 "프로덕션")는 누가 로그인할 수 있는지에 영향을 주지 않습니다. 이 범위만 요청하면 "테스트" 상태에서도 테스터 목록에 없는 사람이 로그인할 수 있기 때문입니다([Manage App Audience](https://support.google.com/cloud/answer/15549945?hl=en)). 그러므로 Google 콘솔에 테스터를 등록하지 않습니다([DECISIONS.md](DECISIONS.md)의 D-55).
 - 서비스를 쓸 수 있는 사람을 정하는 것은 백엔드의 허용 목록뿐입니다. 테스트에 참여하는 사람은 허용 목록에만 넣으며, 넣고 빼는 SQL은 [README](../README.md#허용-목록에-사람-넣고-빼기)에 있습니다. 운영의 데이터베이스에서는 같은 SQL을 Neon 콘솔의 SQL Editor에서 실행하며, 그 절차는 [README의 "운영의 허용 목록"](../README.md#운영의-허용-목록)에 있습니다.
