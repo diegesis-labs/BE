@@ -118,27 +118,33 @@ def _openapi_with_error_format(
 ) -> Callable[[], dict[str, Any]]:
     """FastAPI가 만든 OpenAPI 문서에서 검증 실패의 422를 공통 에러 형식의 400으로 바꾼다.
 
-    그 400이 가리키는 스키마는, 바꾼 경로나 400을 직접 실은 경로가 하나라도 있으면 components에
-    넣는다. FastAPI는 문서를 한 번 만들어 두고 같은 객체를 돌려주므로, 여러 번 고쳐도 결과가 같게
-    쓴다.
+    두 가지를 따로 정한다. 422를 하나라도 지웠으면 그것이 가리키던 FastAPI의 스키마를 지운다. 공통
+    형식의 400을 가리키는 경로(바꾼 경로나 400을 직접 실은 경로)가 하나라도 있으면 그 스키마를
+    components에 넣는다. 경로가 400에 다른 모델을 실었으면 공통 형식의 400은 그 경로에 들어가지
+    않으므로, 둘 가운데 하나만 일어날 수 있다. FastAPI는 문서를 한 번 만들어 두고 같은 객체를
+    돌려주므로, 여러 번 고쳐도 결과가 같게 쓴다.
     """
 
     def openapi() -> dict[str, Any]:
         document = generate()
-        replaced = False
+        removed_422 = False
+        refers_to_error_format = False
         for operations in document.get("paths", {}).values():
             for operation in operations.values():
                 responses = operation.get("responses", {})
                 if "422" in responses:
                     del responses["422"]
                     responses.setdefault("400", validation_error_openapi_response())
+                    removed_422 = True
                 if _is_validation_error_response(responses.get("400")):
-                    replaced = True
-        if replaced:
+                    refers_to_error_format = True
+        if removed_422 or refers_to_error_format:
             schemas = document.setdefault("components", {}).setdefault("schemas", {})
-            for name in _FASTAPI_VALIDATION_SCHEMAS:
-                schemas.pop(name, None)
-            schemas.update(_OPENAPI_SCHEMAS)
+            if removed_422:
+                for name in _FASTAPI_VALIDATION_SCHEMAS:
+                    schemas.pop(name, None)
+            if refers_to_error_format:
+                schemas.update(_OPENAPI_SCHEMAS)
         return document
 
     return openapi

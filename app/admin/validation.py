@@ -226,7 +226,7 @@ class _ModelList:
 
     - accepted: 등록된 모델과 이름과 차원이 맞는 모델. 이름에서 차원으로 가며 적힌 순서다.
     - named: 이름을 읽을 수 있는 모델의 이름. 두 번 적힌 이름은 한 번이다.
-    - unregistered: named 가운데 등록되지 않은 이름.
+    - unregistered: named 가운데 등록되지 않은 이름. 있는지만 보므로 집합이다.
     - complete: 목록을 읽었고, 비어 있지 않으며, 모든 항목의 이름을 읽었다. 거짓이면
       files.embeddings와의 짝을 보지 않는다. 짝이 안 맞는 것이 embedding_models의 그 문제 때문일 수
       있기 때문이다.
@@ -234,7 +234,7 @@ class _ModelList:
 
     accepted: Mapping[str, int]
     named: Sequence[str]
-    unregistered: Sequence[str]
+    unregistered: frozenset[str]
     complete: bool
 
 
@@ -298,8 +298,8 @@ class _SceneIds:
     """장면 파일에서 읽은 장면의 ID. 벡터 파일이 가리키는 장면을 견주는 데 쓴다.
 
     - known: id를 읽은 장면의 ID. 처음 나온 줄의 순서이며 한 번씩이다.
-    - complete: 장면 파일의 모든 줄을 읽었고 모든 줄의 id를 읽었다. 거짓이면 장면의 ID를 다 알 수
-      없으므로 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"를 견주지 않는다.
+    - complete: 장면 파일의 모든 줄을 읽었고 모든 줄의 id를 저장할 수 있는 문자열로 읽었다. 거짓이면
+      장면의 ID를 다 알 수 없으므로 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"를 견주지 않는다.
     - repeated: 두 줄 이상에 나온 ID. 겹친 줄의 장면이 원래 어느 ID였는지 알 수 없으므로, 있으면
       "없는 장면을 가리킨다"를 견주지 않고, 그 ID의 행이 여럿인 것도 오류로 내지 않는다.
     """
@@ -365,6 +365,8 @@ class _BookChecker:
     def __init__(self, bundle: ReadBundle, registered_models: Sequence[EmbeddingModelInfo]) -> None:
         self._bundle = bundle
         self._registered = {model.name: model.dim for model in registered_models}
+        # 어댑터가 오류를 올린 파일. 읽지 못한 파일마다 읽기 오류 전체를 훑지 않도록 한 번 모은다.
+        self._files_with_read_errors = frozenset(error.file for error in bundle.errors)
         self.errors: list[BundleError] = []
         # 값은 쓰지 않는다. 처음 넣은 순서를 지키며 겹치는 것을 한 번만 담으려고 dict를 쓴다.
         self._ignored: dict[IgnoredField, None] = {}
@@ -492,16 +494,16 @@ class _BookChecker:
     def _check_embedding_models(self, manifest: Mapping[str, object], report: Report) -> _ModelList:
         items = _required_list(manifest, "embedding_models", "embedding_models", report)
         if items is None:
-            return _ModelList(accepted={}, named=[], unregistered=[], complete=False)
+            return _ModelList(accepted={}, named=[], unregistered=frozenset(), complete=False)
         if not items:
             report(
                 "embedding_models가 빈 목록입니다. "
                 "모든 장면에 벡터가 있어야 하므로 모델을 하나 이상 적어야 합니다."
             )
-            return _ModelList(accepted={}, named=[], unregistered=[], complete=False)
+            return _ModelList(accepted={}, named=[], unregistered=frozenset(), complete=False)
         accepted: dict[str, int] = {}
         named: dict[str, None] = {}
-        unregistered: list[str] = []
+        unregistered: set[str] = set()
         complete = True
         for position, item in enumerate(items):
             path = f"embedding_models.{position}"
@@ -521,7 +523,7 @@ class _BookChecker:
             registered_dim = self._registered.get(name)
             if registered_dim is None:
                 report(f"등록되지 않은 임베딩 모델({_show(name)})입니다.")
-                unregistered.append(name)
+                unregistered.add(name)
             elif dim is not None and dim != registered_dim:
                 report(
                     f"임베딩 모델({_show(name)})의 dim({dim})이 "
@@ -530,7 +532,10 @@ class _BookChecker:
             elif dim is not None:
                 accepted[name] = dim
         return _ModelList(
-            accepted=accepted, named=list(named), unregistered=unregistered, complete=complete
+            accepted=accepted,
+            named=list(named),
+            unregistered=frozenset(unregistered),
+            complete=complete,
         )
 
     def _check_files(
@@ -560,8 +565,10 @@ class _BookChecker:
                 # manifest.json의 오류가 난 모델의 벡터 파일도 값은 검사한다. 차원만 견주지 않는다.
                 model_files[name] = _ModelFile(file=file_name, dim=models.accepted.get(name))
         if models.complete:
+            # 이름의 수에 비례하는 시간에 끝내도록 집합으로 찾는다. 목록에서 찾으면 제곱이 된다.
+            named = frozenset(models.named)
             for name in embeddings:
-                if name not in models.named:
+                if name not in named:
                     report(
                         f"files.embeddings에 embedding_models에 없는 임베딩 모델({_show(name)})이 "
                         "있습니다."
@@ -999,7 +1006,7 @@ class _BookChecker:
         그 약속과 달리 오류 없이 파일이 빠져 있으면 그 파일의 오류를 낸다. 오류도 책도 없는 결과나,
         벡터가 빠진 책을 돌려주지 않기 위해서다.
         """
-        if not any(error.file == name for error in self._bundle.errors):
+        if name not in self._files_with_read_errors:
             self._reporter(name)("묶음에서 이 파일을 읽지 못했습니다.")
 
     def _unread_line_nos(self, name: str) -> list[int]:
@@ -1012,7 +1019,12 @@ class _BookChecker:
 
 
 def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneIds:
-    """장면 파일의 줄에서 장면의 ID를 읽는다. 줄의 다른 필드에 오류가 있어도 id만 본다."""
+    """장면 파일의 줄에서 장면의 ID를 읽는다. 줄의 다른 필드에 오류가 있어도 id만 본다.
+
+    저장할 수 없는 글자가 든 ID는 읽지 못한 ID로 친다. 벡터 파일은 그 장면을 다른 ID로 가리킬 수
+    있으므로(Parquet의 문자열은 짝이 없는 서로게이트를 담지 못한다), 견주면 그 ID의 오류에서
+    "없는 장면을 가리킨다"와 "장면에 벡터가 없다"가 따라 나온다.
+    """
     known: dict[str, None] = {}
     repeated: dict[str, None] = {}
     complete = not has_unread_lines
@@ -1021,7 +1033,7 @@ def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneId
         scene_id = (
             cast("Mapping[str, object]", value).get("id") if isinstance(value, dict) else None
         )
-        if not isinstance(scene_id, str):
+        if not isinstance(scene_id, str) or _UNSTORABLE_CHARACTER.search(scene_id):
             complete = False
         elif scene_id in known:
             repeated[scene_id] = None

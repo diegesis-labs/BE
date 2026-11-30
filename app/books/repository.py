@@ -15,6 +15,7 @@
 ORM 객체가 아니라 문장을 실행하고, 포트의 레코드(app/core/ports.py)를 받고 돌려준다(ADR-029).
 """
 
+import struct
 import uuid
 
 from sqlalchemy import bindparam, func, insert, select, update
@@ -183,8 +184,8 @@ class BooksRepository:
                     "p_start_sentence_idx": scene.start_sentence_idx,
                     "p_end_sentence_idx": scene.end_sentence_idx,
                     "p_caption": scene.caption,
-                    "p_valence": scene.valence,
-                    "p_arousal": scene.arousal,
+                    "p_valence": _as_real(scene.valence),
+                    "p_arousal": _as_real(scene.arousal),
                     "p_tags": None if scene.tags is None else list(scene.tags),
                     "p_gems": None if scene.gems is None else list(scene.gems),
                     "p_mentioned_tracks": [
@@ -207,6 +208,19 @@ class BooksRepository:
         ]
         if embeddings:
             await self._session.execute(_INSERT_SCENE_EMBEDDINGS, embeddings)
+
+
+def _as_real(value: float | None) -> float | None:
+    """REAL(32비트 실수) 컬럼에 넣을 값. 32비트 실수로 반올림한 값이며 None은 그대로다.
+
+    PostgreSQL은 64비트 실수를 REAL로 바꾸다 0이 아닌 값이 0이 되면 underflow 오류를 낸다. 그래서
+    절댓값이 아주 작은 값(약 7e-46 미만)이 위치 없는 500이 되지 않도록, 컬럼이 담을 값으로 먼저
+    반올림해 넘긴다. 그 값은 0이 된다. 다른 값은 데이터베이스가 반올림해 담을 값과 같다.
+    """
+    if value is None:
+        return None
+    (rounded,) = struct.unpack("f", struct.pack("f", value))
+    return rounded
 
 
 def get_books_repository(session: DbSession) -> BooksRepository:

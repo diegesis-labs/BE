@@ -679,10 +679,11 @@ def malformed(mutate_name: str) -> object:
         case "sentence-not-string":
             beta["chapters"][0]["paragraphs"][0][1] = 3
         case "too-short":
-            # 챕터 둘에 문단이 둘씩이면 장면을 세 종류로 나눌 만큼 문단이 없다.
+            # 문단이 모두 셋이면 장면이 없는 문단 하나를 남기고 장면을 세 종류로 나눌 수 없다.
+            # 넷이면 챕터가 몇 개이든 만든다(SHORT_BOOKS).
             beta["chapters"] = [
                 {"title": "제1장", "paragraphs": [["가."], ["나."]]},
-                {"title": "제2장", "paragraphs": [["다."], ["라."]]},
+                {"title": "제2장", "paragraphs": [["다.", "라."]]},
             ]
         case _:
             raise AssertionError(mutate_name)
