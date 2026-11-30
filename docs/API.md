@@ -751,7 +751,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **설명**
     - 에러의 형식은 2.3절과 같고, `BUNDLE_INVALID`의 `detail`은 `{ "file", "line_no", "reason" }`의 목록입니다. `file`은 문제가 있는 파일의 이름이며, 특정 파일을 가리킬 수 없으면 빈 문자열 `""`입니다. `line_no`는 그 파일에서 문제가 있는 줄의 번호이며 1부터 셉니다. `manifest.json`이나 Parquet 파일처럼 줄을 가리킬 수 없는 오류에는 `line_no`가 없습니다.
-    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, 묶음을 푼 크기가 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 클 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
+    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, 묶음을 푼 크기가 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 클 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 받는 `schema_version_no`는 설정값 `BOOK_BUNDLE_SCHEMA_VERSION_NO`입니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
     - 규격에 없는 필드는 오류가 아닙니다. 백엔드는 그 필드를 무시하고 적재한 뒤, 성공 응답의 `ignored_fields`로 알립니다. 관리자 화면은 이 목록을 보여 주어, 필드 이름을 잘못 적은 것을 알아챌 수 있게 합니다.
     - 벡터의 길이가 1이 아니어도 오류가 아닙니다. 백엔드는 그 벡터를 정규화해서 저장하고, 성공 응답의 `normalized_embeddings`로 알립니다. 다만 값에 NaN이나 무한대가 있는 벡터와 길이가 0인 벡터는 `BUNDLE_INVALID`로 거부합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)).
     - 같은 책을 다시 올리면 기존 내용을 지우지 않고 새 버전으로 쌓으며, 독자에게는 가장 최신 버전만 보입니다([ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)).

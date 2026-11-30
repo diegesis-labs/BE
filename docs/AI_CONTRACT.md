@@ -37,6 +37,7 @@ flowchart LR
 - 묶음은 zip 파일 하나이며, 파일들은 zip의 최상위에 둡니다.
 - zip 파일의 크기와 묶음을 푼 크기의 합에는 상한이 있으며, 넘으면 적재가 실패합니다. 상한은 백엔드의 설정값이고([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재)), 현재 zip 파일은 30MB, 푼 크기의 합은 100MB입니다.
 - 모든 묶음에는 `manifest.json`이 있어야 합니다. 이 파일은 묶음의 종류와 그 안에 든 파일들을 알려 주는 목차입니다.
+- 규격의 버전 번호(`schema_version_no`)는 책 묶음과 음악 묶음이 따로 셉니다. 한쪽의 규격이 바뀌어도 다른 쪽의 번호는 그대로입니다. 백엔드는 묶음의 종류마다 번호 하나만 받으며, 그 번호는 백엔드의 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재)). 다른 번호의 묶음은 적재가 실패합니다.
 - 목록 형태의 데이터는 JSONL 형식으로 씁니다. JSONL은 한 줄에 JSON 객체 하나를 적는 형식입니다.
 - 벡터는 Parquet 형식으로 씁니다. Parquet는 표 형태의 데이터를 열 단위로 압축해 저장하는 파일 형식이며, Python에서는 pandas나 pyarrow로 쉽게 만들 수 있습니다.
 - 모든 글자는 UTF-8로 인코딩합니다.
@@ -75,7 +76,7 @@ flowchart LR
 | 필드 | 설명 |
 | --- | --- |
 | `bundle_type` | 음악 묶음이므로 `"music"`입니다. |
-| `schema_version_no` | 이 규격의 버전 번호입니다. 1부터 세며, 현재는 `1`입니다. |
+| `schema_version_no` | 음악 묶음 규격의 버전 번호입니다. 1부터 세며, 현재는 `1`입니다. 책 묶음 규격의 번호와 따로 셉니다(2절). |
 | `created_at` | 묶음을 만든 시각입니다. |
 | `embedding_models` | 이 묶음에 벡터가 들어 있는 모델들의 이름과 차원입니다. |
 | `files` | 묶음 안의 파일 이름들입니다. `embeddings`는 모델 이름별로 벡터 파일의 이름을 적습니다. |
@@ -174,7 +175,7 @@ pd.DataFrame(rows).to_parquet("segment_embeddings.muq-mulan.parquet", index=Fals
 
 ### 4.1 `manifest.json`
 
-음악 묶음의 `manifest.json`과 구조가 같고, 책의 정보를 담는 `book` 필드가 더 있습니다.
+음악 묶음의 `manifest.json`과 구조가 같고, 책의 정보를 담는 `book` 필드가 더 있습니다. `schema_version_no`는 책 묶음 규격의 버전 번호이며, 현재는 `1`입니다.
 
 | `book`의 필드 | 필수 | 설명 |
 | --- | --- | --- |
@@ -297,6 +298,7 @@ pd.DataFrame(rows).to_parquet("segment_embeddings.muq-mulan.parquet", index=Fals
 - 책 묶음에 장면이 하나 이상 있는지 검사합니다.
 - 장면의 범위가 실제 문장 인덱스 안에 있고, 장면끼리 겹치지 않는지 검사합니다.
 - `manifest.json`의 `bundle_type`과 `schema_version_no`가 백엔드가 받을 수 있는 값인지 검사합니다.
+- `manifest.json`의 `embedding_models`에 모델이 하나 이상 적혀 있는지 검사합니다. 모든 구간과 모든 장면에는 벡터가 있어야 하므로, 모델을 하나도 적지 않은 묶음은 적재하지 않습니다.
 - `manifest.json`에 적힌 임베딩 모델이 백엔드에 등록되어 있고, 차원이 등록된 값과 같은지 검사합니다.
 - 벡터에 든 값의 수가 `manifest.json`에 적힌 차원과 같은지 검사합니다.
 - 벡터의 값에 NaN이나 무한대가 없고, 벡터의 길이가 0이 아닌지 검사합니다. 길이가 1이 아닌 벡터는 오류가 아니며, 백엔드가 정규화해서 저장합니다(2절).
