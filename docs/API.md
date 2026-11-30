@@ -789,19 +789,19 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       else 요청을 받음
         R->>S: 묶음 적재 (파일)
 
-        S->>B: 묶음 열기
+        S->>B: 묶음 읽기
         B->>B: zip 목차 읽기, 푼 크기의 합 확인
         B->>B: manifest.json 읽기
-        B-->>S: 목차와 manifest.json
-        Note over S,B: zip으로 읽을 수 없거나, 푼 크기가 상한을 넘거나,<br/>manifest.json이 없거나, bundle_type이나 schema_version_no를<br/>받을 수 없으면 여기에서 422 BUNDLE_INVALID로 끝납니다.
+        B->>B: sentences.jsonl, scenes.jsonl, 벡터 파일 읽기
+        B-->>S: manifest.json, 문장, 장면, 장면 벡터, 읽지 못한 곳의 오류
+        Note over S,B: zip으로 읽을 수 없거나, 푼 크기가 상한을 넘거나,<br/>manifest.json이 없으면 여기에서 422 BUNDLE_INVALID로 끝납니다.
 
         S->>P: 등록된 임베딩 모델 조회
         P->>DB: SELECT embedding_models
         DB-->>P: 모델의 이름과 차원
         P-->>S: 모델의 이름과 차원
 
-        S->>B: sentences.jsonl, scenes.jsonl, 벡터 파일 읽기
-        B-->>S: 문장, 장면, 장면 벡터
+        Note over S: bundle_type이나 schema_version_no를 받을 수 없으면<br/>나머지를 검사하지 않고 422 BUNDLE_INVALID로 끝납니다.
         S->>S: 묶음 전체 검증 (AI_CONTRACT.md 5절)
         S->>S: 규격에 없는 필드 모으기
         S->>S: 길이가 1이 아닌 벡터를 정규화하고 수 세기
