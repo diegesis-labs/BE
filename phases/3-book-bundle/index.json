@@ -64,7 +64,7 @@
       "status": "completed",
       "started_at": "2026-12-01T00:00:19+0900",
       "summary": "app/admin/service.py에 BundleLoadResult(bundle_type, book_id, version_no, ignored_fields, normalized_embeddings)와 BundleService(*, reader: BundleReader, store: BookStore, book_schema_version_no: int)를 두었다(app/에서는 app.core.errors·app.core.ports·app.admin.validation만, 그 밖에는 asyncio·logging·collections.abc·dataclasses만 import, 설정은 읽지 않음). load(data)는 reader.read를 asyncio.to_thread로 돌리고, manifest_read가 거짓이면 읽기의 오류만으로 BUNDLE_INVALID를 올리며(검증·저장소 호출 없음), 아니면 store.list_embedding_models()를 부를 때마다 읽어 validate_book_bundle(생성자가 받은 번호를 그대로 넘김)을 스레드에서 돌리고, 읽기의 오류를 먼저·검증의 오류를 다음에 자르지 않고 합쳐 하나라도 있으면 AppError(422, \"BUNDLE_INVALID\", \"묶음이 규격에 맞지 않습니다.\", detail=[{file, reason, line_no(있을 때만)}])를 올리고 저장하지 않는다. 오류가 없는데 book이 None이면 RuntimeError, 오류가 없으면 이벤트 루프에서 save_book_version을 불러(예외는 잡지 않고 그대로, 커밋 없음) 결과를 돌려준다. 로그는 INFO로 성공 때 책 ID·버전·장면 수·무시한 필드 수·정규화한 벡터 수, 거부 때 오류 수(읽기·검증별)만 남기고 본문·캡션·reason은 남기지 않는다. tests/admin/test_service.py가 TC-3.4.1~3.4.8, 결과의 ignored_fields·normalized_embeddings 전달, 생성자의 규격 버전 번호(2), line_no 키의 유무, 오류 150개를 자르지 않음, 검증 약속 위반의 RuntimeError, 검증·저장소가 도는 스레드, import(AST)를 확인한다",
-      "completed_at": "2026-12-01T00:09:13+0900"
+      "completed_at": "2026-12-01T00:12:21+0900"
     },
     {
       "step": 8,
