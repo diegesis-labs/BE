@@ -4,6 +4,8 @@
   곳씩 바꿔 쓸 수 있는 보통의 dict와 list로 만든다.
 - to_read_bundle(): 초안을 "오류 없이 읽힌" ReadBundle(app/core/ports.py)로 바꾼다. 검증 로직과
   service의 테스트가 zip 없이 쓴다.
+- normal_book_to_store(): 정상 묶음을 검증하고 챕터와 문단으로 묶은 결과인 BookToStore. repository와
+  service의 테스트가 쓴다.
 - unit_vector(): 길이가 1인 벡터. 같은 인자에는 같은 값을 돌려준다.
 - FakeBundleReader, FakeBookStore: BundleReader와 BookStore 포트의 가짜. 받은 것을 기록한다.
 
@@ -24,9 +26,11 @@ from typing import Any
 from app.core.ports import (
     BookToStore,
     BundleError,
+    ChapterToStore,
     EmbeddingModelInfo,
     JsonLine,
     ReadBundle,
+    SceneToStore,
     VectorRow,
 )
 from tests.support.embedding_models import SEEDED_EMBEDDING_MODELS
@@ -142,6 +146,65 @@ def normal_bundle(models: Sequence[tuple[str, int]] = (("muq-mulan", 512),)) -> 
         for model_no, (name, dim) in enumerate(models)
     }
     return BundleDraft(manifest=manifest, sentences=sentences, scenes=scenes, vectors=vectors)
+
+
+def normal_book_to_store(models: Sequence[tuple[str, int]] = (("muq-mulan", 512),)) -> BookToStore:
+    """정상 묶음(normal_bundle())을 검증하고 챕터와 문단으로 묶은 책. 부를 때마다 새 객체다.
+
+    검증 로직과 service가 정상 묶음에서 만들어 저장소에 넘겨야 하는 값이다.
+
+    - 챕터는 (1, 제1장, 0~5)와 (2, 제2장, 6~9)다. content는 {"paragraphs": [...]}이며, 문단은
+      is_paragraph_start가 참인 문장에서 시작하고 문단의 번호는 챕터마다 0부터 센다(docs/API.md
+      4.6절).
+    - 장면은 s1, s2, s3이며 평가 라벨과 언급된 곡이 없다. 벡터는 같은 models로 만든
+      normal_bundle()의 벡터와 같은 값이다.
+    """
+    chapters = (
+        _chapter_to_store(1, "제1장", 0, 5),
+        _chapter_to_store(2, "제2장", 6, 9),
+    )
+    scenes = tuple(
+        SceneToStore(
+            external_id=scene_id,
+            start_sentence_idx=start,
+            end_sentence_idx=end,
+            caption=caption,
+            valence=None,
+            arousal=None,
+            tags=None,
+            gems=None,
+            mentioned_tracks=(),
+            embeddings={
+                name: unit_vector(dim, seed=1000 * model_no + scene_no)
+                for model_no, (name, dim) in enumerate(models)
+            },
+        )
+        for scene_no, (scene_id, start, end, caption) in enumerate(_SCENES)
+    )
+    return BookToStore(
+        id="sample-novel",
+        title="견본 소설",
+        author="견본 작가",
+        language="ko",
+        chapters=chapters,
+        scenes=scenes,
+    )
+
+
+def _chapter_to_store(chapter_no: int, title: str, first: int, last: int) -> ChapterToStore:
+    """정상 묶음의 문장 first~last로 만든 챕터. 문단은 문단의 시작 표시에서 나뉜다."""
+    paragraphs: list[dict[str, Any]] = []
+    for idx, starts, text in _SENTENCES[first : last + 1]:
+        if starts or not paragraphs:
+            paragraphs.append({"paragraph_idx": len(paragraphs), "sentences": []})
+        paragraphs[-1]["sentences"].append({"idx": idx, "text": text})
+    return ChapterToStore(
+        chapter_no=chapter_no,
+        title=title,
+        first_sentence_idx=first,
+        last_sentence_idx=last,
+        content={"paragraphs": paragraphs},
+    )
 
 
 def unit_vector(dim: int, seed: int) -> list[float]:

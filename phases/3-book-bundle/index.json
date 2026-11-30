@@ -29,7 +29,9 @@
     {
       "step": 3,
       "name": "books-repository",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-11-30T22:30:20+0900",
+      "summary": "app/books/repository.py에 BookStore를 구조적으로 만족하는 BooksRepository(list_embedding_models: 부를 때마다 이름순 SELECT, save_book_version: books를 INSERT ... ON CONFLICT (id) DO UPDATE로 넣거나 제목·저자·언어·updated_at을 덮어써 잠근 뒤 max(version_no)+1, 옛 is_current 내림, 새 버전 넣기, 챕터·장면(RETURNING id, external_id)·벡터를 파라미터 목록으로 한 번에 넣기, 커밋하지 않음; tags·gems가 없으면 JSONB(none_as_null=True)로 SQL NULL, 모델은 이름의 스칼라 서브쿼리로 찾아 미등록이면 NOT NULL 위반 IntegrityError를 그대로 올림)와 의존성 함수 get_books_repository(session: DbSession)를 두었고(app/main.py에는 아직 잇지 않음), tests/support/bundles.py에 normal_book_to_store(models=((\"muq-mulan\", 512),)) -> BookToStore(챕터 (1, 제1장, 0~5)·(2, 제2장, 6~9), content는 {\"paragraphs\": [...]}로 문단 0·3·6·8에서 나뉨, 장면 s1·s2·s3은 라벨·언급 곡 없음, 벡터는 같은 models의 normal_bundle()과 같은 값)와 그 테스트를 더했으며, tests/books/test_repository.py가 TC-3.1.8~3.1.12(3.1.10은 새 책과 이미 있는 책 둘 다)와 미등록 모델의 IntegrityError, 장면 3개와 60개의 저장이 같은 수의 문장을 보낸다는 것을 SQL로 확인한다"
     },
     {
       "step": 4,

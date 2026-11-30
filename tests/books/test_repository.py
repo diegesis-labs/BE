@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -317,6 +317,51 @@ async def test_save_book_version_stores_the_book_as_version_1(
     vectors = await stored_vectors(db_engine, version_id)
     assert vectors == expected_vectors(book)
     assert len({tuple(values) for values in vectors.values()}) == len(book.scenes) == 5
+
+
+async def test_saving_more_scenes_does_not_send_more_statements(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """장면과 벡터는 행마다 왕복하지 않고 여러 행을 한 번에 넣는다.
+
+    장편은 장면이 수천 개이고 적재는 한 요청 안에서 끝나야 한다(ADR-019). 그래서 장면이 3개인 책과
+    60개인 책을 저장할 때 데이터베이스에 보내는 문장의 수가 같아야 한다.
+    """
+    plain = normal_book_to_store()
+    many = replace(
+        plain,
+        id="many-scenes",
+        scenes=tuple(
+            replace(
+                plain.scenes[0],
+                external_id=f"m{n}",
+                embeddings={"muq-mulan": unit_vector(512, seed=6000 + n)},
+            )
+            for n in range(60)
+        ),
+    )
+    # 엔진이 처음 접속할 때의 준비가 세는 문장에 섞이지 않게 먼저 한 번 접속해 둔다.
+    async with db_engine.connect() as connection:
+        await connection.execute(text("SELECT 1"))
+    statements: list[object] = []
+
+    def record(*args: object) -> None:
+        statements.append(args[2])  # (connection, cursor, statement, parameters, ...)
+
+    event.listen(db_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await save_and_commit(db_session_factory, plain)
+        few = len(statements)
+        await save_and_commit(db_session_factory, many)
+        more = len(statements) - few
+    finally:
+        event.remove(db_engine.sync_engine, "before_cursor_execute", record)
+
+    # 전제: 60개의 장면과 그 벡터가 모두 저장되었다.
+    [many_version] = await stored_versions(db_engine, "many-scenes")
+    assert len(await stored_vectors(db_engine, many_version.id)) == 60
+    assert few > 0
+    assert more == few
 
 
 # --- TC-3.1.9 ------------------------------------------------------------------------
