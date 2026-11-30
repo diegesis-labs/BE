@@ -17,7 +17,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.repository import AuthRepository
-from app.core.ports import AuthStore, LoginLookup
+from app.books.repository import BooksRepository, get_books_repository
+from app.core.ports import AuthStore, BookStore, LoginLookup
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -121,3 +122,16 @@ def test_auth_repository_satisfies_both_store_ports() -> None:
     lookup: LoginLookup = repository
 
     assert store is lookup
+
+
+def test_books_repository_satisfies_book_store_port() -> None:
+    """BooksRepository는 묶음 적재 service의 BookStore를 만족하고, 의존성 함수가 그것을 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름이나 시그니처가 어긋나면 검사가 실패한다.
+    """
+    session = cast(AsyncSession, object())
+    store: BookStore = BooksRepository(session)
+    from_dependency: BookStore = get_books_repository(session)
+
+    assert isinstance(store, BooksRepository)
+    assert isinstance(from_dependency, BooksRepository)

@@ -2,7 +2,8 @@
 
 어댑터, 검증, service, router, 예시 묶음의 테스트는 이 도우미가 만든 "정상 묶음"을 한 곳씩 바꿔
 쓰고, 가짜 BundleReader와 가짜 BookStore가 남긴 기록으로 "읽었다", "저장을 부탁했다", "저장하지
-않았다"를 판정한다. 도우미가 docs/backlog/epic-3/testcase.md 머리의 "정상 묶음"과 다르거나
+않았다"를 판정한다. repository와 service의 테스트는 normal_book_to_store()가 만든, 검증을 마친
+정상 묶음의 책을 쓴다. 도우미가 docs/backlog/epic-3/testcase.md 머리의 "정상 묶음"과 다르거나
 기록을 빠뜨리면, 그 테스트들이 문서와 다른 묶음을 시험하거나 틀린 구현을 통과시킨다.
 
 그래서 이 파일의 기대값은 도우미의 상수를 가져오지 않고 testcase.md에 적힌 값을 그대로 적는다.
@@ -13,7 +14,7 @@ import math
 import threading
 from array import array
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -32,6 +33,7 @@ from app.core.ports import (
 from tests.support.bundles import (
     FakeBookStore,
     FakeBundleReader,
+    normal_book_to_store,
     normal_bundle,
     to_read_bundle,
     unit_vector,
@@ -202,6 +204,90 @@ def test_unit_vector_is_a_deterministic_unit_length_float32_vector(dim: int) -> 
 
 def test_unit_vector_differs_by_seed() -> None:
     assert unit_vector(512, seed=1) != unit_vector(512, seed=2)
+
+
+# --- normal_book_to_store: 검증을 마친 정상 묶음의 책 ------------------------------
+
+
+def paragraph(paragraph_idx: int, idxs: Iterable[int]) -> dict[str, Any]:
+    """정상 묶음의 문장으로 만든 문단 하나. docs/API.md 4.6절 응답의 paragraphs 항목과 같은 모양.
+
+    문장의 본문은 normal_bundle()의 문장에서 가져온다. 두 도우미가 같은 책을 가리키는지를 본다.
+    """
+    texts = {sentence["idx"]: sentence["text"] for sentence in normal_bundle().sentences}
+    return {
+        "paragraph_idx": paragraph_idx,
+        "sentences": [{"idx": idx, "text": texts[idx]} for idx in idxs],
+    }
+
+
+def test_normal_book_to_store_is_the_book_and_chapters_of_the_normal_bundle() -> None:
+    book = normal_book_to_store()
+
+    assert (book.id, book.title, book.author, book.language) == (
+        "sample-novel",
+        "견본 소설",
+        "견본 작가",
+        "ko",
+    )
+    # 챕터의 마지막 문장 인덱스는 다음 챕터의 첫 문장 바로 앞이고, 마지막 챕터는 마지막 문장(9)이다.
+    assert [
+        (chapter.chapter_no, chapter.title, chapter.first_sentence_idx, chapter.last_sentence_idx)
+        for chapter in book.chapters
+    ] == [(1, "제1장", 0, 5), (2, "제2장", 6, 9)]
+    # 문단은 is_paragraph_start가 참인 문장(0, 3, 6, 8)에서 시작하고, 문단 번호는 챕터마다 0부터다.
+    assert book.chapters[0].content == {
+        "paragraphs": [paragraph(0, [0, 1, 2]), paragraph(1, [3, 4, 5])]
+    }
+    assert book.chapters[1].content == {"paragraphs": [paragraph(0, [6, 7]), paragraph(1, [8, 9])]}
+
+
+def test_normal_book_to_store_scenes_are_the_scenes_and_vectors_of_the_normal_bundle() -> None:
+    book = normal_book_to_store()
+    draft = normal_bundle()
+    captions = {scene["id"]: scene["caption"] for scene in draft.scenes}
+    vectors = dict(draft.vectors[MUQ_FILE])
+
+    assert [
+        (scene.external_id, scene.start_sentence_idx, scene.end_sentence_idx)
+        for scene in book.scenes
+    ] == [("s1", 0, 2), ("s2", 4, 5), ("s3", 6, 9)]
+    for scene in book.scenes:
+        assert scene.caption == captions[scene.external_id]
+        # 정상 묶음에는 평가 라벨이 없고, 언급된 곡도 없다.
+        assert (scene.valence, scene.arousal, scene.tags, scene.gems) == (None, None, None, None)
+        assert scene.mentioned_tracks == ()
+        assert dict(scene.embeddings) == {"muq-mulan": vectors[scene.external_id]}
+    # 장면마다 벡터가 달라서, 저장된 벡터가 어느 장면의 것인지 가려낼 수 있다.
+    assert len({tuple(scene.embeddings["muq-mulan"]) for scene in book.scenes}) == 3
+
+
+def test_normal_book_to_store_carries_vectors_of_given_models() -> None:
+    models = (("muq-mulan", 512), ("test-model", 4))
+    book = normal_book_to_store(models)
+    test_model_vectors = dict(normal_bundle(models).vectors[TEST_MODEL_FILE])
+
+    for scene in book.scenes:
+        assert {name: len(values) for name, values in scene.embeddings.items()} == {
+            "muq-mulan": 512,
+            "test-model": 4,
+        }
+        assert scene.embeddings["test-model"] == test_model_vectors[scene.external_id]
+    # 모델이 달라도 책의 나머지는 그대로다.
+    plain = normal_book_to_store()
+    assert (book.id, book.title, book.chapters) == (plain.id, plain.title, plain.chapters)
+
+
+def test_normal_book_to_store_returns_independent_objects_on_each_call() -> None:
+    first = normal_book_to_store()
+    second = normal_book_to_store()
+
+    cast(list[Any], first.chapters[0].content["paragraphs"]).clear()
+    cast(list[float], first.scenes[0].embeddings["muq-mulan"])[0] = 2.0
+
+    assert second == normal_book_to_store()
+    assert second.chapters[0].content["paragraphs"] != []
+    assert second.scenes[0].embeddings["muq-mulan"][0] != 2.0
 
 
 # --- to_read_bundle ------------------------------------------------------------
