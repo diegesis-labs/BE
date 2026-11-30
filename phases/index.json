@@ -17,7 +17,8 @@
     },
     {
       "dir": "3-book-bundle",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-01T01:03:56+0900"
     }
   ]
 }
