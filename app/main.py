@@ -7,7 +7,10 @@
 
 from fastapi import FastAPI
 
+from app.adapters.bundle import ZipBundleReader
 from app.adapters.google import GoogleIdentityProvider
+from app.admin.router import router as admin_router
+from app.admin.router import set_bundle_reader_factory
 from app.auth.repository import AuthRepository
 from app.auth.router import router as auth_router
 from app.auth.router import set_identity_provider_factory
@@ -46,6 +49,11 @@ def create_app() -> FastAPI:
     # 관문(app/core/gate.py)이 로그인 상태를 찾는 곳은 auth의 repository다. core는 기능 폴더를
     # import하지 않으므로 이 파일이 잇는다(ADR-029). 요청마다 그 요청의 세션으로 만든다.
     set_login_lookup_factory(app, AuthRepository)
+    # 묶음 적재 경로(관리자만). 묶음을 읽는 것은 zip 어댑터이며, 신원 제공자와 같이 설정으로
+    # 어댑터를 만드는 함수를 넣어 두고 요청을 받았을 때 만든다. 책을 저장하는 repository는 이 파일이
+    # 아니라 적재 경로가 app/books/의 의존성 함수로 받는다(ADR-033, ADR-048).
+    app.include_router(admin_router)
+    set_bundle_reader_factory(app, ZipBundleReader.from_settings)
     return app
 
 
