@@ -1697,6 +1697,7 @@ Epic 2의 PR을 합친 뒤 처음 돈 CI의 반영(2026-11-30, 실행 4633943650
 - GCP 프로젝트 `diegesis-front`의 asia-southeast1에 Docker Hub를 upstream으로 둔 Artifact Registry의 원격 저장소 `dockerhub`를 두고, Cloud Run의 서비스와 마이그레이션 Job은 이미지를 이 저장소로 받습니다. 이미지의 이름은 `asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/<이름>/<저장소>:sha-<커밋>`이며, CI의 반영과 `scripts/prod_env.py --image`는 이 꼴만 받습니다. `latest`로 받지 않는 것은 ADR-034 그대로입니다.
 - CI는 지금처럼 Docker Hub에 이미지를 올립니다. 원격 저장소는 Cloud Run이 처음 요청한 태그를 Docker Hub에서 받아 옵니다.
 - 반영 스크립트는 digest를 지금처럼 Docker Hub에서 익명으로 읽습니다. 마이그레이션 실행과 트래픽을 모두 받는 리비전의 이미지는 태그 그대로이거나, 원격 저장소의 같은 `<이름>/<저장소>`에 그 digest가 붙어 있을 때에만 반영할 이미지로 봅니다. `mirror.gcr.io`, `docker.io`, `index.docker.io` 아래의 이름은 반영할 이미지로 보지 않습니다.
+- 배포용 서비스 계정 `be-deploy`에는 원격 저장소 `dockerhub` 하나에만 `roles/artifactregistry.reader`를 줍니다. Cloud Run은 Job과 서비스의 이미지를 Artifact Registry의 이미지로 바꾸는 계정이 그 저장소를 읽을 수 있는지 확인하기 때문입니다. 프로젝트 수준으로 주지 않는 것은 ADR-037이 Cloud Run 권한을 리소스 수준으로 준 것과 같은 이유입니다. 이미지를 실제로 받는 Cloud Run의 서비스 에이전트에는 따로 권한을 주지 않습니다.
 - 이 결정은 ADR-034 가운데 "이미지는 Docker Hub에서 직접 받는다"는 부분과, ADR-038 가운데 기록된 이미지로 인정하는 저장소의 이름과 "이미지는 Docker Hub에서 직접 받는다"는 부분을 대체합니다. digest를 Docker Hub에서 읽어 대조하는 방법은 ADR-038 그대로입니다.
 
 ### 근거
@@ -1705,6 +1706,7 @@ Epic 2의 PR을 합친 뒤 처음 돈 CI의 반영(2026-11-30, 실행 4633943650
 - 원격 저장소로 `sha-b37c3c9…`와, 미러가 끝내 내주지 않던 `sha-9cecb29…`를 모두 받았습니다(2026-11-30).
 - 원격 저장소의 이미지로 마이그레이션 Job을 실행하니, 실행에는 `asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/<이름>/<저장소>@sha256:…`가 기록되었고 그 digest는 Docker Hub의 이미지 목록에 있는 linux/amd64 이미지의 digest와 같았습니다(2026-11-30, 실행 `diegesis-be-migrate-z2z6j`).
 - 이미지를 올리는 곳을 그대로 두면 `image` job에 GCP의 권한을 주지 않아도 됩니다. (작성자 판단)
+- 이 결정을 합친 뒤의 CI 반영(2026-11-30, 실행 46344139549)은 `be-deploy`에 저장소의 읽기 권한이 없어 Job의 이미지를 바꾸는 단계에서 `PERMISSION_DENIED`(`artifactregistry.repositories.downloadArtifacts`)로 멈췄습니다. 그 저장소에만 `roles/artifactregistry.reader`를 준 뒤 같은 실행을 다시 돌리니, 마이그레이션 실행 `diegesis-be-migrate-nx7qx`와 리비전 `diegesis-be-00005-tzh`까지 반영했습니다.
 
 ### 재검토 조건
 
