@@ -297,9 +297,10 @@ class _ChapterRange:
 class _SceneIds:
     """장면 파일에서 읽은 장면의 ID. 벡터 파일이 가리키는 장면을 견주는 데 쓴다.
 
-    - known: id를 읽은 장면의 ID. 처음 나온 줄의 순서이며 한 번씩이다.
+    - known: id를 읽은 장면의 ID. 처음 나온 줄의 순서이며 한 번씩이다. 이 장면들에 벡터가 없다는
+      것은 complete와 관계없이 견준다. 다른 줄의 ID를 몰라도 판정할 수 있기 때문이다.
     - complete: 장면 파일의 모든 줄을 읽었고 모든 줄의 id를 저장할 수 있는 문자열로 읽었다. 거짓이면
-      장면의 ID를 다 알 수 없으므로 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"를 견주지 않는다.
+      장면의 ID를 다 알 수 없으므로 "없는 장면을 가리킨다"를 견주지 않는다.
     - repeated: 두 줄 이상에 나온 ID. 겹친 줄의 장면이 원래 어느 ID였는지 알 수 없으므로, 있으면
       "없는 장면을 가리킨다"를 견주지 않고, 그 ID의 행이 여럿인 것도 오류로 내지 않는다.
     """
@@ -886,8 +887,9 @@ class _BookChecker:
         따라 나오는 오류를 만들지 않도록:
 
         - 장면의 ID를 다 알 수 없거나(ids.complete가 거짓) 장면의 ID가 겹치면, 행이 없는 장면을
-          가리키는지 견주지 않는다. 장면의 ID를 다 알 수 없거나 이 파일에 id를 읽을 수 없는 행이
-          있으면, 벡터가 없는 장면이 있는지 견주지 않는다.
+          가리키는지 견주지 않는다. 이 파일에 id를 읽을 수 없는 행이 있으면, 벡터가 없는 장면이
+          있는지 견주지 않는다. 그 행이 그 장면의 벡터일 수 있기 때문이다. 벡터가 없는지는 id를 읽은
+          장면(ids.known)에 대해서만 견주므로, 장면의 ID를 다 알 수 없어도 견준다.
         - 같은 장면의 행이 여럿이면 오류 하나를 내고 앞의 행만 검사한다. 없는 장면을 가리키는 행은
           그 오류 하나만 낸다. 값의 문제는 벡터 하나에 오류 하나다.
         """
@@ -932,7 +934,7 @@ class _BookChecker:
                 if was_normalized:
                     normalized += 1
 
-        if ids.complete and not unreadable_ids:
+        if not unreadable_ids:
             for scene_id in ids.known:
                 if scene_id not in counts:
                     report(
@@ -1021,9 +1023,9 @@ class _BookChecker:
 def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneIds:
     """장면 파일의 줄에서 장면의 ID를 읽는다. 줄의 다른 필드에 오류가 있어도 id만 본다.
 
-    저장할 수 없는 글자가 든 ID는 읽지 못한 ID로 친다. 벡터 파일은 그 장면을 다른 ID로 가리킬 수
-    있으므로(Parquet의 문자열은 짝이 없는 서로게이트를 담지 못한다), 견주면 그 ID의 오류에서
-    "없는 장면을 가리킨다"와 "장면에 벡터가 없다"가 따라 나온다.
+    저장할 수 없는 글자가 든 ID는 읽지 못한 ID로 친다(known에 넣지 않는다). 벡터 파일은 그 장면을
+    다른 ID로 가리킬 수 있으므로(Parquet의 문자열은 짝이 없는 서로게이트를 담지 못한다), 견주면 그
+    ID의 오류에서 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"가 따라 나온다.
     """
     known: dict[str, None] = {}
     repeated: dict[str, None] = {}

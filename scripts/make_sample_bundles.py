@@ -76,7 +76,8 @@
 ## 종료 코드
 
 - 0: 책마다 zip을 만들었다.
-- 2: 입력 파일이 없거나, JSON으로 읽을 수 없거나, 모양이 틀렸다. 어떤 파일도 만들지 않았다.
+- 2: 입력 파일이 없거나, JSON으로 읽을 수 없거나, 모양이 틀렸거나, 백엔드가 저장할 수 없는
+  글자(U+0000, 짝이 없는 서로게이트)가 있다. 어떤 파일도 만들지 않았다.
 """
 
 import argparse
@@ -115,6 +116,10 @@ EMBEDDINGS_FILE = f"scene_embeddings.{MODEL_NAME}.parquet"
 # 출력 파일의 이름에도 들어가므로, 이 형식이 아니면 만들지 않는다.
 BOOK_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BOOK_ID_MAX_LENGTH = 64
+# 백엔드가 저장하지 못해 거부하는 글자. U+0000은 데이터베이스의 text에 담기지 않고, 짝이 없는
+# 서로게이트는 UTF-8로 나타낼 수 없다. 입력의 JSON에 \u0000이나 \ud800 같은 이스케이프로 들어올 수
+# 있다. 이 글자가 든 책은 백엔드의 검증을 통과하지 못하므로 만들지 않는다.
+UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
 # 고정된 시각. 같은 입력에서 바이트까지 같은 zip이 나와야 하므로 지금 시각을 쓰지 않는다.
 CREATED_AT = "2026-12-01T00:00:00Z"
@@ -241,6 +246,9 @@ def _parse_book(item: object, where: str, problems: list[str]) -> SourceBook | N
     author = book.get("author")
     if author is not None and not isinstance(author, str):
         problems.append(f"{where}.author: 문자열이나 null이어야 한다.")
+    for key, text in (("title", title), ("language", language), ("author", author)):
+        if isinstance(text, str):
+            _check_storable(text, f"{where}.{key}", problems)
 
     chapters: list[SourceChapter] = []
     raw_chapters = book.get("chapters")
@@ -271,6 +279,8 @@ def _parse_chapter(item: object, where: str, problems: list[str]) -> SourceChapt
     chapter: dict[str, object] = dict(item)
     before = len(problems)
     title = _required_str(chapter, "title", where, problems)
+    if title is not None:
+        _check_storable(title, f"{where}.title", problems)
     paragraphs: list[tuple[str, ...]] = []
     raw_paragraphs = chapter.get("paragraphs")
     if not isinstance(raw_paragraphs, list) or not raw_paragraphs:
@@ -284,6 +294,7 @@ def _parse_chapter(item: object, where: str, problems: list[str]) -> SourceChapt
             sentences: list[str] = []
             for sentence_index, sentence in enumerate(list(raw_paragraph)):
                 if isinstance(sentence, str):
+                    _check_storable(sentence, f"{paragraph_where}[{sentence_index}]", problems)
                     sentences.append(sentence)
                 else:
                     problems.append(f"{paragraph_where}[{sentence_index}]: 문자열이 아니다.")
@@ -300,6 +311,19 @@ def _required_str(item: dict[str, object], key: str, where: str, problems: list[
         problems.append(f"{where}.{key}: 문자열이어야 한다.")
         return None
     return value
+
+
+def _check_storable(text: str, where: str, problems: list[str]) -> None:
+    """백엔드가 저장할 수 없는 글자가 있으면 그 위치와 코드 포인트를 problems에 담는다.
+
+    글자 자체는 적지 않는다. 짝이 없는 서로게이트는 출력할 수 없고, U+0000은 보이지 않는다.
+    """
+    found = UNSTORABLE_CHARACTER.search(text)
+    if found is not None:
+        problems.append(
+            f"{where}: {found.start() + 1}번째 글자(U+{ord(found.group()):04X})는 백엔드가 "
+            "저장할 수 없다."
+        )
 
 
 # --- 장면 나누기 --------------------------------------------------------------------------
