@@ -254,6 +254,38 @@ async def test_unread_manifest_is_rejected_with_reader_errors_only(
     assert store.calls == []
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("bundle_type", "music", id="music"),
+        pytest.param("schema_version_no", 2, id="version-2"),
+    ],
+)
+async def test_unacceptable_kind_or_version_is_the_one_manifest_error_without_read_errors(
+    key: str, value: object
+) -> None:
+    """받을 수 없는 종류나 버전은 manifest.json의 오류 하나로 끝낸다(1차 리뷰 BEH-1).
+
+    어댑터는 종류를 판정하기 전에 적힌 파일을 모두 읽으므로, 다른 파일의 읽기 오류도 함께 온다.
+    그 파일은 검사하지 않는 파일이므로 그 오류도 응답하지 않는다(E3 S3.3, docs/API.md 4.9절).
+    """
+    draft = normal_bundle()
+    draft.manifest[key] = value
+    read_error = BundleError(file=SCENES, reason="묶음의 최상위에 scenes.jsonl이(가) 없습니다.")
+    bundle = dataclasses.replace(
+        to_read_bundle(draft, errors=[read_error]),
+        jsonl_files={SENTENCES: to_read_bundle(draft).jsonl_files[SENTENCES]},
+    )
+    store = FakeBookStore()
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), store))
+
+    [stop] = validate(bundle).errors
+    assert stop.file == MANIFEST
+    assert detail == [detail_item(stop)]
+    assert store.saved_books == []
+
+
 async def test_errors_are_not_truncated_and_keep_the_order_of_the_reader() -> None:
     errors = [BundleError(file=MANIFEST, reason=f"읽기 오류 {n:03d}") for n in range(150)]
 

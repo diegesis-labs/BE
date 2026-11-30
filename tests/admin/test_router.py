@@ -17,6 +17,7 @@ docs/backlog/epic-3/testcase.md의 TC-3.5.5, TC-3.5.6, TC-3.5.11과, 관문이 �
 """
 
 import ast
+import dataclasses
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -33,6 +34,7 @@ from app.books.repository import get_books_repository
 from app.core import security
 from app.core.config import get_settings
 from app.core.gate import get_login_lookup
+from app.core.ports import BundleError
 from app.main import create_app
 from tests.support.auth_fakes import FakeAuthStore
 from tests.support.bundles import (
@@ -532,6 +534,65 @@ def test_openapi_documents_the_route_with_a_multipart_file(client: TestClient) -
     }
     book = resolve(document, success["properties"]["book"])
     assert set(book["required"]) == {"id", "version_no"}
+
+
+def test_openapi_documents_the_missing_file_as_400_in_error_format(client: TestClient) -> None:
+    """file 필드가 없는 요청의 400을 다른 입력 경로처럼 문서에 싣는다(1차 리뷰 ARC-2).
+
+    본문을 매개변수로 받지 않으므로 FastAPI가 400을 스스로 싣지 않는다. 문서의 형식은 실제 응답과
+    같은 공통 에러 형식이다(app/core/errors.py).
+    """
+    document = client.get(OPENAPI_PATH).json()
+    actual = upload(client, b"zip", field="attachment").json()
+
+    operation = document["paths"][BUNDLES_PATH]["post"]
+    error = resolve(
+        document, operation["responses"]["400"]["content"]["application/json"]["schema"]
+    )
+    assert set(error["properties"]) == set(actual) == {"code", "message", "detail"}
+    assert error["properties"]["code"]["const"] == actual["code"] == "VALIDATION_ERROR"
+
+
+# --- 인코딩할 수 없는 이름 (1차 리뷰 COR-2) ------------------------------------------
+# 응답은 UTF-8로 보내므로 짝이 없는 서로게이트를 그대로 담을 수 없다. JSON의 \ud800 같은
+# 이스케이프로 manifest.json의 파일 이름이나 JSONL의 키에 들어올 수 있다. 응답에는 reason의 값처럼
+# \ud800 같은 글자로 바꿔 담는다.
+
+
+def test_file_name_with_a_lone_surrogate_is_escaped_in_the_bundle_invalid_detail(
+    client: TestClient, reader: FakeBundleReader, book_store: FakeBookStore
+) -> None:
+    draft = normal_bundle()
+    draft.manifest["files"]["sentences"] = "s\ud800.jsonl"
+    missing = BundleError(
+        file="s\ud800.jsonl", reason="묶음의 최상위에 s\ud800.jsonl이(가) 없습니다."
+    )
+    read = to_read_bundle(draft, errors=[missing])
+    reader.result = dataclasses.replace(
+        read, jsonl_files={"scenes.jsonl": read.jsonl_files["scenes.jsonl"]}
+    )
+
+    response = upload(client, b"zip")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == [
+        {"file": "s\\ud800.jsonl", "reason": "묶음의 최상위에 s\\ud800.jsonl이(가) 없습니다."}
+    ]
+    assert book_store.saved_books == []
+
+
+def test_file_name_and_field_with_lone_surrogates_are_escaped_in_ignored_fields(
+    client: TestClient, reader: FakeBundleReader
+) -> None:
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = "c\ud800.jsonl"
+    draft.scenes[0]["note\udc00"] = 1
+    reader.result = to_read_bundle(draft)
+
+    response = upload(client, b"zip")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["ignored_fields"] == [{"file": "c\\ud800.jsonl", "field": "note\\udc00"}]
 
 
 # --- 의존 방향 ------------------------------------------------------------------

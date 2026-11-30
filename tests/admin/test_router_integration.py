@@ -16,6 +16,7 @@ docs/backlog/epic-3/testcase.md의 TC-3.5.1 ~ TC-3.5.4, TC-3.5.7 ~ TC-3.5.10, TC
 """
 
 import asyncio
+import json
 import math
 import uuid
 from collections.abc import Iterator
@@ -366,6 +367,37 @@ def test_music_bundle_is_bundle_invalid(clean_db: str, client: TestClient) -> No
     [item] = assert_bundle_invalid(response)
     assert set(item) == {"file", "reason"}
     assert item["file"] == "manifest.json"
+    assert row_counts(clean_db) == NO_ROWS
+
+
+def ascii_jsonl(values: list[Any]) -> bytes:
+    """줄마다 JSON 하나. ASCII 밖의 글자는 JSON의 이스케이프(\\u0000, \\udfff)로 쓴다."""
+    return "".join(json.dumps(value) + "\n" for value in values).encode("ascii")
+
+
+def test_text_that_cannot_be_stored_is_bundle_invalid_and_leaves_nothing(
+    clean_db: str, client: TestClient
+) -> None:
+    """캡션의 짝이 없는 서로게이트와 문장의 U+0000은 그 줄의 BUNDLE_INVALID다(1차 리뷰 COR-1).
+
+    검증을 통과하면 저장하다가 데이터베이스의 오류로 위치 없는 500이 된다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.scenes[0]["caption"] = "c\udfff"
+    draft.sentences[3]["text"] = "a\u0000b"
+    overrides = {
+        "sentences.jsonl": ascii_jsonl(draft.sentences),
+        "scenes.jsonl": ascii_jsonl(draft.scenes),
+    }
+
+    response = upload(client, token, to_zip_bytes(normal_bundle(), overrides=overrides))
+
+    detail = assert_bundle_invalid(response)
+    assert sorted((item["file"], item["line_no"]) for item in detail) == [
+        ("scenes.jsonl", 1),
+        ("sentences.jsonl", 4),
+    ]
     assert row_counts(clean_db) == NO_ROWS
 
 

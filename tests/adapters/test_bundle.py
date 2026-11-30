@@ -7,6 +7,7 @@ normal_bundle()이고, to_zip_bytes()로 zip의 바이트로 바꾼다. 각 케�
 (testcase.md 머리). reason은 글자 그대로 견주지 않는다.
 """
 
+import bz2
 import io
 import json
 import struct
@@ -20,7 +21,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from app.adapters.bundle import ZipBundleReader
+from app.adapters.bundle import ZipBundleReader, _unique_names
 from app.core.config import get_settings
 from app.core.ports import JsonLine, ReadBundle, VectorRow
 from tests.support.bundles import normal_bundle, to_read_bundle, to_zip_bytes
@@ -331,6 +332,113 @@ def test_corrupted_entry_is_an_error_of_that_file_not_an_exception() -> None:
     assert set(bundle.vector_files) == {VECTORS}
 
 
+# --- 푼 양을 미리 막을 수 없는 압축 방식 (1차 리뷰 SEC-1) ------------------------------
+
+# zipfile은 DEFLATED에서만 풀 양을 정해 두고 푼다. 나머지 방식은 읽은 압축 덩어리를 끝까지 푼 뒤에
+# 자르므로, 목차에 적힌 크기로는 메모리를 막을 수 없다.
+UNBOUNDED_METHODS = [
+    pytest.param(zipfile.ZIP_BZIP2, id="bzip2"),
+    pytest.param(zipfile.ZIP_LZMA, id="lzma"),
+    pytest.param(zipfile.ZIP_ZSTANDARD, id="zstandard"),
+]
+
+
+def recompressed(data: bytes, name: str, compress_type: int) -> bytes:
+    """data의 zip에서 name 항목만 compress_type으로 다시 담은 zip. 나머지 항목은 deflate다."""
+    buffer = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(data)) as source,
+        zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as target,
+    ):
+        for info in source.infolist():
+            method = compress_type if info.filename == name else zipfile.ZIP_DEFLATED
+            target.writestr(info.filename, source.read(info), compress_type=method)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def opened_entries(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """ZipFile.open으로 연 항목의 이름. zip을 만든 뒤 읽기 직전에 목록을 비운다."""
+    names: list[str] = []
+    original_open = zipfile.ZipFile.open
+
+    def recording_open(self: zipfile.ZipFile, name: Any, *args: Any, **kwargs: Any) -> Any:
+        names.append(name.filename if isinstance(name, zipfile.ZipInfo) else str(name))
+        return original_open(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", recording_open)
+    return names
+
+
+@pytest.mark.parametrize("compress_type", UNBOUNDED_METHODS)
+def test_entry_compressed_with_a_method_that_cannot_be_bounded_is_not_opened(
+    compress_type: int, opened_entries: list[str]
+) -> None:
+    """bzip2, LZMA, Zstandard로 담긴 항목은 열지 않고 그 파일의 오류로 둔다.
+
+    나머지 파일은 읽는다(1차 리뷰 SEC-1).
+    """
+    data = recompressed(to_zip_bytes(normal_bundle()), SCENES, compress_type)
+    opened_entries.clear()
+
+    bundle = read(data)
+
+    assert error_keys(bundle) == [(SCENES, None)]
+    assert "압축 방식" in bundle.errors[0].reason
+    assert SCENES not in opened_entries
+    assert SCENES not in bundle.jsonl_files
+    expected = to_read_bundle(normal_bundle())
+    assert bundle.jsonl_files[SENTENCES] == expected.jsonl_files[SENTENCES]
+    assert bundle.vector_files == expected.vector_files
+
+
+def test_bzip2_entry_declaring_a_small_size_is_never_decompressed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """리뷰의 재현: 목차에는 100바이트로 적고 실제로는 0으로 8MiB인 bzip2 항목.
+
+    목차의 크기로 상한을 통과해도, 압축을 풀기 시작하면 zipfile이 덩어리를 끝까지 푼다. 그래서 푸는
+    것 자체를 시작하지 않아야 한다(ADR-045, E3 "못 박을 것").
+    """
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = "bomb.jsonl"
+    deflated = to_zip_bytes(draft, overrides={"bomb.jsonl": b"\0" * (8 * ONE_MB)})
+    data = patch_declared_size(
+        recompressed(deflated, "bomb.jsonl", zipfile.ZIP_BZIP2), "bomb.jsonl", 100
+    )
+    decompressors: list[object] = []
+    original = bz2.BZ2Decompressor
+
+    def recording_decompressor() -> bz2.BZ2Decompressor:
+        decompressor = original()
+        decompressors.append(decompressor)
+        return decompressor
+
+    monkeypatch.setattr(bz2, "BZ2Decompressor", recording_decompressor)
+
+    bundle = read(data)
+
+    assert error_keys(bundle) == [("bomb.jsonl", None)]
+    assert decompressors == []
+
+
+@pytest.mark.parametrize(
+    "compress_type",
+    [
+        pytest.param(zipfile.ZIP_STORED, id="stored"),
+        pytest.param(zipfile.ZIP_DEFLATED, id="deflated"),
+    ],
+)
+def test_stored_and_deflated_entries_are_read(compress_type: int) -> None:
+    """푼 양을 정해 두고 읽을 수 있는 두 방식은 그대로 읽는다."""
+    draft = normal_bundle()
+    data = recompressed(to_zip_bytes(draft), SCENES, compress_type)
+
+    bundle = read(data)
+
+    assert bundle == to_read_bundle(draft)
+
+
 # --- TC-3.2.4 manifest.json -------------------------------------------------------
 
 
@@ -598,6 +706,30 @@ def test_values_of_a_vector_file_are_passed_through_unchecked() -> None:
     ]
 
 
+def test_row_whose_embedding_is_null_is_passed_through_as_none() -> None:
+    """embedding이 null인 행이 있어도 파일 전체를 읽지 못한 것으로 치지 않는다(1차 리뷰 COR-3).
+
+    그 행은 embedding이 None인 행으로 넘긴다. 그 벡터를 장면의 ID와 함께 오류로 올리고, 같은 파일의
+    다른 오류도 함께 찾는 것은 검증 로직의 일이다(E3 S3.2 "어댑터는 규격을 검사하지 않습니다").
+    """
+    ids, values = normal_vector_columns()
+    vector_file = parquet_bytes(
+        {
+            "id": pa.array(ids, pa.string()),
+            "embedding": pa.array([values[0], None, values[2]], pa.list_(pa.float32())),
+        }
+    )
+
+    bundle = read(to_zip_bytes(normal_bundle(), overrides={VECTORS: vector_file}))
+
+    assert bundle.errors == []
+    assert bundle.vector_files[VECTORS] == [
+        VectorRow(id="s1", embedding=values[0]),
+        VectorRow(id="s2", embedding=None),
+        VectorRow(id="s3", embedding=values[2]),
+    ]
+
+
 def vector_file_without(column: str) -> bytes:
     ids, values = normal_vector_columns()
     columns = {
@@ -800,6 +932,35 @@ def test_file_named_twice_is_read_once_and_reported_once() -> None:
 
     assert error_keys(bundle) == [("gone.parquet", None)]
     assert list(bundle.jsonl_files) == [SENTENCES]
+
+
+class CountingName(str):
+    """견줄 때마다 수를 세는 파일 이름. 이름을 겹치지 않게 모으는 데 몇 번 견주는지 본다."""
+
+    comparisons = 0
+
+    def __eq__(self, other: object) -> bool:
+        CountingName.comparisons += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def test_collecting_named_files_does_not_compare_every_pair_of_names() -> None:
+    """manifest.json에 적힌 이름이 늘어도 견주는 횟수가 이름 수의 제곱으로 늘지 않는다.
+
+    1차 리뷰 SEC-4.
+
+    이름을 목록에 모으며 `in`으로 겹침을 보면, 이름 n개에 n²/2번을 견준다. manifest.json 하나로
+    요청 스레드를 오래 붙잡을 수 있다.
+    """
+    names = [CountingName(f"vectors-{n}.parquet") for n in range(2000)]
+    CountingName.comparisons = 0
+
+    unique = _unique_names([*names, names[0], 7, None])
+
+    assert unique == names
+    assert CountingName.comparisons < len(names)
 
 
 # --- 생성 -----------------------------------------------------------------------

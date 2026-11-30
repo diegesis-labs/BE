@@ -972,6 +972,108 @@ def test_every_error_is_returned_without_a_cap() -> None:
     assert all("text" in error.reason for error in result.errors)
 
 
+# --- 저장할 수 없는 글자 (1차 리뷰 COR-1) ------------------------------------------------
+
+
+def rename_vector(old: str, new: str) -> Mutation:
+    """벡터 파일에서 장면 old를 가리키는 행의 id를 new로 바꾼다."""
+
+    def mutate(draft: BundleDraft) -> None:
+        rows = draft.vectors[MUQ_VECTORS]
+        [position] = [n for n, (row_id, _) in enumerate(rows) if row_id == old]
+        rows[position] = (new, rows[position][1])
+
+    return mutate
+
+
+# (file, line_no, 바꾼 곳, reason에 들어 있어야 하는 것). U+0000은 데이터베이스가 글자로 저장하지
+# 못하고, 짝이 없는 서로게이트는 UTF-8로 나타낼 수 없다(docs/AI_CONTRACT.md 2절). JSON의 \u0000과
+# \ud800 같은 이스케이프로 묶음에 들어올 수 있다.
+UNSTORABLE_CASES = [
+    pytest.param(
+        MANIFEST, None, put("book.title", "견본\u0000소설"), ("book.title", "U+0000"), id="title"
+    ),
+    pytest.param(
+        MANIFEST, None, put("book.author", "견본\ud800"), ("book.author", "U+D800"), id="author"
+    ),
+    pytest.param(
+        MANIFEST, None, put("book.language", "k\u0000o"), ("book.language",), id="language"
+    ),
+    pytest.param(
+        MANIFEST,
+        None,
+        put("book.chapters.1.title", "제2\udfff장"),
+        ("book.chapters.1.title", "U+DFFF"),
+        id="chapter-title",
+    ),
+    pytest.param(
+        SENTENCES, 4, put_field("sentences", 4, "text", "a\u0000b"), ("text",), id="text-nul"
+    ),
+    pytest.param(
+        SENTENCES,
+        4,
+        put_field("sentences", 4, "text", "a\ud800b"),
+        ("text", "U+D800"),
+        id="text-surrogate",
+    ),
+    pytest.param(
+        SCENES, 1, put_field("scenes", 1, "caption", "c\udfff"), ("caption",), id="caption"
+    ),
+    pytest.param(
+        SCENES,
+        1,
+        combine(put_field("scenes", 1, "id", "s\u00001"), rename_vector("s1", "s\u00001")),
+        ("id",),
+        id="scene-id",
+    ),
+    pytest.param(
+        SCENES, 1, put_field("scenes", 1, "tags", ["calm", "a\u0000"]), ("tags",), id="tag"
+    ),
+    pytest.param(
+        SCENES,
+        1,
+        put_field("scenes", 1, "mentioned_tracks", [{"title": "곡\u0000", "artist": None}]),
+        ("mentioned_tracks.0.title",),
+        id="track-title",
+    ),
+    pytest.param(
+        SCENES,
+        1,
+        put_field("scenes", 1, "mentioned_tracks", [{"title": "곡", "artist": "가\ud800"}]),
+        ("mentioned_tracks.0.artist",),
+        id="track-artist",
+    ),
+]
+
+
+@pytest.mark.parametrize(("file", "line_no", "mutation", "in_reason"), UNSTORABLE_CASES)
+def test_text_that_cannot_be_stored_is_one_error_on_that_field(
+    file: str, line_no: int | None, mutation: Mutation, in_reason: tuple[str, ...]
+) -> None:
+    """저장하는 문자열에 U+0000이나 짝이 없는 서로게이트가 있으면 그 자리의 오류 하나다.
+
+    검증을 통과시키면 저장하다가 데이터베이스의 오류로 위치 없는 500이 된다.
+    """
+    error = assert_single_error(validate_draft(changed(mutation)), file, line_no)
+
+    for expected in in_reason:
+        assert expected in error.reason, error.reason
+
+
+def test_characters_outside_the_basic_plane_are_stored_as_they_are() -> None:
+    """짝이 맞는 글자(이모지 같은 BMP 밖의 글자)는 저장할 수 있으므로 받는다."""
+    draft = changed(
+        put("book.title", "견본 소설 😀"),
+        put_field("sentences", 4, "text", "웃었다 😀"),
+        put_field("scenes", 1, "caption", "calm piano 🎹"),
+    )
+
+    book = assert_passes(validate_draft(draft))
+
+    assert book.title == "견본 소설 😀"
+    assert scene_of(book, "s1").caption == "calm piano 🎹"
+
+
 # --- TC-3.3.11 받지 않는 종류와 버전 ----------------------------------------------------
 
 # (바꾼 곳, reason에 들어 있어야 하는 것). 앞의 셋이 TC-3.3.11이고, 나머지는 manifest.json으로
