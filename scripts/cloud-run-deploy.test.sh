@@ -8,9 +8,10 @@
 # 그래서 실제 gcloud, git, curl 대신 PATH의 맨 앞에 둔 가짜 명령이 받은 인자를 기록하고, 테스트는
 # 그 기록을 본다. 가짜 명령 없이 반영 스크립트를 돌리지 않는다. jq는 실제의 것을 쓴다(값만 읽는다).
 #
-# Cloud Run은 Docker Hub의 이미지로 돈 실행과 리비전의 이미지를 태그가 아니라
-# mirror.gcr.io/<저장소>@sha256:<linux/amd64 이미지의 digest>로 기록한다(2026-11-29 실측). 가짜
-# gcloud도 그렇게 답하고, 가짜 curl은 Docker Hub의 토큰과 매니페스트(이미지 목록) 요청에 답한다.
+# Cloud Run은 Artifact Registry의 원격 저장소(Docker Hub를 받아 오는 dockerhub)로 받은 이미지로 돈
+# 실행과 리비전의 이미지를 태그가 아니라 <원격 저장소>/<저장소>@sha256:<linux/amd64 이미지의 digest>로
+# 기록한다(2026-11-30 실측). 가짜 gcloud도 그렇게 답하고, 가짜 curl은 Docker Hub의 토큰과
+# 매니페스트(이미지 목록) 요청에 답한다. digest는 원격 저장소가 받아 오는 Docker Hub에서 읽는다.
 # 가짜 레지스트리가 태그 sha-<커밋>의 linux/amd64 이미지에 주는 digest는 sha256:<커밋><0 24개>다.
 set -u
 
@@ -56,8 +57,9 @@ lacks() { # lacks <설명> <없어야 할 문구> <본문>
 SHA="0123456789abcdef0123456789abcdef01234567"
 OTHER="fedcba9876543210fedcba9876543210fedcba98"
 REPO="diegesis-labs/BE"
-IMAGE="docker.io/x/diegesis-be:sha-$SHA"
-OLD_IMAGE="docker.io/x/diegesis-be:sha-$OTHER"
+AR="asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub"
+IMAGE="$AR/x/diegesis-be:sha-$SHA"
+OLD_IMAGE="$AR/x/diegesis-be:sha-$OTHER"
 URL="https://diegesis-be-abc123-as.a.run.app"
 HEALTH_OK='{"status":"ok"}'
 
@@ -65,7 +67,7 @@ digest_of() { # digest_of <이미지> — 가짜 레지스트리가 그 태그�
   printf 'sha256:%s000000000000000000000000' "${1##*:sha-}"
 }
 recorded() { # recorded <이미지> — Cloud Run이 그 이미지로 돈 실행과 리비전에 기록하는 이미지
-  printf 'mirror.gcr.io/x/diegesis-be@%s' "$(digest_of "$1")"
+  printf '%s/x/diegesis-be@%s' "$AR" "$(digest_of "$1")"
 }
 
 STATE="$TMP/state"
@@ -83,7 +85,7 @@ JOB_IMAGE_FILE="$STATE/job-image"
 #   run jobs update      — --image의 값을 Job의 이미지로 기억한다. JOB_UPDATE_FAIL=1이면 실패한다.
 #   run jobs execute     — MAIN_AFTER_EXECUTE가 있으면 main의 최신을 그 값으로 바꾼다(실행을 기다리는
 #                          사이에 새 커밋이 합쳐진 경우). EXECUTE_FAIL=1이면 실패한다. 실행의 이미지는
-#                          Cloud Run처럼 Job의 이미지를 mirror.gcr.io/…@digest로 바꿔 답하며,
+#                          Cloud Run처럼 Job의 이미지를 <원격 저장소>/…@digest로 바꿔 답하며,
 #                          EXECUTION_IMAGE가 있으면 그 값이다(다른 반영이 그 사이에 Job의 이미지를 바꾼
 #                          경우).
 #   run services update  — --image의 값을 서비스가 쓰는 이미지로 기억한다.
@@ -93,13 +95,12 @@ JOB_IMAGE_FILE="$STATE/job-image"
 #                          최신 리비전)과 TRAFFIC_PERCENT(없으면 100)다.
 #   run revisions describe — 준비된 최신 리비전은 서비스가 쓰는 이미지로, 다른 리비전은
 #                          OTHER_REVISION_IMAGE로 돈다고 답한다. 앞의 것은 Cloud Run처럼
-#                          mirror.gcr.io/…@digest로 답한다. 서비스의 템플릿은 태그 그대로다.
+#                          <원격 저장소>/…@digest로 답한다. 서비스의 템플릿은 태그 그대로다.
 cat >"$STUB_BIN/gcloud" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GCLOUD_LOG"
-recorded() { # recorded <docker.io/<저장소>:sha-<커밋>> — Cloud Run이 기록하는 꼴
-  local repo="${1#docker.io/}"
-  printf 'mirror.gcr.io/%s@sha256:%s000000000000000000000000' "${repo%:*}" "${1##*:sha-}"
+recorded() { # recorded <원격 저장소>/<저장소>:sha-<커밋> — Cloud Run이 기록하는 꼴(태그 대신 digest)
+  printf '%s@sha256:%s000000000000000000000000' "${1%:*}" "${1##*:sha-}"
 }
 option() { # option <이름> <인자...> — "--이름 값"이나 "--이름=값"의 값
   local name="$1" prev="" a value=""
@@ -365,12 +366,16 @@ lacks "토큰을 명령 인자에 남기지 않는다" "fake-registry-token" "$(
 echo "TC-2.3.7 반영할 이미지의 digest — Cloud Run은 실행과 리비전의 이미지를 digest로 기록한다"
 EXECUTION_IMAGE="$IMAGE" run "$IMAGE"
 check "실행의 이미지가 태그 그대로 기록돼도 0" 0 "$RC"
-EXECUTION_IMAGE="docker.io/x/diegesis-be@$(digest_of "$IMAGE")" run "$IMAGE"
-check "docker.io/<저장소>@<그 digest>로 기록돼도 0" 0 "$RC"
-EXECUTION_IMAGE="mirror.gcr.io/y/other@$(digest_of "$IMAGE")" run "$IMAGE"
+EXECUTION_IMAGE="$AR/x/diegesis-be@$(digest_of "$IMAGE")" run "$IMAGE"
+check "원격 저장소의 <저장소>@<그 digest>로 기록되면 0" 0 "$RC"
+for other_host in mirror.gcr.io docker.io; do
+  EXECUTION_IMAGE="$other_host/x/diegesis-be@$(digest_of "$IMAGE")" run "$IMAGE"
+  check "digest가 같아도 원격 저장소가 아닌 이름(${other_host})이면 1" 1 "$RC"
+done
+EXECUTION_IMAGE="$AR/y/other@$(digest_of "$IMAGE")" run "$IMAGE"
 check "digest가 같아도 다른 저장소면 1" 1 "$RC"
 lacks "그때 서비스의 이미지를 바꾸지 않는다" "run services update" "$(gcloud_calls)"
-EXECUTION_IMAGE="mirror.gcr.io/x/diegesis-be@$(digest_of "$OLD_IMAGE")" run "$IMAGE"
+EXECUTION_IMAGE="$AR/x/diegesis-be@$(digest_of "$OLD_IMAGE")" run "$IMAGE"
 check "다른 digest(다른 커밋의 이미지)로 돌았으면 1" 1 "$RC"
 contains "그때 반영할 이미지의 digest를 알린다" "$(digest_of "$IMAGE")" "$ERR"
 for failing in token manifest; do
@@ -529,18 +534,26 @@ rejected() { # rejected <설명> <표준 오류에 있어야 할 문구> — 직
   check "$1: curl을 부르지 않는다" "" "$(curl_calls)"
   contains "$1: 이유를 표준 오류에 쓴다" "$2" "$ERR"
 }
-run "docker.io/x/diegesis-be:latest"
+run "$AR/x/diegesis-be:latest"
 rejected "latest 태그" "sha-$SHA"
-run "docker.io/x/diegesis-be:sha-$OTHER"
+run "$AR/x/diegesis-be:sha-$OTHER"
 rejected "다른 커밋의 sha- 태그" "sha-$SHA"
-run "docker.io/x/diegesis-be:sha-${SHA:0:7}"
+run "$AR/x/diegesis-be:sha-${SHA:0:7}"
 rejected "짧은 sha- 태그" "sha-$SHA"
+run "docker.io/x/diegesis-be:sha-$SHA"
+rejected "Docker Hub를 직접 가리키는 이미지" "$AR/"
 run "ghcr.io/x/diegesis-be:sha-$SHA"
-rejected "Docker Hub가 아닌 레지스트리" "docker.io/"
+rejected "다른 레지스트리" "$AR/"
+run "asia-southeast1-docker.pkg.dev/diegesis-front/other/x/diegesis-be:sha-$SHA"
+rejected "다른 Artifact Registry 저장소" "$AR/"
+run "asia-southeast1-dockerxpkgxdev/diegesis-front/dockerhub/x/diegesis-be:sha-$SHA"
+rejected "호스트의 점 자리에 다른 글자가 든 이미지" "$AR/"
 run "x/diegesis-be:sha-$SHA"
-rejected "레지스트리를 적지 않은 이미지" "docker.io/"
-run "docker.io/diegesis-be:sha-$SHA"
-rejected "이름 없이 저장소만 있는 이미지" "docker.io/"
+rejected "레지스트리를 적지 않은 이미지" "$AR/"
+run "$AR/diegesis-be:sha-$SHA"
+rejected "이름 없이 저장소만 있는 이미지" "$AR/"
+run "$AR/x/y/diegesis-be:sha-$SHA"
+rejected "경로가 깊은 이미지" "$AR/"
 run
 rejected "인자 없음" "사용법"
 run "$IMAGE" "$IMAGE"
@@ -552,9 +565,9 @@ rejected "인자 두 개" "사용법"
   printf '%s %s\n' "$PASS" "$FAIL" >"$TMP/sub"
 )
 read -r PASS FAIL <"$TMP/sub"
-G_SHA="${SHA:0:7}" run "docker.io/x/diegesis-be:sha-${SHA:0:7}"
+G_SHA="${SHA:0:7}" run "$AR/x/diegesis-be:sha-${SHA:0:7}"
 rejected "짧은 GITHUB_SHA" "GITHUB_SHA"
-G_SHA="$(printf '%s' "$SHA" | tr 'a-f' 'A-F')" run "docker.io/x/diegesis-be:sha-$(printf '%s' "$SHA" | tr 'a-f' 'A-F')"
+G_SHA="$(printf '%s' "$SHA" | tr 'a-f' 'A-F')" run "$AR/x/diegesis-be:sha-$(printf '%s' "$SHA" | tr 'a-f' 'A-F')"
 rejected "대문자 GITHUB_SHA" "GITHUB_SHA"
 (
   unset G_REPO

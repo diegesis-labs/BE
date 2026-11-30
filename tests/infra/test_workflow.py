@@ -48,12 +48,15 @@ DEPLOY_ACCOUNT_EXPR = "${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}"
 DEPLOY_PERMISSIONS = {"contents": "read", "id-token": "write"}
 
 # 반영 step의 명령. 이미지는 이 커밋의 sha- 태그이며, 셸이 env의 DOCKERHUB_IMAGE와 Actions가
-# 넣어 주는 GITHUB_SHA로 채운다. latest로 반영하지 않는다(docs/INFRA.md 3.7절).
+# 넣어 주는 GITHUB_SHA로 채운다. latest로 반영하지 않는다(docs/INFRA.md 3.7절). Cloud Run은
+# Docker Hub의 이미지를 Artifact Registry의 원격 저장소 dockerhub로 받는다(ADR-040).
 DEPLOY_COMMAND = "scripts/cloud-run-deploy.sh"
-DEPLOY_IMAGE_ARG = "docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}"
+DEPLOY_IMAGE_ARG = (
+    "asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}"
+)
 
 # scripts/prod_env.py와 scripts/cloud-run-deploy.sh가 같은 값을 써야 하는 상수(E2 S2.3).
-SHARED_DEPLOY_CONSTANTS = ("PROJECT", "REGION", "SERVICE", "JOB")
+SHARED_DEPLOY_CONSTANTS = ("PROJECT", "REGION", "SERVICE", "JOB", "ARTIFACT_REPOSITORY")
 
 # 로그인과 push를 거는 조건. `&&`로 이은 아래 두 항만 있어야 한다. 순서는 따지지 않는다.
 MAIN_PUSH_TERMS = {"github.event_name == 'push'", "github.ref == 'refs/heads/main'"}
@@ -661,6 +664,13 @@ def test_deploy_step_is_last_and_calls_deploy_script_with_commit_image() -> None
     assert step.get("env") == {"DOCKERHUB_IMAGE": IMAGE_EXPR}, (
         f"반영 step의 env가 다르다: {step.get('env')!r}"
     )
+
+
+def test_deploy_image_is_in_the_remote_repository_of_the_deploy_scripts() -> None:
+    # 반영 step이 넘기는 이미지의 저장소는 두 반영 스크립트가 정한 원격 저장소와 같아야 한다.
+    # 다르면 반영 스크립트가 입력을 거절해 main의 반영이 멈춘다.
+    host = f"{prod_env.REGION}-docker.pkg.dev/{prod_env.PROJECT}/{prod_env.ARTIFACT_REPOSITORY}/"
+    assert DEPLOY_IMAGE_ARG.startswith(host), f"{DEPLOY_IMAGE_ARG}가 {host} 아래가 아니다"
 
 
 def test_deploy_script_is_called_from_one_place_only() -> None:
