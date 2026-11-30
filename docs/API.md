@@ -416,7 +416,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **설명**
     - `embedding_model`은 선곡에 쓰는 임베딩 모델의 이름입니다. 사용자가 설정을 바꾸기 전에는 기본값이 들어 있습니다.
-    - `available_embedding_models`는 고를 수 있는 임베딩 모델의 이름 목록이며, 백엔드에 등록된 모델이 모두 들어 있습니다. 모델은 산출물 묶음을 적재할 때 등록되므로, 이 목록은 묶음을 올릴 때마다 늘어날 수 있습니다.
+    - `available_embedding_models`는 고를 수 있는 임베딩 모델의 이름 목록이며, 백엔드에 등록된 모델이 모두 들어 있습니다. 모델은 백엔드 담당자가 데이터베이스에 직접 등록합니다([ADR-043](ADR.md#adr-043-임베딩-모델의-허용-목록)).
     - 선곡 방식은 장면에 맞춘 선곡 한 가지뿐이므로, 사용자가 바꿀 수 있는 것은 임베딩 모델뿐입니다([ADR-021](ADR.md#adr-021-선곡-방식의-추상화를-없애고-설정에는-임베딩-모델만-둔다)).
 
 - **`PUT /api/me/settings`**: 내 선곡 설정을 바꿉니다.
@@ -620,7 +620,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ```
 
   - **프론트엔드의 재생 규칙**: 후보 가운데 무엇을 틀지는 프론트엔드가 아래 규칙으로 정합니다([ADR-020](ADR.md#adr-020-위치-알림은-후보-k개를-돌려주고-프론트엔드가-재생할-곡을-고른다)).
-    1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. 그런 후보가 없으면 후보 가운데 하나를 무작위로 골라 재생합니다.
+    1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. 그런 후보가 없으면 후보 가운데 하나를 무작위로 골라 재생합니다. `designated`인 후보를 재생하는 방법은 위치 알림을 만드는 Epic에서 정합니다(5절).
     2. 재생은 구간이 시작하는 위치(`segment.start_ms`)에서 시작하고, 구간이 끝나는 위치(`segment.end_ms`)에서 멈춥니다. 구간이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다.
     3. 사용자가 싫어요를 누르면 그 후보의 반응 기록으로 `disliked`를 보내고(4.8절), 아직 틀지 않은 후보 가운데 하나를 무작위로 골라 재생합니다.
     4. 후보를 모두 싫어요로 넘겼다면, 다음 위치 알림을 보낼 때까지 곡을 틀지 않습니다.
@@ -628,7 +628,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **설명**
     - 요청의 `first_sentence_idx`와 `last_sentence_idx`는 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지의 안에 있어야 합니다. 그리고 요청의 `first_sentence_idx`는 `last_sentence_idx`보다 클 수 없습니다. 이를 어기면 `400 VALIDATION_ERROR`를 응답합니다.
-    - 후보는 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). 장면이 직접 언급 장면이고 지정 곡이 있으면 그 곡을 `selection_reason`이 `designated`인 후보로 맨 앞에 두고, 나머지는 장면과 가까운 순서로 둡니다. 그 사용자가 싫어요를 누른 적이 있는 구간은 후보에 들어 있지 않습니다. 남은 구간이 없으면 `candidates`는 빈 목록입니다.
+    - 후보는 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `selection_reason`은 그 후보가 뽑힌 이유이며 `embedding`과 `designated` 두 값이 있습니다. `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, 장면과 가까운 순서로 둡니다. `designated`는 장면의 본문에 직접 언급된 바로 그 곡이며, 맨 앞에 둡니다. `designated`인 후보는 우리 음악 목록의 구간이 아니라 Spotify에서 그 곡을 재생하기 위한 정보를 담으며, 그 형식은 위치 알림을 만드는 Epic에서 정합니다(5절, [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)). 위의 응답 예시는 `embedding`인 후보의 모양입니다. 그 사용자가 싫어요를 누른 적이 있는 구간은 후보에 들어 있지 않습니다. 남은 구간이 없으면 `candidates`는 빈 목록입니다.
     - `segment`는 그 후보의 구간 위치입니다. 프론트엔드는 곡의 맨 앞이 아니라 이 구간이 시작하는 위치(`start_ms`)부터 재생합니다.
     - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 보이는 범위에서 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 그래서 구간이 끝나서 멈췄거나 후보를 모두 넘겼다면, 다음 페이지에서 다시 곡이 나옵니다.
     - 후보의 `recommendation_id`는 다음 위치 알림의 `current_recommendation_id`와 4.8절의 반응 기록에 씁니다.
@@ -694,8 +694,20 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **Response Body** (`200 OK`): 적재가 끝난 뒤에 응답합니다.
 
     ```json
-    { "bundle_type": "book" }
+    {
+      "bundle_type": "book",
+      "book": { "id": "sample-novel", "version_no": 2 },
+      "ignored_fields": [
+        { "file": "scenes.jsonl", "field": "literary_tags" }
+      ]
+    }
     ```
+
+    | 응답 필드 | 설명 |
+    | --- | --- |
+    | `bundle_type` | 적재한 묶음의 종류입니다. |
+    | `book` | 적재한 책의 ID와, 이번 적재로 만들어진 버전의 번호입니다. 처음 올린 책은 `version_no`가 `1`이고, 같은 `id`의 책을 다시 올릴 때마다 1씩 커집니다. |
+    | `ignored_fields` | 묶음에 들어 있었지만 규격에 없어서 백엔드가 읽지 않은 필드의 목록입니다. 한 파일의 같은 필드는 여러 줄에 있어도 한 번만 담습니다. 없으면 빈 목록입니다. |
 
   - **Response Body** (`422 Unprocessable Entity`): 묶음이 규격에 어긋나면 아무것도 적재하지 않고 오류 목록을 응답합니다.
 
@@ -706,12 +718,67 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       "detail": [
         { "file": "scenes.jsonl", "line_no": 7, "reason": "end_sentence_idx(455)가 마지막 문장 인덱스(440)보다 큽니다." },
         { "file": "scenes.jsonl", "line_no": 9, "reason": "gems에 쓸 수 없는 값(fear)이 있습니다." },
-        { "file": "scene_embeddings.muq-mulan.parquet", "reason": "벡터의 차원이 512가 아닙니다." }
+        { "file": "manifest.json", "reason": "등록되지 않은 임베딩 모델(MuQ-MuLan)입니다." }
       ]
     }
     ```
 
-  - **설명**: 에러의 형식은 2.3절과 같고, `detail`이 `{ "file", "line_no", "reason" }`의 목록입니다. 묶음의 규격과 검증 항목은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다. 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재의 결과를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)). 오류의 `line_no`는 그 파일에서 문제가 있는 줄의 번호이며 1부터 셉니다. Parquet 파일처럼 줄을 가리킬 수 없는 파일의 오류에는 `line_no`가 없습니다.
+    올린 파일을 zip으로 읽을 수 없을 때에도 같은 코드로 응답하며, 이때는 가리킬 파일이 없으므로 `file`이 빈 문자열입니다.
+
+    ```json
+    {
+      "code": "BUNDLE_INVALID",
+      "message": "묶음이 규격에 맞지 않습니다.",
+      "detail": [{ "file": "", "reason": "zip 파일로 읽을 수 없습니다." }]
+    }
+    ```
+
+  - **Response Body** (`400 Bad Request`): 요청에 `file` 필드가 없으면 2.3절의 `VALIDATION_ERROR`를 응답합니다.
+  - **Response Body** (`413 Content Too Large`): 올린 파일이 설정값 `BUNDLE_MAX_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 크면 응답합니다.
+
+    ```json
+    { "code": "CONTENT_TOO_LARGE", "message": "묶음이 너무 큽니다." }
+    ```
+
+  - **설명**
+    - 에러의 형식은 2.3절과 같고, `BUNDLE_INVALID`의 `detail`은 `{ "file", "line_no", "reason" }`의 목록입니다. `file`은 문제가 있는 파일의 이름이며, 특정 파일을 가리킬 수 없으면 빈 문자열 `""`입니다. `line_no`는 그 파일에서 문제가 있는 줄의 번호이며 1부터 셉니다. `manifest.json`이나 Parquet 파일처럼 줄을 가리킬 수 없는 오류에는 `line_no`가 없습니다.
+    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
+    - 규격에 없는 필드는 오류가 아닙니다. 백엔드는 그 필드를 무시하고 적재한 뒤, 성공 응답의 `ignored_fields`로 알립니다. 관리자 화면은 이 목록을 보여 주어, 필드 이름을 잘못 적은 것을 알아챌 수 있게 합니다.
+    - 같은 책을 다시 올리면 기존 내용을 지우지 않고 새 버전으로 쌓으며, 독자에게는 가장 최신 버전만 보입니다([ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)).
+    - 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재의 결과를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)).
+    - 묶음의 규격과 검증 항목은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다. 응답과 오류를 이렇게 정한 이유는 [ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)에 있습니다.
+
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      actor A as 관리자
+      participant FE as 프론트엔드 (관리자 화면)
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      A->>FE: zip 파일 선택
+      FE->>BE: POST /api/admin/bundles (file)
+      BE->>BE: 로그인, 허용 목록, 관리자 권한 확인
+      alt file 필드가 없음
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 파일이 BUNDLE_MAX_SIZE_MB보다 큼
+        BE-->>FE: 413 CONTENT_TOO_LARGE
+      else
+        BE->>BE: zip과 manifest.json 읽기
+        BE->>DB: 등록된 임베딩 모델 조회
+        DB-->>BE: 모델의 이름과 차원
+        BE->>BE: 묶음 전체 검증, 규격에 없는 필드 모으기
+        alt 오류가 하나라도 있음
+          BE-->>FE: 422 BUNDLE_INVALID (오류 목록)
+        else 오류가 없음
+          BE->>DB: 하나의 트랜잭션으로 새 버전의 책, 챕터, 장면, 장면 벡터 저장
+          DB-->>BE: 저장 완료
+          BE-->>FE: 200 (bundle_type, book, ignored_fields)
+        end
+      end
+      FE-->>A: 결과 또는 오류 목록 표시
+    ```
 
 ### 4.10 관리자: 평가 자료 내보내기
 
@@ -740,7 +807,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     c41e7a90-...,5d3f1a2b-...,0,2026-12-01T12:01:10Z,reader@example.com,sample-novel,1,scene_0007,embedding,muq-mulan,trk_0042,trk_0042_s00,0,0.412,-0.6,-0.35,sad|melancholic,sadness,-0.55,-0.4,sad|melancholic,sadness|nostalgia
     ```
 
-  - **설명**: 한 줄이 후보 하나입니다. 위치 알림 응답 하나에 담긴 후보들은 같은 `candidate_list_id`를 가지며, `rank_idx`는 그 목록 안에서의 순서입니다(0부터 셉니다). 후보 가운데 실제로 재생된 것은 반응 기록 CSV의 `started`를 `recommendation_id`로 이어서 알 수 있습니다. 뒤의 여덟 열은 그 장면과 후보 구간의 평가 라벨입니다([AI_CONTRACT.md 2절](AI_CONTRACT.md#라벨에-대한-규칙)). `tags`와 `gems`처럼 값이 여러 개인 열은 한 칸 안에서 `|`로 잇습니다. 이 열들로 장면과 구간의 V-A 거리, 태그와 GEMS 차원의 일치 여부를 계산할 수 있습니다.
+  - **설명**: 한 줄이 후보 하나입니다. 위치 알림 응답 하나에 담긴 후보들은 같은 `candidate_list_id`를 가지며, `rank_idx`는 그 목록 안에서의 순서입니다(0부터 셉니다). 후보 가운데 실제로 재생된 것은 반응 기록 CSV의 `started`를 `recommendation_id`로 이어서 알 수 있습니다. 뒤의 여덟 열은 그 장면과 후보 구간의 평가 라벨입니다([AI_CONTRACT.md 2절](AI_CONTRACT.md#라벨에-대한-규칙)). 평가 라벨은 선택이므로, 묶음에 담기지 않은 라벨의 칸은 비어 있습니다. `tags`와 `gems`처럼 값이 여러 개인 열은 한 칸 안에서 `|`로 잇습니다. 이 열들로 장면과 구간의 V-A 거리, 태그와 GEMS 차원의 일치 여부를 계산할 수 있습니다.
 
 - **`GET /api/admin/exports/playback-events`**: 반응 기록을 CSV로 내려받습니다.
   - **Request Header**
@@ -768,3 +835,4 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 ## 5. 프론트엔드와 더 합의할 것
 
 - 독자가 페이지를 빠르게 연달아 넘길 때 위치 알림 요청을 얼마나 묶어서 보낼지 정해야 합니다.
+- 위치 알림 응답에서 `selection_reason`이 `designated`인 후보가 담을 정보의 형식과, 프론트엔드가 그 곡을 Spotify로 재생하는 방법을 정해야 합니다. 위치 알림을 만드는 Epic에서 정합니다(4.7절).
