@@ -1,0 +1,604 @@
+"""묶음 적재 service의 테스트(E3 S3.4, TC-3.4.1 ~ TC-3.4.8).
+
+가짜 BundleReader와 가짜 BookStore(tests/support/bundles.py)를 끼운다. zip과 데이터베이스를 쓰지
+않는다. 묶음은 normal_bundle()(testcase.md 머리의 "정상 묶음")을 한 곳씩 바꿔 to_read_bundle()로
+만든다. 어댑터가 읽지 못한 줄과 파일은, 읽은 묶음에서 그 줄이나 파일을 빼고 어댑터가 냈을 오류를
+errors에 넣어 만든다(app/core/ports.py의 ReadBundle의 약속).
+
+검증의 규칙은 tests/admin/test_validation*.py가 본다. 여기서는 service가 검증을 언제 부르고 그
+결과를 어떻게 쓰는지를 본다. 그래서 기대하는 값은 같은 입력으로 validate_book_bundle을 직접 불러
+얻는다.
+"""
+
+import ast
+import dataclasses
+import logging
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.admin import service as service_module
+from app.admin.service import BundleLoadResult, BundleService
+from app.admin.validation import (
+    BookValidation,
+    IgnoredField,
+    NormalizedEmbeddings,
+    validate_book_bundle,
+)
+from app.core.errors import AppError
+from app.core.ports import BookToStore, BundleError, EmbeddingModelInfo, ReadBundle
+from tests.support.bundles import (
+    SEEDED_MODELS,
+    BundleDraft,
+    FakeBookStore,
+    FakeBundleReader,
+    normal_book_to_store,
+    normal_bundle,
+    to_read_bundle,
+    vector_file_name,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SERVICE_PATH = REPO_ROOT / "app" / "admin" / "service.py"
+SERVICE_LOGGER = "app.admin.service"
+
+# 가짜 reader는 바이트를 읽지 않는다. service가 받은 바이트를 그대로 넘기는지만 본다.
+DATA = b"PK\x03\x04 bytes of an uploaded bundle"
+MANIFEST = "manifest.json"
+SENTENCES = "sentences.jsonl"
+SCENES = "scenes.jsonl"
+MUQ_VECTORS = vector_file_name("muq-mulan")
+
+BUNDLE_INVALID = (422, "BUNDLE_INVALID", "묶음이 규격에 맞지 않습니다.")
+
+
+def make_service(
+    reader: FakeBundleReader, store: FakeBookStore, *, schema_version_no: int = 1
+) -> BundleService:
+    return BundleService(reader=reader, store=store, book_schema_version_no=schema_version_no)
+
+
+async def rejected(service: BundleService) -> list[dict[str, Any]]:
+    """load가 BUNDLE_INVALID(422)로 끝나는지 확인하고 그 detail을 돌려준다.
+
+    다른 예외(AttributeError 같은 것)로 끝나면 pytest.raises가 그 예외를 그대로 올려 실패한다.
+    """
+    with pytest.raises(AppError) as exc_info:
+        await service.load(DATA)
+    error = exc_info.value
+    assert (error.status_code, error.code, error.message) == BUNDLE_INVALID
+    assert isinstance(error.detail, list)
+    return error.detail
+
+
+def detail_item(error: BundleError) -> dict[str, object]:
+    """docs/API.md 4.9절의 오류 항목. line_no는 있을 때만 키를 넣는다."""
+    item: dict[str, object] = {"file": error.file, "reason": error.reason}
+    if error.line_no is not None:
+        item["line_no"] = error.line_no
+    return item
+
+
+def places(detail: list[dict[str, Any]]) -> list[tuple[str, int | None]]:
+    return [(item["file"], item.get("line_no")) for item in detail]
+
+
+def validate(bundle: ReadBundle, *, schema_version_no: int = 1) -> BookValidation:
+    return validate_book_bundle(
+        bundle, registered_models=SEEDED_MODELS, accepted_schema_version_no=schema_version_no
+    )
+
+
+def without_line(bundle: ReadBundle, file: str, line_no: int) -> ReadBundle:
+    """어댑터가 그 줄을 읽지 못한 것처럼, 읽은 묶음의 줄 목록에서 그 줄을 뺀다."""
+    lines = [line for line in bundle.jsonl_files[file] if line.line_no != line_no]
+    assert len(lines) == len(bundle.jsonl_files[file]) - 1
+    return dataclasses.replace(bundle, jsonl_files={**bundle.jsonl_files, file: lines})
+
+
+def without_vector_file(bundle: ReadBundle, file: str) -> ReadBundle:
+    """어댑터가 그 벡터 파일을 읽지 못한 것처럼, 읽은 묶음에서 그 파일을 뺀다."""
+    vector_files = {name: rows for name, rows in bundle.vector_files.items() if name != file}
+    assert len(vector_files) == len(bundle.vector_files) - 1
+    return dataclasses.replace(bundle, vector_files=vector_files)
+
+
+def unread_manifest(*errors: BundleError) -> ReadBundle:
+    """manifest.json을 읽지 못한 묶음. 어댑터는 이때 다른 파일을 읽지 않는다."""
+    return ReadBundle(
+        manifest_read=False, manifest=None, jsonl_files={}, vector_files={}, errors=list(errors)
+    )
+
+
+def scale_vector(draft: BundleDraft, file: str, row_no: int, factor: float) -> None:
+    """벡터 파일의 row_no번째 행의 값을 factor배로 바꾼다. 길이가 factor가 된다."""
+    rows = draft.vectors[file]
+    row_id, values = rows[row_no]
+    rows[row_no] = (row_id, [factor * value for value in values])
+
+
+class StoreBroke(Exception):
+    """가짜 저장소가 저장하는 도중에 던지는 예외."""
+
+
+class ThreadRecordingBookStore(FakeBookStore):
+    """불린 스레드의 식별자를 메서드마다 남기는 가짜 저장소."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.thread_ids: list[int] = []
+
+    async def list_embedding_models(self) -> list[EmbeddingModelInfo]:
+        self.thread_ids.append(threading.get_ident())
+        return await super().list_embedding_models()
+
+    async def save_book_version(self, book: BookToStore) -> int:
+        self.thread_ids.append(threading.get_ident())
+        return await super().save_book_version(book)
+
+
+# --- TC-3.4.1 정상 묶음 -----------------------------------------------------------------
+
+
+async def test_loads_normal_bundle_and_saves_the_validated_book() -> None:
+    bundle = to_read_bundle(normal_bundle())
+    reader = FakeBundleReader(bundle)
+    store = FakeBookStore(version_no=3)
+
+    result = await make_service(reader, store).load(DATA)
+
+    assert result == BundleLoadResult(
+        bundle_type="book",
+        book_id="sample-novel",
+        version_no=3,
+        ignored_fields=(),
+        normalized_embeddings=(),
+    )
+    expected = validate(bundle)
+    assert expected.book is not None
+    assert store.saved_books == [expected.book]
+    assert store.saved_books == [normal_book_to_store()]
+    assert store.calls == ["list_embedding_models", "save_book_version"]
+    assert reader.received == [DATA]
+
+
+async def test_result_carries_ignored_fields_and_normalized_embeddings_of_the_validation() -> None:
+    draft = normal_bundle()
+    draft.manifest["book"]["subtitle"] = "부제"
+    draft.scenes[0]["literary_tags"] = ["quiet"]
+    scale_vector(draft, MUQ_VECTORS, 0, 2.0)
+    scale_vector(draft, MUQ_VECTORS, 2, 0.5)
+    bundle = to_read_bundle(draft)
+    store = FakeBookStore(version_no=2)
+
+    result = await make_service(FakeBundleReader(bundle), store).load(DATA)
+
+    expected = validate(bundle)
+    assert set(expected.ignored_fields) == {
+        IgnoredField(file=MANIFEST, field="book.subtitle"),
+        IgnoredField(file=SCENES, field="literary_tags"),
+    }
+    assert expected.normalized_embeddings == (NormalizedEmbeddings(file=MUQ_VECTORS, count=2),)
+    assert result.ignored_fields == expected.ignored_fields
+    assert result.normalized_embeddings == expected.normalized_embeddings
+    assert (result.book_id, result.version_no) == ("sample-novel", 2)
+    # 저장소에는 정규화를 마친 벡터가 간다.
+    assert store.saved_books == [expected.book]
+
+
+# --- TC-3.4.2 오류가 있으면 저장하지 않는다 ----------------------------------------------
+
+
+async def test_invalid_bundle_is_rejected_without_saving() -> None:
+    draft = normal_bundle()
+    draft.scenes[0]["valence"] = 1.5
+    store = FakeBookStore()
+
+    detail = await rejected(make_service(FakeBundleReader(to_read_bundle(draft)), store))
+
+    assert places(detail) == [(SCENES, 1)]
+    assert "valence" in detail[0]["reason"]
+    assert store.saved_books == []
+    assert store.calls.count("save_book_version") == 0
+
+
+# --- TC-3.4.3 읽기의 오류가 있어도 읽은 부분은 검증한다 --------------------------------
+
+
+async def test_read_errors_and_validation_errors_of_what_was_read_are_both_reported() -> None:
+    draft = normal_bundle()
+    draft.scenes[0]["valence"] = 1.5
+    read_error = BundleError(file=SCENES, reason="JSON으로 읽을 수 없는 줄입니다.", line_no=3)
+    bundle = without_line(to_read_bundle(draft, errors=[read_error]), SCENES, 3)
+    store = FakeBookStore()
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), store))
+
+    validation_errors = validate(bundle).errors
+    assert [(error.file, error.line_no) for error in validation_errors] == [(SCENES, 1)]
+    assert "valence" in validation_errors[0].reason
+    # 읽기의 오류가 먼저, 검증의 오류가 다음이다.
+    assert detail == [detail_item(read_error), *(detail_item(e) for e in validation_errors)]
+    assert store.saved_books == []
+
+
+# --- TC-3.4.4 manifest.json을 읽지 못했을 때 ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(BundleError(file=MANIFEST, reason="manifest.json이 없습니다."), id="manifest"),
+        pytest.param(BundleError(file="", reason="zip 파일로 읽을 수 없습니다."), id="not-zip"),
+    ],
+)
+async def test_unread_manifest_is_rejected_with_reader_errors_only(
+    monkeypatch: pytest.MonkeyPatch, error: BundleError
+) -> None:
+    validation_calls: list[ReadBundle] = []
+
+    def spy(bundle: ReadBundle, **kwargs: Any) -> BookValidation:
+        validation_calls.append(bundle)
+        return validate_book_bundle(bundle, **kwargs)
+
+    monkeypatch.setattr(service_module, "validate_book_bundle", spy)
+    store = FakeBookStore()
+
+    detail = await rejected(make_service(FakeBundleReader(unread_manifest(error)), store))
+
+    assert detail == [{"file": error.file, "reason": error.reason}]
+    assert validation_calls == []
+    assert store.calls == []
+
+
+async def test_errors_are_not_truncated_and_keep_the_order_of_the_reader() -> None:
+    errors = [BundleError(file=MANIFEST, reason=f"읽기 오류 {n:03d}") for n in range(150)]
+
+    detail = await rejected(
+        make_service(FakeBundleReader(unread_manifest(*errors)), FakeBookStore())
+    )
+
+    assert detail == [{"file": MANIFEST, "reason": f"읽기 오류 {n:03d}"} for n in range(150)]
+
+
+async def test_detail_items_have_line_no_only_when_the_error_has_one() -> None:
+    draft = normal_bundle()
+    draft.manifest["created_at"] = 20261124
+    draft.scenes[1]["valence"] = 1.5
+    bundle = to_read_bundle(draft)
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), FakeBookStore()))
+
+    assert sorted(places(detail), key=str) == sorted([(MANIFEST, None), (SCENES, 2)], key=str)
+    for item in detail:
+        if item["file"] == SCENES:
+            assert set(item) == {"file", "line_no", "reason"}
+            assert item["line_no"] == 2
+        else:
+            # "line_no": null을 넣지 않고 키를 뺀다(docs/API.md 4.9절의 예시).
+            assert set(item) == {"file", "reason"}
+
+
+# --- TC-3.4.5 저장 중의 예외 -------------------------------------------------------------
+
+
+async def test_exception_while_saving_propagates_as_is() -> None:
+    failure = StoreBroke("저장소와의 연결이 끊겼습니다.")
+    store = FakeBookStore(save_error=failure)
+
+    with pytest.raises(StoreBroke) as exc_info:
+        await make_service(FakeBundleReader(), store).load(DATA)
+
+    assert exc_info.value is failure
+    assert len(store.saved_books) == 1
+
+
+# --- TC-3.4.6 등록된 모델은 적재할 때마다 저장소에서 읽는다 -----------------------------
+
+
+async def test_registered_models_are_read_from_the_store_on_every_load() -> None:
+    reader = FakeBundleReader(to_read_bundle(normal_bundle((("muq-mulan", 512), ("new-model", 4)))))
+    store = FakeBookStore([EmbeddingModelInfo(name="muq-mulan", dim=512)])
+    service = make_service(reader, store)
+
+    detail = await rejected(service)
+
+    assert places(detail) == [(MANIFEST, None)]
+    assert "new-model" in detail[0]["reason"]
+    assert store.saved_books == []
+
+    store.models = [
+        EmbeddingModelInfo(name="muq-mulan", dim=512),
+        EmbeddingModelInfo(name="new-model", dim=4),
+    ]
+    result = await service.load(DATA)
+
+    assert (result.book_id, result.version_no) == ("sample-novel", 1)
+    assert [set(scene.embeddings) for scene in store.saved_books[0].scenes] == [
+        {"muq-mulan", "new-model"}
+    ] * 3
+    assert store.calls == ["list_embedding_models", "list_embedding_models", "save_book_version"]
+
+
+# --- ADR-049 받는 규격 버전 번호 ---------------------------------------------------------
+
+
+async def test_accepted_schema_version_no_is_the_one_given_to_the_constructor() -> None:
+    reader = FakeBundleReader(to_read_bundle(normal_bundle()))
+    store = FakeBookStore()
+    service = make_service(reader, store, schema_version_no=2)
+
+    detail = await rejected(service)
+
+    assert places(detail) == [(MANIFEST, None)]
+    assert "schema_version_no" in detail[0]["reason"]
+    assert store.saved_books == []
+
+    draft = normal_bundle()
+    draft.manifest["schema_version_no"] = 2
+    reader.result = to_read_bundle(draft)
+    result = await service.load(DATA)
+
+    assert (result.book_id, result.version_no) == ("sample-novel", 1)
+    assert len(store.saved_books) == 1
+
+
+# --- TC-3.4.7 읽기와 검증은 이벤트 루프 밖에서 ------------------------------------------
+
+
+async def test_reading_and_validation_run_off_the_event_loop_and_the_store_runs_on_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop_thread = threading.get_ident()
+    validation_threads: list[int] = []
+
+    def spy(bundle: ReadBundle, **kwargs: Any) -> BookValidation:
+        validation_threads.append(threading.get_ident())
+        return validate_book_bundle(bundle, **kwargs)
+
+    monkeypatch.setattr(service_module, "validate_book_bundle", spy)
+    reader = FakeBundleReader()
+    store = ThreadRecordingBookStore()
+
+    await make_service(reader, store).load(DATA)
+
+    assert len(reader.thread_ids) == 1
+    assert reader.thread_ids[0] != loop_thread
+    assert len(validation_threads) == 1
+    assert validation_threads[0] != loop_thread
+    # 데이터베이스 세션은 스레드를 넘지 않는다. 저장소는 이벤트 루프에서 부른다.
+    assert store.thread_ids == [loop_thread, loop_thread]
+
+
+# --- 검증의 약속을 어긴 결과 --------------------------------------------------------------
+
+
+async def test_validation_without_errors_and_without_book_is_an_unexpected_error_not_saved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # validate_book_bundle은 오류가 없으면 책을 돌려준다. 그 약속을 어긴 결과를 묶음의 문제로
+    # 응답하거나 저장하지 않는다.
+    def broken(bundle: ReadBundle, **kwargs: Any) -> BookValidation:
+        return BookValidation(book=None, errors=(), ignored_fields=(), normalized_embeddings=())
+
+    monkeypatch.setattr(service_module, "validate_book_bundle", broken)
+    store = FakeBookStore()
+
+    with pytest.raises(RuntimeError):
+        await make_service(FakeBundleReader(), store).load(DATA)
+
+    assert store.saved_books == []
+
+
+# --- TC-3.4.8 로그 -----------------------------------------------------------------------
+
+# 본문과 캡션에만 넣는 표시. 묶음의 다른 값과 로그의 다른 글자에는 나오지 않는다.
+MARK = "QZXJ"
+
+
+def marked_bundle() -> BundleDraft:
+    """문장의 본문과 캡션에 MARK를 넣은 정상 묶음."""
+    draft = normal_bundle()
+    for no, sentence in enumerate(draft.sentences):
+        sentence["text"] = f"{MARK} 문장의 본문 {no:02d}번, 로그에 나오면 안 된다."
+    for no, scene in enumerate(draft.scenes):
+        scene["caption"] = f"{MARK} caption {no:02d}, slow solo piano"
+    return draft
+
+
+def service_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if record.name == SERVICE_LOGGER]
+
+
+def numbers_in(message: str) -> set[int]:
+    return {int(number) for number in re.findall(r"\d+", message)}
+
+
+def assert_no_text_or_caption_logged(caplog: pytest.LogCaptureFixture, draft: BundleDraft) -> None:
+    texts = [caplog.text, *(record.getMessage() for record in caplog.records)]
+    secrets = [MARK, *(s["text"] for s in draft.sentences), *(s["caption"] for s in draft.scenes)]
+    for text in texts:
+        for secret in secrets:
+            assert secret not in text
+
+
+async def test_success_logs_book_id_version_and_counts_without_text_or_caption(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    draft = marked_bundle()
+    # 장면 3개, 무시한 필드 4개, 정규화한 벡터 2개, 버전 37. 수가 서로 겹치지 않게 둔다.
+    draft.manifest["book"]["subtitle"] = "부제"
+    draft.sentences[0]["speaker"] = "나"
+    draft.scenes[0]["literary_tags"] = ["quiet"]
+    draft.scenes[1]["mood"] = "warm"
+    scale_vector(draft, MUQ_VECTORS, 0, 2.0)
+    scale_vector(draft, MUQ_VECTORS, 1, 3.0)
+    bundle = to_read_bundle(draft)
+    expected = validate(bundle)
+    assert len(expected.ignored_fields) == 4
+    assert sum(item.count for item in expected.normalized_embeddings) == 2
+
+    await make_service(FakeBundleReader(bundle), FakeBookStore(version_no=37)).load(DATA)
+
+    loaded = [
+        record
+        for record in service_records(caplog)
+        if record.levelno == logging.INFO and "sample-novel" in record.getMessage()
+    ]
+    assert len(loaded) == 1
+    assert {37, 3, 4, 2} <= numbers_in(loaded[0].getMessage())
+    assert_no_text_or_caption_logged(caplog, draft)
+
+
+async def test_rejection_logs_error_count_without_text_caption_or_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    draft = marked_bundle()
+    for scene in draft.scenes:
+        scene["valence"] = 1.5
+        scene["arousal"] = -1.5
+    read_error = BundleError(file=MUQ_VECTORS, reason="Parquet 파일로 읽을 수 없습니다.")
+    bundle = without_vector_file(to_read_bundle(draft, errors=[read_error]), MUQ_VECTORS)
+    # 읽기의 오류 1개와 검증의 오류 6개.
+    assert len(validate(bundle).errors) == 6
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), FakeBookStore()))
+
+    assert len(detail) == 7
+    assert any(7 in numbers_in(record.getMessage()) for record in service_records(caplog))
+    assert_no_text_or_caption_logged(caplog, draft)
+    for item in detail:
+        assert item["reason"] not in caplog.text
+
+
+async def test_rejection_of_unread_manifest_logs_error_count(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    errors = [BundleError(file=MANIFEST, reason=f"읽기 오류 {n}") for n in range(13)]
+
+    await rejected(make_service(FakeBundleReader(unread_manifest(*errors)), FakeBookStore()))
+
+    assert any(13 in numbers_in(record.getMessage()) for record in service_records(caplog))
+    for error in errors:
+        assert error.reason not in caplog.text
+
+
+# --- ADR-048 의존 방향 ------------------------------------------------------------------
+
+SERVICE_PACKAGE = "app.admin"
+
+
+def _absolute(module: str, level: int, package: str) -> str:
+    """점 level개로 시작하는 상대 이름을 package 기준의 절대 이름으로 바꾼다."""
+    parts = package.split(".")
+    base = parts[: len(parts) - (level - 1)]
+    return ".".join([*base, *([module] if module else [])])
+
+
+def imported_names(source: str, package: str = SERVICE_PACKAGE) -> set[str]:
+    """소스가 가져오는 것의 전체 이름. 함수 안의 import도 센다.
+
+    `from a.b import c`는 a.b.c로 센다(c가 모듈일 수 있기 때문이다). 상대 import는 package를
+    기준으로 절대 이름으로 바꾼다. `__import__(...)`를 부르면 "__import__"로 센다.
+    """
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = (
+                _absolute(node.module or "", node.level, package)
+                if node.level
+                else node.module or ""
+            )
+            found.update(f"{module}.{alias.name}" for alias in node.names)
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "__import__"
+        ):
+            found.add("__import__")
+    return found
+
+
+def is_allowed_app_import(name: str) -> bool:
+    """app/에서 가져와도 되는 것은 app/core/와 app/admin/validation.py뿐이다(ADR-048)."""
+    return name.startswith("app.core.") or name.startswith("app.admin.validation.")
+
+
+def app_imports(names: set[str]) -> set[str]:
+    return {name for name in names if name == "app" or name.startswith("app.")}
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("from app.core.ports import BookStore", {"app.core.ports.BookStore"}),
+        ("from app.core import config", {"app.core.config"}),
+        ("import app.books.repository", {"app.books.repository"}),
+        ("from . import validation", {"app.admin.validation"}),
+        (
+            "from .validation import validate_book_bundle",
+            {"app.admin.validation.validate_book_bundle"},
+        ),
+        ("from ..adapters import bundle", {"app.adapters.bundle"}),
+        ("def f():\n    import sqlalchemy\n    return sqlalchemy", {"sqlalchemy"}),
+        ("__import__('app.books.repository')", {"__import__"}),
+        ("text = 'import pyarrow'", set()),
+    ],
+)
+def test_imported_names_detector(source: str, expected: set[str]) -> None:
+    # 아래 검사가 import를 놓치면 service가 다른 기능 폴더를 import해도 초록이 된다.
+    assert imported_names(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "allowed"),
+    [
+        ("app.core.ports.BookStore", True),
+        ("app.core.errors.AppError", True),
+        ("app.admin.validation.validate_book_bundle", True),
+        ("app.admin.validation", False),
+        ("app.books.repository.BooksRepository", False),
+        ("app.adapters.bundle.ZipBundleReader", False),
+        ("app.admin.router.router", False),
+        ("app.core", False),
+        ("app.corex.thing", False),
+    ],
+)
+def test_is_allowed_app_import(name: str, allowed: bool) -> None:
+    assert is_allowed_app_import(name) is allowed
+
+
+def test_service_imports_only_core_and_validation_from_app() -> None:
+    names = imported_names(SERVICE_PATH.read_text(encoding="utf-8"))
+
+    assert {name for name in app_imports(names) if not is_allowed_app_import(name)} == set()
+    assert "__import__" not in names
+
+
+def test_service_does_not_read_settings() -> None:
+    # 받는 규격 버전 번호는 생성자로 받는다. service는 설정을 읽지 않는다(ADR-049).
+    names = imported_names(SERVICE_PATH.read_text(encoding="utf-8"))
+
+    assert {name for name in names if name.startswith("app.core.config")} == set()
+
+
+# service가 import하지 않는 것. 데이터베이스, 웹 프레임워크, 벡터 파일의 형식(ADR-046, ADR-048)과
+# 모듈을 문자열로 가져오는 importlib이다.
+FORBIDDEN_IMPORTS = frozenset(
+    {"sqlalchemy", "asyncpg", "fastapi", "starlette", "pyarrow", "httpx", "importlib"}
+)
+
+
+def test_service_imports_no_framework_storage_or_vector_format() -> None:
+    names = imported_names(SERVICE_PATH.read_text(encoding="utf-8"))
+
+    top_level = {name.split(".")[0] for name in names}
+    assert top_level.isdisjoint(FORBIDDEN_IMPORTS), top_level & FORBIDDEN_IMPORTS
