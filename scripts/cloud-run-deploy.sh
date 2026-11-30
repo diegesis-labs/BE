@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # main의 CI가 부르는 반영 스크립트. 마이그레이션 Job을 먼저 실행하고, 성공하면 Cloud Run 서비스의
-# 이미지를 바꾼다(docs/ADR.md의 ADR-034, docs/backlog/epic-2/E2-deploy.md의 S2.3).
+# 이미지를 바꾼다(docs/ADR.md의 ADR-034와 ADR-040, docs/backlog/epic-2/E2-deploy.md의 S2.3).
 #
 #   사용법:
 #     GITHUB_SHA=<40자리 16진수> GITHUB_REPOSITORY=<소유자>/<저장소> \
-#       scripts/cloud-run-deploy.sh docker.io/<이름>/<저장소>:sha-$GITHUB_SHA
+#       scripts/cloud-run-deploy.sh asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/<이름>/<저장소>:sha-$GITHUB_SHA
 #
 #   GITHUB_SHA와 GITHUB_REPOSITORY는 GitHub Actions가 넣어 주는 환경변수다. 사람이 로컬에서 처음
 #   배포를 확인할 때에도 같은 변수를 직접 넣어 부른다. gcloud에는 미리 로그인해 둔다.
@@ -23,7 +23,7 @@
 #        바꾸지 않고 끝난다. 그 커밋의 CI가 서비스를 바꾼다. 마이그레이션은 앞으로만 가므로
 #        되돌리지 않는다. 그리고 3의 실행이 반영할 이미지로 돌았는지 확인한다. 반영끼리는 서로를
 #        기다리지 않으므로, 다른 반영이 Job의 이미지를 바꾼 직후에 실행이 시작됐을 수 있다.
-#        Cloud Run은 실행과 리비전의 이미지를 태그가 아니라 mirror.gcr.io/<이름>/<저장소>@<digest>로
+#        Cloud Run은 실행과 리비전의 이미지를 태그가 아니라 <원격 저장소>/<이름>/<저장소>@<digest>로
 #        기록하므로, 같은 저장소의 이름에 2에서 읽은 digest가 붙어 있으면 반영할 이미지로 본다.
 #     5. 서비스의 이미지를 바꾼다.
 #     6. 서비스를 조회해 주소, 서비스가 쓰는 이미지, 트래픽을 읽는다. 그 이미지가 반영한 이미지인지,
@@ -44,8 +44,11 @@
 # scripts/prod_env.py 한 곳에서 정하므로, 갱신 명령에 --image 말고 다른 설정 옵션을 넘기지 않는다.
 # 순서는 concurrency 그룹이나 잠금이 아니라 반영 직전의 최신 확인으로 지킨다(ADR-034, ADR-014).
 #
-# - 아래 네 상수는 scripts/prod_env.py의 같은 이름의 상수와 값이 같아야 한다. 테스트가 둘을 대조하므로
+# - 아래 다섯 상수는 scripts/prod_env.py의 같은 이름의 상수와 값이 같아야 한다. 테스트가 둘을 대조하므로
 #   한 줄에 하나씩 NAME="값" 꼴로 둔다.
+# - Cloud Run은 이미지를 Artifact Registry의 원격 저장소 ARTIFACT_REPOSITORY에서 받는다. 이 저장소가
+#   Docker Hub에서 이미지를 받아 오며, 그 아래의 경로(<이름>/<저장소>)는 Docker Hub의 저장소 이름과
+#   같다. 그래서 digest는 Docker Hub에서 읽는다(ADR-040).
 # - 모든 gcloud 명령에 --project, --region, --quiet를 붙인다. 실행하는 사람이나 CI의 gcloud 기본
 #   설정에 기대지 않고, 묻는 창 때문에 멈추지 않게 하기 위해서다.
 # - gcloud, git, curl, jq는 PATH에서 찾는다. 테스트가 gcloud, git, curl의 자리에 가짜 명령을 둔다.
@@ -63,7 +66,10 @@ PROJECT="diegesis-front"
 REGION="asia-southeast1"
 SERVICE="diegesis-be"
 JOB="diegesis-be-migrate"
-readonly PROJECT REGION SERVICE JOB
+ARTIFACT_REPOSITORY="dockerhub"
+readonly PROJECT REGION SERVICE JOB ARTIFACT_REPOSITORY
+# Cloud Run이 이미지를 받는 원격 저장소의 주소.
+readonly IMAGE_HOST="${REGION}-docker.pkg.dev/${PROJECT}/${ARTIFACT_REPOSITORY}"
 
 readonly HEALTH_BODY='{"status":"ok"}'
 readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
@@ -75,7 +81,7 @@ readonly TAB=$'\t'
 readonly SEP=$'\x1f'
 
 usage() {
-  echo "사용법: GITHUB_SHA=<40자리 16진수> GITHUB_REPOSITORY=<소유자>/<저장소> $0 docker.io/<이름>/<저장소>:sha-\$GITHUB_SHA" >&2
+  echo "사용법: GITHUB_SHA=<40자리 16진수> GITHUB_REPOSITORY=<소유자>/<저장소> $0 ${IMAGE_HOST}/<이름>/<저장소>:sha-\$GITHUB_SHA" >&2
 }
 
 reject() { # reject <이유> — 입력이 틀렸다. 아무것도 부르지 않고 2로 끝낸다.
@@ -108,13 +114,14 @@ if ! [[ "$REPOSITORY" =~ $repository_pattern ]] || [ "${REPOSITORY#*/}" = "." ] 
   reject "GITHUB_REPOSITORY는 <소유자>/<저장소> 꼴이어야 한다(받은 값: '${REPOSITORY}')."
 fi
 
-# scripts/prod_env.py의 IMAGE_PATTERN과 같은 꼴이되, 태그는 이 커밋의 것만 받는다.
-image_pattern="^docker\\.io/[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*:sha-${SHA}\$"
+# scripts/prod_env.py의 IMAGE_PATTERN과 같은 꼴이되, 태그는 이 커밋의 것만 받는다. 호스트의 점은
+# 정규식에서 아무 글자나 뜻하므로 글자 그대로의 점으로 바꾼다.
+image_pattern="^${IMAGE_HOST//./\\.}/[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*:sha-${SHA}\$"
 if ! [[ "$IMAGE" =~ $image_pattern ]]; then
-  reject "이미지는 docker.io/<이름>/<저장소>:sha-${SHA} 꼴이어야 한다(받은 값: '${IMAGE}'). latest와 다른 커밋의 sha- 태그는 반영하지 않는다."
+  reject "이미지는 ${IMAGE_HOST}/<이름>/<저장소>:sha-${SHA} 꼴이어야 한다(받은 값: '${IMAGE}'). latest와 다른 커밋의 sha- 태그는 반영하지 않는다."
 fi
-# Docker Hub 안의 저장소 이름(<이름>/<저장소>)과 태그.
-REGISTRY_REPO="${IMAGE#docker.io/}"
+# Docker Hub 안의 저장소 이름(<이름>/<저장소>)과 태그. 원격 저장소 아래의 경로와 같다.
+REGISTRY_REPO="${IMAGE#"$IMAGE_HOST"/}"
 REGISTRY_REPO="${REGISTRY_REPO%:*}"
 TAG="${IMAGE##*:}"
 readonly IMAGE SHA REPOSITORY REGISTRY_REPO TAG
@@ -183,9 +190,9 @@ resolve_digest() {
   printf '%s' "$digest"
 }
 
-# Cloud Run이 실행이나 리비전에 기록한 이미지가 반영할 이미지인지 본다. 태그 그대로이거나, 같은 저장소
-# 이름(Docker Hub 또는 Cloud Run이 Docker Hub의 이미지를 받아 오는 mirror.gcr.io)에 반영할 이미지의
-# digest가 붙어 있으면 맞다. digest만 같고 저장소가 다르면 맞지 않다.
+# Cloud Run이 실행이나 리비전에 기록한 이미지가 반영할 이미지인지 본다. 태그 그대로이거나, 원격 저장소의
+# 같은 저장소 이름에 반영할 이미지의 digest가 붙어 있으면 맞다. digest만 같고 저장소가 다르면(Docker Hub나
+# mirror.gcr.io의 이름 포함) 맞지 않다.
 is_deployed_image() { # is_deployed_image <기록된 이미지>
   local recorded="$1"
   if [ "$recorded" = "$IMAGE" ]; then
@@ -199,7 +206,7 @@ is_deployed_image() { # is_deployed_image <기록된 이미지>
     return 1
   fi
   case "${recorded%@*}" in
-    "mirror.gcr.io/${REGISTRY_REPO}" | "docker.io/${REGISTRY_REPO}" | "index.docker.io/${REGISTRY_REPO}") return 0 ;;
+    "${IMAGE_HOST}/${REGISTRY_REPO}") return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -208,7 +215,7 @@ is_deployed_image() { # is_deployed_image <기록된 이미지>
 
 ensure_latest "아무것도 바꾸지 않았다. 그 커밋의 CI가 반영한다."
 
-echo "Docker Hub에서 ${IMAGE}의 linux/amd64 이미지의 digest를 읽는다."
+echo "Docker Hub에서 ${REGISTRY_REPO}:${TAG}의 linux/amd64 이미지의 digest를 읽는다."
 # resolve_digest는 하위 셸에서 돌므로, 그 안의 fail은 이유를 알린 뒤 하위 셸만 끝낸다.
 if ! EXPECTED_DIGEST="$(resolve_digest)"; then
   exit 1

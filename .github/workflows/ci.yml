@@ -156,8 +156,9 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v3
 
-      # GITHUB_SHA와 GITHUB_REPOSITORY는 Actions가 넣어 주는 기본 환경변수를 그대로 쓴다.
+      # GITHUB_SHA와 GITHUB_REPOSITORY는 Actions가 넣어 주는 기본 환경변수를 그대로 쓴다. Cloud Run은
+      # Docker Hub의 이미지를 Artifact Registry의 원격 저장소 dockerhub로 받는다(ADR-040).
       - name: Cloud Run 반영
         env:
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
-        run: scripts/cloud-run-deploy.sh "docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}"
+        run: scripts/cloud-run-deploy.sh "asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}"
