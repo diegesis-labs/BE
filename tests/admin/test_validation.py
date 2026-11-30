@@ -1,7 +1,8 @@
 """책 묶음을 검증하는 순수 로직의 테스트: 종류와 버전, manifest.json, 문장, 챕터, 장면.
 
 TC-3.3.1 ~ TC-3.3.4, TC-3.3.6의 뒤의 경우, TC-3.3.11 ~ TC-3.3.13을 옮겼다(ADR-041 ~ ADR-045,
-ADR-048, ADR-049). 벡터의 검사와 정규화, 무시한 필드, 챕터 본문의 조립은 여기서 보지 않는다.
+ADR-048, ADR-049). 벡터의 검사와 정규화, 무시한 필드, 챕터 본문의 조립은
+tests/admin/test_validation_vectors.py가 본다. 여기의 케이스도 벡터 파일의 오류까지 모두 센다.
 
 묶음은 tests/support/bundles.py의 normal_bundle()(testcase.md 머리의 "정상 묶음")을 한 곳씩 바꿔
 to_read_bundle()로 넘긴다. zip과 데이터베이스를 쓰지 않는다. 어댑터가 읽지 못한 줄과 파일은, 읽은
@@ -54,8 +55,6 @@ MANIFEST = "manifest.json"
 SENTENCES = "sentences.jsonl"
 SCENES = "scenes.jsonl"
 MUQ_VECTORS = "scene_embeddings.muq-mulan.parquet"
-# 정상 묶음과 그 변형이 담는 벡터 파일. 벡터 파일의 오류는 다음 step의 검사가 낸다.
-VECTOR_FILES = frozenset(vector_file_name(name) for name in ("muq-mulan", "test-random"))
 
 # 마이그레이션이 넣는 두 모델(testcase.md 머리). 순수 로직에는 등록된 모델의 목록을 인자로 넘긴다.
 REGISTERED = (
@@ -94,11 +93,6 @@ def validate_draft(draft: BundleDraft, *, accepted: int = 1) -> BookValidation:
 def error_keys(result: BookValidation) -> list[tuple[str, int | None]]:
     """오류마다 (file, line_no). reason은 글자 그대로 견주지 않는다."""
     return [(error.file, error.line_no) for error in result.errors]
-
-
-def non_vector_error_keys(result: BookValidation) -> list[tuple[str, int | None]]:
-    """벡터 파일을 가리키는 것을 뺀 오류의 (file, line_no). 표가 "세지 않는다"고 한 경우에 쓴다."""
-    return [key for key in error_keys(result) if key[0] not in VECTOR_FILES]
 
 
 def assert_single_error(result: BookValidation, file: str, line_no: int | None) -> BundleError:
@@ -575,140 +569,124 @@ def test_scenes_file_without_lines_is_one_file_error() -> None:
     """TC-3.3.4: 줄이 하나도 없으면 scenes.jsonl의 line_no 없는 오류 하나다."""
     result = validate_draft(changed(set_lines("scenes", [])))
 
-    assert non_vector_error_keys(result) == [(SCENES, None)], result.errors
+    assert error_keys(result) == [(SCENES, None)], result.errors
     assert result.book is None
 
 
-# (줄 번호, 바꾼 곳, reason에 들어 있어야 하는 것들, 벡터 파일의 오류를 세지 않는가). 표에서
-# "n번째 줄의 오류"인 행을 모두 옮겼다. 마지막 칸은 표가 "벡터 파일을 가리키는 오류는 세지
-# 않습니다"라고 적은 행만 참이다.
+# (줄 번호, 바꾼 곳, reason에 들어 있어야 하는 것들). 표에서 "n번째 줄의 오류"인 행을 모두 옮겼다.
+# 표가 "벡터 파일을 가리키는 오류는 세지 않습니다"라고 적은 행(id의 중복, 없음, 숫자)도 이제
+# 벡터 파일의 오류가 없음을 단언한다. 장면의 ID를 다 알 수 없거나 ID가 겹치면, 벡터가 없는 장면을
+# 가리키는지 견주지 않기 때문이다.
 SCENE_LINE_CASES = [
-    pytest.param(2, put_field("scenes", 2, "id", "s1"), ("s1",), True, id="id-repeated"),
-    pytest.param(2, drop_field("scenes", 2, "id"), ("id",), True, id="id-missing"),
-    pytest.param(2, put_field("scenes", 2, "id", 2), ("id",), True, id="id-number"),
+    pytest.param(2, put_field("scenes", 2, "id", "s1"), ("s1",), id="id-repeated"),
+    pytest.param(2, drop_field("scenes", 2, "id"), ("id",), id="id-missing"),
+    pytest.param(2, put_field("scenes", 2, "id", 2), ("id",), id="id-number"),
     pytest.param(
         2,
         put_field("scenes", 2, "end_sentence_idx", 3),
         ("end_sentence_idx",),
-        False,
         id="end-before-start",
     ),
     pytest.param(
         3,
         put_field("scenes", 3, "end_sentence_idx", 10),
         ("10", "9"),
-        False,
         id="end-beyond-last-sentence",
     ),
     pytest.param(
         1,
         put_field("scenes", 1, "start_sentence_idx", -1),
         ("start_sentence_idx",),
-        False,
         id="start-negative",
     ),
-    pytest.param(2, drop_field("scenes", 2, "caption"), ("caption",), False, id="caption-missing"),
-    pytest.param(2, put_field("scenes", 2, "caption", 7), ("caption",), False, id="caption-number"),
+    pytest.param(2, drop_field("scenes", 2, "caption"), ("caption",), id="caption-missing"),
+    pytest.param(2, put_field("scenes", 2, "caption", 7), ("caption",), id="caption-number"),
     pytest.param(
         2,
         drop_field("scenes", 2, "mentioned_tracks"),
         ("mentioned_tracks",),
-        False,
         id="mentioned-missing",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", None),
         ("mentioned_tracks",),
-        False,
         id="mentioned-null",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", {"title": "Michelle"}),
         ("mentioned_tracks",),
-        False,
         id="mentioned-object",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", [{"artist": "The Beatles"}]),
         ("title",),
-        False,
         id="track-title-missing",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", [{"title": ""}]),
         ("title",),
-        False,
         id="track-title-empty",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", [{"title": None}]),
         ("title",),
-        False,
         id="track-title-null",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", [{"title": 7}]),
         ("title",),
-        False,
         id="track-title-number",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", [{"title": "Michelle", "artist": 7}]),
         ("artist",),
-        False,
         id="track-artist-number",
     ),
     pytest.param(
         2,
         put_field("scenes", 2, "mentioned_tracks", ["Michelle"]),
         ("mentioned_tracks",),
-        False,
         id="track-is-string",
     ),
-    pytest.param(1, put_field("scenes", 1, "valence", 1.5), ("valence",), False, id="valence-1.5"),
+    pytest.param(1, put_field("scenes", 1, "valence", 1.5), ("valence",), id="valence-1.5"),
     pytest.param(
-        1, put_field("scenes", 1, "arousal", -1.01), ("arousal",), False, id="arousal-minus-1.01"
+        1, put_field("scenes", 1, "arousal", -1.01), ("arousal",), id="arousal-minus-1.01"
     ),
-    pytest.param(
-        1, put_field("scenes", 1, "valence", "0.3"), ("valence",), False, id="valence-string"
-    ),
-    pytest.param(
-        1, put_field("scenes", 1, "valence", True), ("valence",), False, id="valence-true"
-    ),
-    pytest.param(1, put_field("scenes", 1, "tags", []), ("tags",), False, id="tags-empty"),
-    pytest.param(1, put_field("scenes", 1, "tags", [1]), ("tags",), False, id="tags-number"),
-    pytest.param(1, put_field("scenes", 1, "tags", "sad"), ("tags",), False, id="tags-string"),
-    pytest.param(1, put_field("scenes", 1, "gems", []), ("gems",), False, id="gems-empty"),
-    pytest.param(1, put_field("scenes", 1, "gems", ["fear"]), ("fear",), False, id="gems-fear"),
+    pytest.param(1, put_field("scenes", 1, "valence", "0.3"), ("valence",), id="valence-string"),
+    pytest.param(1, put_field("scenes", 1, "valence", True), ("valence",), id="valence-true"),
+    pytest.param(1, put_field("scenes", 1, "tags", []), ("tags",), id="tags-empty"),
+    pytest.param(1, put_field("scenes", 1, "tags", [1]), ("tags",), id="tags-number"),
+    pytest.param(1, put_field("scenes", 1, "tags", "sad"), ("tags",), id="tags-string"),
+    pytest.param(1, put_field("scenes", 1, "gems", []), ("gems",), id="gems-empty"),
+    pytest.param(1, put_field("scenes", 1, "gems", ["fear"]), ("fear",), id="gems-fear"),
     pytest.param(
         1,
         put_field("scenes", 1, "gems", ["sadness", "sadness"]),
         ("gems",),
-        False,
         id="gems-repeated",
     ),
 ]
 
 
-@pytest.mark.parametrize(("line_no", "mutation", "in_reason", "ignore_vectors"), SCENE_LINE_CASES)
+@pytest.mark.parametrize(("line_no", "mutation", "in_reason"), SCENE_LINE_CASES)
 def test_scene_line_case_is_one_error_on_that_line(
-    line_no: int, mutation: Mutation, in_reason: tuple[str, ...], ignore_vectors: bool
+    line_no: int, mutation: Mutation, in_reason: tuple[str, ...]
 ) -> None:
-    """TC-3.3.4: 그 줄의 오류 하나.
+    """TC-3.3.4: 그 줄의 오류 하나. 벡터 파일을 가리키는 오류도 따라 나오지 않는다.
 
-    caption의 행은 그 장면의 벡터가 "없는 장면을 가리킨다"는 오류도 따라 나오지 않는다.
+    caption의 행은 그 장면의 벡터가 "없는 장면을 가리킨다"는 오류가 따라 나오지 않는다는 뜻이고,
+    id의 행은 장면의 ID를 다 알 수 없거나 ID가 겹쳐서 벡터가 가리키는 장면을 견주지 않는다는 뜻이다.
     """
     result = validate_draft(changed(mutation))
 
-    keys = non_vector_error_keys(result) if ignore_vectors else error_keys(result)
-    assert keys == [(SCENES, line_no)], result.errors
+    assert error_keys(result) == [(SCENES, line_no)], result.errors
     assert result.book is None
     [error] = [error for error in result.errors if error.file == SCENES]
     for expected in in_reason:
@@ -858,7 +836,7 @@ def test_sentence_lines_the_adapter_could_not_read_add_no_error(line_nos: tuple[
 def test_scene_lines_the_adapter_could_not_read_add_no_error(line_nos: tuple[int, ...]) -> None:
     result = validate(without_lines(to_read_bundle(normal_bundle()), SCENES, *line_nos))
 
-    assert non_vector_error_keys(result) == [], result.errors
+    assert error_keys(result) == [], result.errors
     assert result.book is None
 
 
@@ -878,7 +856,7 @@ def test_unread_sentences_file_skips_the_checks_that_need_sentences() -> None:
 def test_unread_scenes_file_adds_no_error() -> None:
     result = validate(without_file(to_read_bundle(normal_bundle()), SCENES))
 
-    assert non_vector_error_keys(result) == [], result.errors
+    assert error_keys(result) == [], result.errors
     assert result.book is None
 
 
@@ -890,7 +868,7 @@ def test_named_file_missing_without_a_read_error_is_reported(file: str) -> None:
     """
     result = validate(without_file(to_read_bundle(normal_bundle()), file, reported=False))
 
-    assert non_vector_error_keys(result) == [(file, None)], result.errors
+    assert error_keys(result) == [(file, None)], result.errors
     assert result.book is None
 
 
@@ -915,7 +893,7 @@ def test_unknown_scenes_file_name_is_one_manifest_error() -> None:
 
     result = validate_draft(draft)
 
-    assert non_vector_error_keys(result) == [(MANIFEST, None)], result.errors
+    assert error_keys(result) == [(MANIFEST, None)], result.errors
     [error] = [error for error in result.errors if error.file == MANIFEST]
     assert "files.scenes" in error.reason
     assert result.book is None
@@ -962,7 +940,7 @@ def test_repeated_scene_id_is_reported_on_each_later_line() -> None:
         changed(put_field("scenes", 2, "id", "s1"), put_field("scenes", 3, "id", "s1"))
     )
 
-    assert Counter(non_vector_error_keys(result)) == Counter([(SCENES, 2), (SCENES, 3)])
+    assert Counter(error_keys(result)) == Counter([(SCENES, 2), (SCENES, 3)])
 
 
 # --- TC-3.3.6 오류를 모두 모은다 --------------------------------------------------------
