@@ -66,7 +66,9 @@ VALID = {
     "GOOGLE_CLIENT_SECRET": GOOGLE_SECRET,
 }
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
-IMAGE = f"docker.io/x/diegesis-be:sha-{COMMIT}"
+# Cloud Run은 Docker Hub의 이미지를 Artifact Registry의 원격 저장소로 받는다(ADR-040).
+AR = "asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub"
+IMAGE = f"{AR}/x/diegesis-be:sha-{COMMIT}"
 
 MUTATING_VERBS = frozenset(
     {"create", "add", "update", "deploy", "add-iam-policy-binding", "execute", "delete"}
@@ -752,7 +754,7 @@ def test_Job만_있고_서비스가_없으면_Job을_반영할_이미지로_바�
     # 있는 Job의 이미지는 반영할 이미지보다 옛것일 수 있다. 그 이미지로 마이그레이션하면 새 코드가
     # 기대하는 스키마가 아니다.
     env_file = write_env(tmp_path, VALID)
-    old_image = f"docker.io/x/diegesis-be:sha-{'f' * 40}"
+    old_image = f"{AR}/x/diegesis-be:sha-{'f' * 40}"
     fake = FakeGcloud(job_exists=True, job_image=old_image)
 
     assert run(env_file, fake, "--image", IMAGE) == 0
@@ -824,14 +826,23 @@ def test_없는데_image가_없으면_아무것도_바꾸지_않는다(
 @pytest.mark.parametrize(
     "image",
     [
-        pytest.param("docker.io/x/diegesis-be:latest", id="latest"),
-        pytest.param(f"docker.io/x/diegesis-be:sha-{COMMIT.upper()}", id="대문자"),
-        pytest.param(f"docker.io/x/diegesis-be:sha-{COMMIT[:-1]}", id="39자리"),
-        pytest.param(f"docker.io/x/diegesis-be:{COMMIT}", id="sha- 없음"),
-        pytest.param(f"ghcr.io/x/diegesis-be:sha-{COMMIT}", id="docker.io가 아님"),
+        pytest.param(f"{AR}/x/diegesis-be:latest", id="latest"),
+        pytest.param(f"{AR}/x/diegesis-be:sha-{COMMIT.upper()}", id="대문자"),
+        pytest.param(f"{AR}/x/diegesis-be:sha-{COMMIT[:-1]}", id="39자리"),
+        pytest.param(f"{AR}/x/diegesis-be:{COMMIT}", id="sha- 없음"),
+        pytest.param(f"docker.io/x/diegesis-be:sha-{COMMIT}", id="Docker Hub를 직접 가리킴"),
+        pytest.param(f"ghcr.io/x/diegesis-be:sha-{COMMIT}", id="다른 레지스트리"),
+        pytest.param(
+            f"asia-southeast1-docker.pkg.dev/diegesis-front/other/x/diegesis-be:sha-{COMMIT}",
+            id="다른 Artifact Registry 저장소",
+        ),
+        pytest.param(
+            f"asia-southeast1-dockerxpkgxdev/diegesis-front/dockerhub/x/diegesis-be:sha-{COMMIT}",
+            id="호스트의 점 자리에 다른 글자",
+        ),
         pytest.param(f"x/diegesis-be:sha-{COMMIT}", id="레지스트리 없음"),
-        pytest.param(f"docker.io/x/y/diegesis-be:sha-{COMMIT}", id="경로가 깊음"),
-        pytest.param(f"docker.io/x/diegesis-be:sha-{COMMIT}\n", id="줄바꿈"),
+        pytest.param(f"{AR}/x/y/diegesis-be:sha-{COMMIT}", id="경로가 깊음"),
+        pytest.param(f"{AR}/x/diegesis-be:sha-{COMMIT}\n", id="줄바꿈"),
     ],
 )
 def test_sha_태그가_아닌_image는_아무것도_부르지_않는다(

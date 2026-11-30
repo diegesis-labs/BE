@@ -12,7 +12,7 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 
     uv run python -m scripts.prod_env                      # 레포 최상위의 .env.prod를 반영한다
     uv run python -m scripts.prod_env --env-file PATH      # 다른 파일을 반영한다
-    uv run python -m scripts.prod_env --image docker.io/<이름>/diegesis-be:sha-<40자리 16진수>
+    uv run python -m scripts.prod_env --image IMAGE        # 만들 때의 이미지(꼴은 IMAGE_FORM)
 
 `python scripts/prod_env.py`로 실행하지 않는다. 이 스크립트는 설정 클래스(`app.core.config`)와
 `.env` 파일을 읽는 함수(`scripts.login_check`)를 import하는데, 파일의 경로로 실행하면 import 경로의
@@ -99,6 +99,9 @@ PROJECT = "diegesis-front"
 REGION = "asia-southeast1"
 SERVICE = "diegesis-be"
 JOB = "diegesis-be-migrate"
+# Cloud Run이 이미지를 받는 Artifact Registry의 원격 저장소. 이 저장소가 Docker Hub에서 이미지를
+# 받아 온다(ADR-040).
+ARTIFACT_REPOSITORY = "dockerhub"
 RUNTIME_SERVICE_ACCOUNT = "be-run@diegesis-front.iam.gserviceaccount.com"
 SECRET_PREFIX = "diegesis-be-"  # 시크릿의 이름은 SECRET_PREFIX + 키 (예: diegesis-be-DATABASE_URL)
 DEFAULT_ENV_FILE = Path(__file__).resolve().parent.parent / ".env.prod"
@@ -145,10 +148,12 @@ DATABASE_URL_SCHEME = "postgresql+asyncpg://"
 # Neon이 주는 주소에 붙어 있지만 asyncpg가 받지 않는 인자(ADR-034).
 UNSUPPORTED_DATABASE_PARAMS = ("sslmode", "channel_binding")
 
+IMAGE_HOST = f"{REGION}-docker.pkg.dev/{PROJECT}/{ARTIFACT_REPOSITORY}"
 IMAGE_PATTERN = re.compile(
-    r"docker\.io/[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*:sha-[0-9a-f]{40}"
+    re.escape(f"{IMAGE_HOST}/")
+    + r"[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*:sha-[0-9a-f]{40}"
 )
-IMAGE_FORM = "docker.io/<이름>/<저장소>:sha-<40자리 소문자 16진수>"
+IMAGE_FORM = f"{IMAGE_HOST}/<이름>/<저장소>:sha-<40자리 소문자 16진수>"
 
 # `versions add`가 새 버전의 번호를 표준 출력에 내지 않았을 때 표준 오류에서 찾는다.
 CREATED_VERSION_PATTERN = re.compile(r"Created version \[(\d+)\]")

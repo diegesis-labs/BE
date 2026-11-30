@@ -48,12 +48,13 @@ description: 프로젝트의 기술적 결정사항을 관리하는 문서다. �
 | 031 | 로컬 로그인 점검은 브라우저를 자동화하지 않는다. 사람이 게스트 창에서 대역 서버의 화면을 쓰고, 대역 서버가 자신을 지나는 요청과 응답으로 브라우저의 상태를 본다 | 일부 대체 (쿠키를 대조하는 요청의 범위는 ADR-032가 대체) | 2026-11-25 |
 | 032 | 로컬 로그인 점검의 대역 서버는 화면 이동과 `/api` 요청에 붙은 쿠키만 대조한다 | 확정 | 2026-11-26 |
 | 033 | 기능 폴더 안에서만 쓰는 저장소 포트의 구현체는 그 폴더의 라우터가 FastAPI 의존성으로 넣고, `create_app()`은 바깥과 닿는 어댑터와 공통 층이 쓰는 포트의 구현체를 넣는다 | 확정 | 2026-11-26 |
-| 034 | 백엔드는 Cloud Run(asia-southeast1)에, 데이터베이스는 Neon(싱가포르, PostgreSQL 19)에 두고, 운영 값은 `.env.prod`를 원본으로 Secret Manager에 두며, `main`의 CI가 마이그레이션 Job과 서비스의 이미지를 바꿔 자동으로 반영한다. 로컬의 환경변수 파일은 `.env.local`이다 | 확정 (DB 접속 방법은 ADR-036, 처음 배포와 자격 증명의 범위는 ADR-037, 반영한 이미지의 확인은 ADR-038) | 2026-11-27 |
+| 034 | 백엔드는 Cloud Run(asia-southeast1)에, 데이터베이스는 Neon(싱가포르, PostgreSQL 19)에 두고, 운영 값은 `.env.prod`를 원본으로 Secret Manager에 두며, `main`의 CI가 마이그레이션 Job과 서비스의 이미지를 바꿔 자동으로 반영한다. 로컬의 환경변수 파일은 `.env.local`이다 | 일부 대체 (이미지를 받는 곳은 ADR-040이 대체, DB 접속 방법은 ADR-036, 처음 배포와 자격 증명의 범위는 ADR-037, 반영한 이미지의 확인은 ADR-038) | 2026-11-27 |
 | 035 | 운영 로그인 점검은 로컬의 HTTPS 대역 서버를 운영 백엔드 앞에 세워서 하고, 점검하는 동안 운영의 `FRONTEND_URL`은 `https://localhost:5173`이다 | 확정 | 2026-11-27 |
 | 036 | 운영 데이터베이스에는 시스템의 CA로 서버의 인증서와 호스트 이름을 확인하며 접속하고, 점검 스크립트의 읽기 전용은 접속한 뒤의 `SET`으로 건다 | 확정 | 2026-11-27 |
 | 037 | 처음 배포에서는 마이그레이션을 마친 뒤에 서비스를 만들고, 배포용 서비스 계정은 백엔드의 서비스와 Job에만 Cloud Run 권한을 가지며, 무인 세션은 운영과 GitHub의 자격 증명에서 떼어 놓는다 | 일부 대체 (무인 세션의 토큰 변수를 다루는 방법은 ADR-039가 대체) | 2026-11-27 |
-| 038 | 반영 스크립트는 Docker Hub에서 그 태그의 linux/amd64 이미지의 digest를 읽어, Cloud Run이 마이그레이션 실행과 리비전에 기록한 이미지를 그 digest로 대조한다 | 확정 | 2026-11-29 |
+| 038 | 반영 스크립트는 Docker Hub에서 그 태그의 linux/amd64 이미지의 digest를 읽어, Cloud Run이 마이그레이션 실행과 리비전에 기록한 이미지를 그 digest로 대조한다 | 일부 대체 (이미지를 받는 곳과 기록된 이미지로 인정하는 저장소의 이름은 ADR-040이 대체) | 2026-11-29 |
 | 039 | 무인 세션에는 무효한 `GH_TOKEN`과 빈 git 자격 증명 도우미를 주어 gh의 키체인 토큰과 git의 osxkeychain 도우미를 쓰지 못하게 하고, `--push`의 push만 사람의 도우미로 한다 | 확정 | 2026-11-29 |
+| 040 | Cloud Run은 이미지를 Docker Hub를 upstream으로 둔 Artifact Registry의 원격 저장소 `dockerhub`로 받고, 반영 스크립트는 그 저장소의 이름에 Docker Hub의 digest가 붙은 기록만 반영한 이미지로 본다 | 확정 | 2026-11-30 |
 
 ---
 
@@ -1671,3 +1672,42 @@ Epic 2의 4차 리뷰(SEC-1)는 macOS에서 이것만으로는 GitHub가 막히�
 - 무인 세션이 변수를 지우거나 키체인을 직접 읽어 자격 증명을 얻는 일이 생기면 C를 다시 검토합니다.
 - 무인 세션이 GitHub에 인증해야 하는 일(예: 비공개 저장소의 fetch)이 생기면, 그 일에만 쓰는 좁은 권한의 토큰을 따로 정합니다.
 - git의 자격 증명 도우미로 gh(`gh auth setup-git`)를 쓰는 컴퓨터에서는 `--push`가 실패합니다. push의 환경에도 빈 gh 설정 폴더와 무효한 `GH_TOKEN`이 남기 때문입니다. 그런 컴퓨터에서 `--push`를 쓰게 되면 push의 환경을 다시 정합니다.
+
+---
+
+## ADR-040: Cloud Run이 이미지를 받는 곳
+
+### 맥락
+
+[ADR-034](#adr-034-배포-구성과-운영-설정값의-관리)는 Cloud Run이 Docker Hub의 이미지를 직접 받게 했습니다. [ADR-038](#adr-038-반영한-이미지를-digest로-확인하는-방법)은 그때 Cloud Run이 Google의 미러(`mirror.gcr.io`)로 받으며 몇 개의 태그를 `not found`로 받지 못한 것을 기록하고, CI에서 이 일이 되풀이되면 Artifact Registry의 원격 저장소로 옮기는 것을 다시 검토하기로 했습니다.
+
+Epic 2의 PR을 합친 뒤 처음 돈 CI의 반영(2026-11-30, 실행 46339436502)에서 Cloud Run이 1분쯤 전에 올린 `sha-b37c3c9…` 태그를 `mirror.gcr.io/…: not found`로 받지 못했습니다. 반영 스크립트는 실패로 끝났고, 서비스는 이전 이미지로 남았습니다.
+
+### 후보 비교
+
+| 기준 | A. Artifact Registry의 원격 저장소를 거쳐 받는다 | B. 지금처럼 받고, 실패하면 CI를 다시 돌린다 | C. CI가 Artifact Registry에 직접 올린다 |
+| --- | --- | --- | --- |
+| 바뀌는 것 | 이미지 이름(CI, `prod_env.py`, 반영 스크립트), 원격 저장소 하나 | 없음 | `image` job의 인증과 권한, 이미지를 보관하는 곳 |
+| 방금 올린 태그 | 원격 저장소가 Docker Hub에서 받아 온다 | 미러에 늦게 나타나거나 끝내 나타나지 않는다 | 올린 곳에서 바로 받는다 |
+| `image` job의 권한 | 그대로 | 그대로 | GCP의 쓰기 권한이 더 생긴다 |
+| 새로 기대는 것 | Artifact Registry | 없음 | Artifact Registry |
+
+### 결정
+
+- GCP 프로젝트 `diegesis-front`의 asia-southeast1에 Docker Hub를 upstream으로 둔 Artifact Registry의 원격 저장소 `dockerhub`를 두고, Cloud Run의 서비스와 마이그레이션 Job은 이미지를 이 저장소로 받습니다. 이미지의 이름은 `asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/<이름>/<저장소>:sha-<커밋>`이며, CI의 반영과 `scripts/prod_env.py --image`는 이 꼴만 받습니다. `latest`로 받지 않는 것은 ADR-034 그대로입니다.
+- CI는 지금처럼 Docker Hub에 이미지를 올립니다. 원격 저장소는 Cloud Run이 처음 요청한 태그를 Docker Hub에서 받아 옵니다.
+- 반영 스크립트는 digest를 지금처럼 Docker Hub에서 익명으로 읽습니다. 마이그레이션 실행과 트래픽을 모두 받는 리비전의 이미지는 태그 그대로이거나, 원격 저장소의 같은 `<이름>/<저장소>`에 그 digest가 붙어 있을 때에만 반영할 이미지로 봅니다. `mirror.gcr.io`, `docker.io`, `index.docker.io` 아래의 이름은 반영할 이미지로 보지 않습니다.
+- 이 결정은 ADR-034 가운데 "이미지는 Docker Hub에서 직접 받는다"는 부분과, ADR-038 가운데 기록된 이미지로 인정하는 저장소의 이름과 "이미지는 Docker Hub에서 직접 받는다"는 부분을 대체합니다. digest를 Docker Hub에서 읽어 대조하는 방법은 ADR-038 그대로입니다.
+
+### 근거
+
+- 사용자(백엔드 담당자)가 안정적인 쪽으로 가자며 A를 골랐습니다.
+- 원격 저장소로 `sha-b37c3c9…`와, 미러가 끝내 내주지 않던 `sha-9cecb29…`를 모두 받았습니다(2026-11-30).
+- 원격 저장소의 이미지로 마이그레이션 Job을 실행하니, 실행에는 `asia-southeast1-docker.pkg.dev/diegesis-front/dockerhub/<이름>/<저장소>@sha256:…`가 기록되었고 그 digest는 Docker Hub의 이미지 목록에 있는 linux/amd64 이미지의 digest와 같았습니다(2026-11-30, 실행 `diegesis-be-migrate-z2z6j`).
+- 이미지를 올리는 곳을 그대로 두면 `image` job에 GCP의 권한을 주지 않아도 됩니다. (작성자 판단)
+
+### 재검토 조건
+
+- 원격 저장소가 Docker Hub의 익명 받기 제한에 걸려 이미지를 받지 못하면, 원격 저장소에 Docker Hub의 자격 증명을 겁니다.
+- 원격 저장소에 쌓인 이미지로 Artifact Registry의 저장 비용이 생기면, 오래된 이미지를 지우는 정리 정책을 둡니다.
+- CI의 `image` job이 GCP에 인증하게 되면 C를 다시 검토합니다.

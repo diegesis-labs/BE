@@ -486,7 +486,7 @@ BE/
 | 배포                  | Docker 컨테이너                           | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md)          |
 | 자동 배포와 이미지 보관       | GitHub Actions, Docker Hub            | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md#37-자동-배포) |
 | 배포 인프라              | GCP(프론트엔드와 백엔드), Cloudflare R2(음원), Cloudflare(도메인) | [ADR-023](ADR.md#adr-023-배포-인프라), [INFRA.md](INFRA.md) |
-| 백엔드 운영 환경           | Cloud Run(asia-southeast1), Neon(싱가포르, 직접 연결), Secret Manager(운영 설정값), Workload Identity Federation(CI의 인증) | [ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리), [INFRA.md](INFRA.md) |
+| 백엔드 운영 환경           | Cloud Run(asia-southeast1), Neon(싱가포르, 직접 연결), Secret Manager(운영 설정값), Workload Identity Federation(CI의 인증), Artifact Registry의 원격 저장소(Cloud Run이 Docker Hub의 이미지를 받는 곳) | [ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리), [ADR-040](ADR.md#adr-040-cloud-run이-이미지를-받는-곳), [INFRA.md](INFRA.md) |
 
 
 각 도구의 버전은 프로젝트를 세팅하는 시점에 최신 안정 버전을 확인해서 고정합니다.
