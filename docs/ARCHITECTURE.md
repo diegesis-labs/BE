@@ -479,6 +479,7 @@ flowchart TD
 | `BundleReader`                         | zip 묶음                           | AI 모델 서비스 호출 (2차 마일스톤) |
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `AuthStore` (로그인 `service`가 허용 목록, 사용자, 로그인 상태를 읽고 씁니다) | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
+| `BookStore` (묶음 적재 `service`가 등록된 임베딩 모델을 읽고, 검증을 마친 책을 새 버전으로 저장합니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).
 
@@ -492,7 +493,7 @@ flowchart TD
 
 테스트에서는 `app.dependency_overrides`로 이 구현체들을 가짜로 바꿉니다.
 
-묶음 적재(`app/admin/`)는 다른 기능 폴더의 테이블에 씁니다. 책 묶음의 `service`는 묶음을 읽는 `BundleReader`와 책을 저장하는 포트에만 기대고, `app/admin/router.py`가 `app/books/repository.py`의 의존성 함수로 저장소의 구현체를 넣습니다. 묶음을 읽는 어댑터는 zip을 열어 파일을 JSON과 Parquet로 읽는 데까지 하고, 규격의 검증은 `app/admin/`의 순수 로직이 합니다. 여러 기능이 함께 가리키는 `embedding_models`의 모델은 `app/core/models.py`에 둡니다([ADR-048](ADR.md#adr-048-묶음-적재의-코드-배치)).
+묶음 적재(`app/admin/`)는 다른 기능 폴더의 테이블에 씁니다. 책 묶음의 `service`는 묶음을 읽는 `BundleReader`와 책을 저장하는 `BookStore`에만 기대고, `app/admin/router.py`가 `app/books/repository.py`의 의존성 함수로 저장소의 구현체를 넣습니다. 묶음을 읽는 어댑터는 zip을 열어 파일을 JSON과 Parquet로 읽는 데까지 하고, 규격의 검증은 `app/admin/`의 순수 로직이 합니다. 여러 기능이 함께 가리키는 `embedding_models`의 모델은 `app/core/models.py`에 둡니다([ADR-048](ADR.md#adr-048-묶음-적재의-코드-배치)).
 
 
 폴더 구조는 다음과 같습니다.
