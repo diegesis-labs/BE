@@ -12,15 +12,17 @@ import bz2
 import io
 import json
 import os
+import shutil
 import struct
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pyarrow as pa
+import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
 
@@ -278,6 +280,25 @@ def test_size_check_counts_every_entry_even_the_ones_manifest_does_not_name(
     bundle = read(data, limit=ONE_MB)
 
     assert error_keys(bundle) == [("", None)]
+    assert entry_open_counter == []
+
+
+def test_size_check_counts_entries_inside_folders(entry_open_counter: list[str]) -> None:
+    """폴더 안의 항목도 푼 크기에 더한다. 그 항목 때문에 상한을 1바이트 넘어도 어떤 항목도 열지
+    않는다(2차 리뷰 TST-4).
+
+    최상위의 항목만 더하면, manifest.json이 폴더 안의 큰 항목을 가리킬 때 상한을 넘는 크기가
+    메모리로 읽힌다.
+    """
+    base = declared_total(to_zip_bytes(normal_bundle()))
+    data = to_zip_bytes(normal_bundle(), extra={"folder/padding.bin": b"\0" * (ONE_MB + 1 - base)})
+    assert declared_total(data) == ONE_MB + 1
+    entry_open_counter.clear()
+
+    bundle = read(data, limit=ONE_MB)
+
+    assert error_keys(bundle) == [("", None)]
+    assert_unread_bundle(bundle)
     assert entry_open_counter == []
 
 
@@ -795,18 +816,29 @@ def snapshot(root: Path) -> set[Path]:
 
 # 파일이나 폴더를 만드는 함수. 묶음을 읽는 동안 이 가운데 하나라도 부르면, 만든 것을 끝나기 전에
 # 지우더라도 디스크에 푼 것이다(1차 리뷰 TST-1). 끝난 뒤의 스냅숏만 보면 그런 구현이 초록이 된다.
+# open을 거치지 않고 파일을 여는 io와 pyarrow의 함수, 그리고 만든 것을 지우는 함수도 막는다. 묶음을
+# 읽는 동안 지울 것이 있다면 무엇으로든 만든 것이다(2차 리뷰 TST-2).
 FILE_CREATING_FUNCTIONS: list[tuple[Any, str]] = [
     (builtins, "open"),
     (io, "open"),
+    (io, "FileIO"),
     (os, "open"),
     (os, "mkdir"),
     (os, "makedirs"),
+    (os, "remove"),
+    (os, "unlink"),
+    (os, "rmdir"),
+    (shutil, "rmtree"),
     (tempfile, "mkstemp"),
     (tempfile, "mkdtemp"),
     (tempfile, "NamedTemporaryFile"),
     (tempfile, "TemporaryFile"),
     (tempfile, "SpooledTemporaryFile"),
     (tempfile, "TemporaryDirectory"),
+    (pa, "OSFile"),
+    (pa, "output_stream"),
+    (pa, "memory_map"),
+    (pafs, "LocalFileSystem"),
 ]
 
 
@@ -983,6 +1015,23 @@ def test_file_named_twice_is_read_once_and_reported_once() -> None:
     assert list(bundle.jsonl_files) == [SENTENCES]
 
 
+def test_name_missing_as_both_a_jsonl_and_a_vector_file_is_reported_once() -> None:
+    """files.scenes와 한 모델의 벡터 파일이 같은 없는 이름을 가리키면 오류는 하나다(2차 리뷰 TST-5).
+
+    JSONL 파일과 벡터 파일은 따로 읽으므로, 같은 오류를 하나로 줄이지 않으면 같은 오류가 두 번
+    나온다. 고칠 곳 하나가 오류 하나로 보여야 한다(E3 S3.3).
+    """
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = "gone.bin"
+    draft.manifest["files"]["embeddings"] = {"muq-mulan": "gone.bin"}
+
+    bundle = read(to_zip_bytes(draft, overrides={"gone.bin": None}))
+
+    assert error_keys(bundle) == [("gone.bin", None)]
+    assert list(bundle.jsonl_files) == [SENTENCES]
+    assert bundle.vector_files == {}
+
+
 class CountingName(str):
     """견줄 때마다 수를 세는 파일 이름. 이름을 겹치지 않게 모으는 데 몇 번 견주는지 본다."""
 
@@ -1010,6 +1059,65 @@ def test_collecting_named_files_does_not_compare_every_pair_of_names() -> None:
 
     assert unique == names
     assert CountingName.comparisons < len(names)
+
+
+class CountingEntryName(str):
+    """zip 항목의 이름. 견주거나(`==`, `in`) 메서드를 부를 때마다 수를 센다.
+
+    없는 파일의 reason을 만들며 항목의 이름을 몇 번 다루는지 본다. 어떤 방식으로 견주든(rsplit,
+    endswith, in, ==) 세어지도록 메서드 호출을 모두 센다.
+    """
+
+    uses = 0
+
+    def __eq__(self, other: object) -> bool:
+        CountingEntryName.uses += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+    def __contains__(self, key: object) -> bool:
+        CountingEntryName.uses += 1
+        return str.__contains__(self, cast(str, key))
+
+    def __getattribute__(self, name: str) -> Any:
+        if not name.startswith("__"):
+            CountingEntryName.uses += 1
+        return super().__getattribute__(name)
+
+
+def test_missing_files_are_reported_without_scanning_every_entry_for_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """폴더 안의 항목 n개와 manifest.json에 적힌 없는 파일 n개를 읽어도, 항목의 이름을 다루는
+    횟수가 n의 제곱으로 늘지 않는다(2차 리뷰 TST-3, 1차 리뷰 SEC-4).
+
+    없는 파일마다 모든 항목을 훑어 폴더 안에 같은 이름이 있는지 찾으면 n²번 다룬다. 그러면 30MB의
+    묶음 하나로 요청 스레드를 수십 초 붙잡을 수 있다.
+    """
+    count = 500
+    draft = normal_bundle()
+    draft.manifest["files"]["embeddings"] = {
+        f"model-{n}": f"missing-{n}.parquet" for n in range(count)
+    }
+    data = to_zip_bytes(draft, extra={f"folder/entry-{n}.bin": b"" for n in range(count)})
+    original_infolist = zipfile.ZipFile.infolist
+
+    def counting_infolist(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        infos = original_infolist(self)
+        for info in infos:
+            info.filename = CountingEntryName(info.filename)
+        return infos
+
+    monkeypatch.setattr(zipfile.ZipFile, "infolist", counting_infolist)
+    CountingEntryName.uses = 0
+
+    bundle = read(data)
+
+    # 전제: 없는 파일마다 오류가 하나씩이고, 세는 이름이 실제로 쓰였다.
+    assert error_keys(bundle) == [(f"missing-{n}.parquet", None) for n in range(count)]
+    assert CountingEntryName.uses > 0
+    assert CountingEntryName.uses < 10 * count
 
 
 # --- 생성 -----------------------------------------------------------------------

@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from app.adapters.bundle import ZipBundleReader
 from app.admin.validation import BookValidation, IgnoredField, NormalizedEmbeddings
 from app.core.ports import BundleError, EmbeddingModelInfo, MentionedTrack, ReadBundle
 from tests.admin.test_validation import (
@@ -58,6 +59,7 @@ from tests.support.bundles import (
     normal_book_to_store,
     normal_bundle,
     to_read_bundle,
+    to_zip_bytes,
     unit_vector,
     vector_file_name,
 )
@@ -65,6 +67,8 @@ from tests.support.bundles import (
 TWO_MODELS = (("muq-mulan", 512), ("test-random", 512))
 RANDOM_VECTORS = vector_file_name("test-random")
 UNREAD_VECTOR_FILE = "Parquet로 읽을 수 없는 파일입니다."
+# 실제 어댑터로 묶음을 읽는 테스트에서 쓰는 넉넉한 푼 크기의 상한.
+MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 
 
 # --- 벡터 파일을 바꾸는 도우미 -----------------------------------------------------------
@@ -84,6 +88,16 @@ def edit_vector(scene_id: str, edit: VectorEdit, *, file: str = MUQ_VECTORS) -> 
         rows = draft.vectors[file]
         position = _row_position(draft, file, scene_id)
         rows[position] = (scene_id, edit(list(rows[position][1])))
+
+    return mutate
+
+
+def null_vector(scene_id: str, *, file: str = MUQ_VECTORS) -> Mutation:
+    """file에서 scene_id의 행의 값을 null로 바꾼다. 어댑터는 그 행을 embedding=None으로 넘긴다."""
+
+    def mutate(draft: BundleDraft) -> None:
+        rows: list[Any] = draft.vectors[file]
+        rows[_row_position(draft, file, scene_id)] = (scene_id, None)
 
     return mutate
 
@@ -212,6 +226,8 @@ VECTOR_FILE_CASES = [
     pytest.param(repeat_row("s2"), "s2", id="row-twice"),
     pytest.param(edit_vector("s2", value_at(7, True)), "s2", id="true-among-values"),
     pytest.param(edit_vector("s2", value_at(7, "0.1")), "s2", id="string-among-values"),
+    # Parquet에서 embedding이 null인 행. 어댑터가 embedding=None으로 넘긴다(1차 리뷰 COR-3).
+    pytest.param(null_vector("s2"), "s2", id="null-row"),
 ]
 
 
@@ -226,6 +242,38 @@ def test_vector_file_case_is_one_error_naming_the_scene(mutation: Mutation, scen
     error = assert_single_error(result, MUQ_VECTORS, None)
     assert scene_id in error.reason, error.reason
     assert result.normalized_embeddings == ()
+
+
+def test_null_and_nan_rows_of_a_real_parquet_are_one_error_each() -> None:
+    """embedding이 null인 행과 NaN이 든 행이 함께 있는 실제 Parquet를 어댑터부터 검증까지 흘린다.
+
+    2차 리뷰 TST-1. 두 장면의 오류가 하나씩, 모두 둘이다. null 행을 건너뛰면 s2에 벡터가 없는 책이
+    통과하고, None을 목록처럼 다루면 TypeError로 500이 된다. null 행 하나가 같은 파일의 다른 오류를
+    가리지도 않는다.
+    """
+    draft = changed(null_vector("s2"), edit_vector("s3", value_at(7, math.nan)))
+    bundle = ZipBundleReader(max_uncompressed_bytes=MAX_UNCOMPRESSED_BYTES).read(
+        to_zip_bytes(draft)
+    )
+    # 전제: 어댑터는 파일을 읽었고 null 행을 None으로 넘겼다.
+    assert bundle.errors == []
+    assert [row.embedding is None for row in bundle.vector_files[MUQ_VECTORS]] == [
+        False,
+        True,
+        False,
+    ]
+
+    result = validate(bundle)
+
+    assert error_keys(result) == [(MUQ_VECTORS, None), (MUQ_VECTORS, None)]
+    named = [
+        scene_id
+        for error in result.errors
+        for scene_id in ("s1", "s2", "s3")
+        if f'"{scene_id}"' in error.reason
+    ]
+    assert sorted(named) == ["s2", "s3"]
+    assert result.book is None
 
 
 def test_vector_with_several_nans_is_one_error() -> None:
