@@ -1,0 +1,136 @@
+"""묶음 적재의 규칙(E3 S3.4). 동작 순서는 docs/API.md 4.9절의 그림과 같다.
+
+1. 묶음을 읽는다(BundleReader). manifest.json을 읽지 못했으면 무엇을 검사할지 알 수 없으므로, 읽기의
+   오류만으로 BUNDLE_INVALID를 올린다. 검증하지 않고 저장소도 부르지 않는다.
+2. 등록된 임베딩 모델을 저장소에서 읽는다. 적재할 때마다 읽고 담아 두지 않는다(ADR-043).
+3. 읽은 묶음을 검증한다(validate_book_bundle). 읽기의 오류가 있어도 읽은 부분은 검증한다. 한 번
+   올려서 고칠 곳을 모두 알 수 있어야 하기 때문이다(ADR-044).
+4. 읽기의 오류와 검증의 오류를 이 순서로 합친다. 하나라도 있으면 BUNDLE_INVALID를 올리고 저장하지
+   않는다. 묶음의 일부만 저장하는 경로는 없다(ADR-019). 오류의 수는 자르지 않는다.
+5. 오류가 없으면 저장소에 새 버전으로 저장하고 결과를 돌려준다.
+
+지키는 것:
+
+- 포트(BundleReader, BookStore)와 검증 로직에만 기댄다. app/에서는 app/core/와
+  app/admin/validation.py만 import하며, SQLAlchemy, app/books/, app/adapters/를 모른다(ADR-048).
+- 받는 규격 버전 번호는 생성자로 받아 그대로 넘긴다. 설정을 읽지 않는다(ADR-049).
+- 읽기와 검증은 이벤트 루프를 막지 않도록 스레드에서 돌린다. 큰 묶음을 읽는 몇 초 동안 다른 요청이
+  멈추면 안 되기 때문이다. 저장소는 이벤트 루프에서 부른다. 데이터베이스 세션은 스레드를 넘지
+  않는다.
+- 저장 중에 난 예외는 잡지 않고 그대로 올린다. 경로에서 500 INTERNAL_ERROR가 되고 트랜잭션이
+  되돌려진다. 커밋하지 않는다. 트랜잭션의 경계는 요청의 데이터베이스 세션이 정한다.
+- 로그에는 책의 ID, 버전 번호, 수만 남긴다. 문장의 본문, 캡션, 오류의 reason은 남기지 않는다.
+  reason에는 묶음의 값이 들어 있을 수 있다.
+"""
+
+import asyncio
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from app.admin.validation import (
+    BOOK_BUNDLE_TYPE,
+    IgnoredField,
+    NormalizedEmbeddings,
+    validate_book_bundle,
+)
+from app.core.errors import AppError
+from app.core.ports import BookStore, BundleError, BundleReader
+
+logger = logging.getLogger(__name__)
+
+BUNDLE_INVALID_STATUS = 422
+BUNDLE_INVALID_CODE = "BUNDLE_INVALID"
+BUNDLE_INVALID_MESSAGE = "묶음이 규격에 맞지 않습니다."
+
+
+@dataclass(frozen=True)
+class BundleLoadResult:
+    """적재의 결과(docs/API.md 4.9절의 성공 응답).
+
+    ignored_fields와 normalized_embeddings는 검증이 돌려준 그대로이며, 없으면 빈 튜플이다.
+    """
+
+    bundle_type: str  # "book"
+    book_id: str
+    version_no: int
+    ignored_fields: tuple[IgnoredField, ...]
+    normalized_embeddings: tuple[NormalizedEmbeddings, ...]
+
+
+class BundleService:
+    def __init__(
+        self, *, reader: BundleReader, store: BookStore, book_schema_version_no: int
+    ) -> None:
+        self._reader = reader
+        self._store = store
+        self._book_schema_version_no = book_schema_version_no
+
+    async def load(self, data: bytes) -> BundleLoadResult:
+        """올린 묶음 파일의 바이트를 읽고, 검증하고, 저장한다.
+
+        묶음이 규격에 어긋나면 AppError(422, BUNDLE_INVALID)를 올린다. 저장소가 던진 예외는 그대로
+        올라간다.
+        """
+        bundle = await asyncio.to_thread(self._reader.read, data)
+        if not bundle.manifest_read:
+            raise _rejected(read_errors=bundle.errors, validation_errors=())
+
+        registered_models = await self._store.list_embedding_models()
+        validation = await asyncio.to_thread(
+            validate_book_bundle,
+            bundle,
+            registered_models=registered_models,
+            accepted_schema_version_no=self._book_schema_version_no,
+        )
+        if bundle.errors or validation.errors:
+            raise _rejected(read_errors=bundle.errors, validation_errors=validation.errors)
+        book = validation.book
+        if book is None:
+            # validate_book_bundle은 오류가 없으면 책을 돌려준다. 이 약속이 깨진 것은 묶음의 문제가
+            # 아니므로 BUNDLE_INVALID로 응답하지 않는다.
+            raise RuntimeError("검증이 오류 없이 끝났지만 저장할 책을 돌려주지 않았습니다.")
+
+        version_no = await self._store.save_book_version(book)
+        logger.info(
+            "책 묶음 적재: 책 %s, 버전 %d, 장면 %d개, 무시한 필드 %d개, 정규화한 벡터 %d개",
+            book.id,
+            version_no,
+            len(book.scenes),
+            len(validation.ignored_fields),
+            sum(item.count for item in validation.normalized_embeddings),
+        )
+        return BundleLoadResult(
+            bundle_type=BOOK_BUNDLE_TYPE,
+            book_id=book.id,
+            version_no=version_no,
+            ignored_fields=validation.ignored_fields,
+            normalized_embeddings=validation.normalized_embeddings,
+        )
+
+
+def _rejected(
+    *, read_errors: Sequence[BundleError], validation_errors: Sequence[BundleError]
+) -> AppError:
+    """읽기의 오류를 먼저, 검증의 오류를 다음에 담은 BUNDLE_INVALID. 거부한 사실과 수를 남긴다."""
+    errors = [*read_errors, *validation_errors]
+    logger.info(
+        "책 묶음 거부: 오류 %d개 (읽기 %d개, 검증 %d개)",
+        len(errors),
+        len(read_errors),
+        len(validation_errors),
+    )
+    return AppError(
+        BUNDLE_INVALID_STATUS,
+        BUNDLE_INVALID_CODE,
+        BUNDLE_INVALID_MESSAGE,
+        detail=[_detail_item(error) for error in errors],
+    )
+
+
+def _detail_item(error: BundleError) -> dict[str, object]:
+    """docs/API.md 4.9절의 오류 항목. line_no는 있을 때만 넣고 null을 넣지 않는다."""
+    item: dict[str, object] = {"file": error.file, "reason": error.reason}
+    if error.line_no is not None:
+        item["line_no"] = error.line_no
+    return item

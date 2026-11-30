@@ -529,7 +529,11 @@ def imported_names(source: str, package: str = SERVICE_PACKAGE) -> set[str]:
 
 def is_allowed_app_import(name: str) -> bool:
     """app/에서 가져와도 되는 것은 app/core/와 app/admin/validation.py뿐이다(ADR-048)."""
-    return name.startswith("app.core.") or name.startswith("app.admin.validation.")
+    return (
+        name.startswith("app.core.")
+        or name == "app.admin.validation"
+        or name.startswith("app.admin.validation.")
+    )
 
 
 def app_imports(names: set[str]) -> set[str]:
@@ -564,7 +568,8 @@ def test_imported_names_detector(source: str, expected: set[str]) -> None:
         ("app.core.ports.BookStore", True),
         ("app.core.errors.AppError", True),
         ("app.admin.validation.validate_book_bundle", True),
-        ("app.admin.validation", False),
+        ("app.admin.validation", True),
+        ("app.admin.validationx.thing", False),
         ("app.books.repository.BooksRepository", False),
         ("app.adapters.bundle.ZipBundleReader", False),
         ("app.admin.router.router", False),
