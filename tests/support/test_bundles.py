@@ -1,9 +1,9 @@
 """책 묶음의 테스트 도우미(tests/support/bundles.py)가 지키는 약속의 테스트.
 
-어댑터, 검증, service, router, 예시 묶음의 테스트는 이 도우미가 만든 "정상 묶음"을 한 곳씩 바꿔 쓰고,
-가짜 BundleReader와 가짜 BookStore가 남긴 기록으로 "읽었다", "저장을 부탁했다", "저장하지 않았다"를
-판정한다. 도우미가 docs/backlog/epic-3/testcase.md 머리의 "정상 묶음"과 다르거나 기록을 빠뜨리면,
-그 테스트들이 문서와 다른 묶음을 시험하거나 틀린 구현을 통과시킨다.
+어댑터, 검증, service, router, 예시 묶음의 테스트는 이 도우미가 만든 "정상 묶음"을 한 곳씩 바꿔
+쓰고, 가짜 BundleReader와 가짜 BookStore가 남긴 기록으로 "읽었다", "저장을 부탁했다", "저장하지
+않았다"를 판정한다. 도우미가 docs/backlog/epic-3/testcase.md 머리의 "정상 묶음"과 다르거나
+기록을 빠뜨리면, 그 테스트들이 문서와 다른 묶음을 시험하거나 틀린 구현을 통과시킨다.
 
 그래서 이 파일의 기대값은 도우미의 상수를 가져오지 않고 testcase.md에 적힌 값을 그대로 적는다.
 """
@@ -46,7 +46,7 @@ def length(values: Iterable[float]) -> float:
 
 
 def is_float32(value: float) -> bool:
-    """32비트 실수로 바꿔도 값이 그대로인가. 벡터 파일에 32비트로 써도 값이 바뀌지 않는다는 뜻이다."""
+    """32비트 실수로 바꿔도 값이 그대로인가. 벡터 파일에 32비트로 써도 값이 그대로라는 뜻이다."""
     return array("f", [value])[0] == value
 
 

@@ -21,7 +21,10 @@
     {
       "step": 2,
       "name": "bundle-ports",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-11-30T22:16:11+0900",
+      "summary": "app/core/ports.py에 묶음 읽기의 BundleError(file, reason, line_no=None)·JsonLine·VectorRow·ReadBundle과 BundleReader.read(data: bytes) -> ReadBundle, 책 저장의 EmbeddingModelInfo·MentionedTrack·ChapterToStore·SceneToStore·BookToStore와 BookStore(list_embedding_models() -> list[EmbeddingModelInfo], save_book_version(book: BookToStore) -> int)를 지시한 모양 그대로 선언했고(필드 추가 없음), tests/support/bundles.py에 BundleDraft(manifest, sentences, scenes, vectors; 파일 이름 속성 sentences_file·scenes_file은 manifest의 files가 문자열이면 그 값, 아니면 sentences.jsonl·scenes.jsonl), normal_bundle(models=((\"muq-mulan\", 512),)) -> BundleDraft, to_read_bundle(draft, *, errors=()) -> ReadBundle(깊은 복사 스냅숏), unit_vector(dim, seed) -> list[float](32비트 실수로 반올림, 값은 SHA-256으로 정해 random에 기대지 않음 — ruff S311과 TC-3.3.12의 난수 가짜 때문), vector_file_name(model_name), FakeBundleReader(result=None; received·thread_ids·call_count), FakeBookStore(models=SEEDED_MODELS, *, version_no=1, save_error=None; models는 바꾸면 다음 호출부터 반영, calls·saved_books 기록)를 두었으며, tests/core/test_ports.py에 두 포트의 선언과 ports.py가 collections·dataclasses·datetime·typing·uuid만 import한다는 단언을 더했다",
+      "completed_at": "2026-11-30T22:27:24+0900"
     },
     {
       "step": 3,
