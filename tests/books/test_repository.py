@@ -521,6 +521,29 @@ async def test_save_book_version_raises_for_an_unregistered_model(
     assert await row_counts(db_engine) == dict.fromkeys(BOOK_TABLES, 0)
 
 
+async def test_labels_are_stored_as_32_bit_reals_even_when_they_round_to_zero(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """valence와 arousal의 컬럼은 REAL(32비트 실수)이며, 넘긴 값을 32비트 실수로 반올림해 담는다.
+
+    2차 리뷰 COR-1. 0이 아닌 아주 작은 값(절댓값이 약 7e-46 미만)은 반올림하면 0이다. PostgreSQL은
+    64비트 실수를 REAL로 바꾸다 0이 아닌 값이 0이 되면 underflow 오류를 내므로, 그 값이 저장에서
+    위치 없는 500이 되면 안 된다. 32비트 실수로 나타낼 수 있는 작은 값은 0으로 뭉개지 않는다.
+    """
+    plain = normal_book_to_store()
+    vanishing = replace(LABELED_SCENE, valence=5e-324, arousal=-1e-46)
+    subnormal = replace(MENTIONING_SCENE, valence=1e-40, arousal=-3e-39)
+    book = replace(plain, scenes=(*plain.scenes, vanishing, subnormal))
+
+    await save_and_commit(db_session_factory, book)
+
+    [version] = await stored_versions(db_engine)
+    scenes = await stored_scenes(db_engine, version.id)
+    assert (scenes["s4"].valence, scenes["s4"].arousal) == (0.0, 0.0)
+    assert (scenes["s5"].valence, scenes["s5"].arousal) == tuple(float32([1e-40, -3e-39]))
+    assert 0 not in (scenes["s5"].valence, scenes["s5"].arousal)
+
+
 # --- TC-3.1.12 -----------------------------------------------------------------------
 
 

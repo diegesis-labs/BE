@@ -984,6 +984,46 @@ def test_errors_beyond_a_common_cap_are_all_returned() -> None:
     assert error_keys(result) == [(SENTENCES, n) for n in range(1, 1501)]
 
 
+class CountingName(str):
+    """견줄 때마다 수를 세는 이름. 모델과 파일의 이름이 늘 때 검증이 몇 번 견주는지 본다."""
+
+    comparisons = 0
+
+    def __eq__(self, other: object) -> bool:
+        CountingName.comparisons += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def test_many_model_names_are_checked_without_comparing_every_pair() -> None:
+    """모델과 벡터 파일의 이름이 늘어도 견주는 횟수가 이름 수의 제곱으로 늘지 않는다.
+
+    2차 리뷰 SEC-1. 등록되지 않은 모델 n개가 저마다 읽지 못한 벡터 파일을 가리킨다. 이름을
+    목록에서 `in`으로 찾거나, 읽지 못한 파일마다 읽기 오류 전체를 훑으면 n²/2번씩 견준다. 그러면
+    수백 KB의 묶음 하나로 검증 스레드를 수십 초 붙잡을 수 있다.
+    """
+    count = 1000
+    names = [CountingName(f"model-{n}") for n in range(count)]
+    draft = normal_bundle()
+    draft.manifest["embedding_models"] = [{"name": name, "dim": 512} for name in names]
+    draft.manifest["files"]["embeddings"] = {
+        name: CountingName(f"vectors-{n}.parquet") for n, name in enumerate(names)
+    }
+    read_errors = [
+        BundleError(file=CountingName(f"vectors-{n}.parquet"), reason=UNREAD_FILE)
+        for n in range(count)
+    ]
+    bundle = to_read_bundle(draft, errors=read_errors)
+    CountingName.comparisons = 0
+
+    result = validate(bundle)
+
+    # 전제: 이름마다 등록되지 않은 모델의 오류가 하나씩이고, 읽지 못한 파일의 오류를 더하지 않는다.
+    assert error_keys(result) == [(MANIFEST, None)] * count
+    assert CountingName.comparisons < 5 * count
+
+
 # --- 저장할 수 없는 글자 (1차 리뷰 COR-1) ------------------------------------------------
 
 
@@ -1070,6 +1110,20 @@ def test_text_that_cannot_be_stored_is_one_error_on_that_field(
 
     for expected in in_reason:
         assert expected in error.reason, error.reason
+
+
+@pytest.mark.parametrize("scene_id", ["s1\u0000", "s1\ud800"], ids=["nul", "surrogate"])
+def test_scene_id_that_cannot_be_stored_adds_no_vector_errors(scene_id: str) -> None:
+    """장면 ID에 저장할 수 없는 글자가 있으면 그 줄의 오류 하나다(2차 리뷰 COR-2).
+
+    벡터 파일은 그 장면을 원래의 ID(s1)로 가리킨다. Parquet의 문자열은 UTF-8이라 짝이 없는
+    서로게이트를 담을 수 없고, U+0000도 만드는 쪽이 빼고 적기 쉽다. 장면 ID를 고치면 벡터 파일은
+    맞으므로, "없는 장면을 가리킨다"와 "장면에 벡터가 없다"는 따라 나오는 오류다.
+    """
+    result = validate_draft(changed(put_field("scenes", 1, "id", scene_id)))
+
+    error = assert_single_error(result, SCENES, 1)
+    assert "id" in error.reason
 
 
 def test_characters_outside_the_basic_plane_are_stored_as_they_are() -> None:

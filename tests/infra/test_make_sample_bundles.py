@@ -557,23 +557,47 @@ def test_만든_묶음의_내용은_입력과_규칙을_따른다(made: Path, bo
         assert abs(math.hypot(*vector) - 1) <= NORM_TOLERANCE
 
 
-SHORT_BOOK: dict[str, Any] = {
-    "id": "book-short",
-    "title": "짧은 이야기",
-    "author": None,
-    "language": "ko",
-    "chapters": [{"title": "제1장", "paragraphs": [["가."], ["나."], ["다.", "라."], ["마."]]}],
-}
+def short_book(book_id: str, chapters: list[list[list[str]]]) -> dict[str, Any]:
+    """문단이 모두 넷뿐인 짧은 책. chapters는 챕터마다 문단의 목록이다."""
+    return {
+        "id": book_id,
+        "title": "짧은 이야기",
+        "author": None,
+        "language": "ko",
+        "chapters": [
+            {"title": f"제{chapter_no}장", "paragraphs": paragraphs}
+            for chapter_no, paragraphs in enumerate(chapters, start=1)
+        ],
+    }
 
 
+# 문단이 넷인 책의 세 모양. 챕터가 여럿이면 챕터마다 첫 문단을 빼고는 장면이 셋이 되지 않는다
+# (2차 리뷰 BEH-2).
+SHORT_BOOKS = [
+    pytest.param(
+        short_book("book-short", [[["가."], ["나."], ["다.", "라."], ["마."]]]), id="one-chapter"
+    ),
+    pytest.param(
+        short_book("book-short-two", [[["가."], ["나."]], [["다.", "라."], ["마."]]]),
+        id="two-chapters-of-two",
+    ),
+    pytest.param(
+        short_book("book-short-four", [[["가."]], [["나."]], [["다.", "라."]], [["마."]]]),
+        id="four-chapters-of-one",
+    ),
+]
+
+
+@pytest.mark.parametrize("short", SHORT_BOOKS)
 def test_문단이_넷뿐인_짧은_책도_장면의_세_종류와_빈_구간을_갖춘_묶음이_된다(
-    tmp_path: Path, no_setting_env: None
+    tmp_path: Path, no_setting_env: None, short: dict[str, Any]
 ) -> None:
-    """1차 리뷰 BEH-4: 문단이 넷이면 S3.6의 조건(장면에 속하지 않는 구간, 장면의 세 종류)을 채울
-    수 있다. 장면 하나에 문단을 여럿 담느라 그런 책을 거부하면, 견본 한 권이 짧을 때 세 권 모두
-    만들어지지 않는다. 다른 책의 묶음은 짧은 책이 함께 있어도 바이트까지 그대로다.
+    """1차 리뷰 BEH-4, 2차 리뷰 BEH-2: 문단이 넷이면 챕터가 몇 개이든 S3.6의 조건(장면에 속하지
+    않는 구간이 책마다 하나 이상, 장면의 세 종류)을 채울 수 있다. 장면 하나에 문단을 여럿 담거나
+    챕터마다 첫 문단을 비워 두느라 그런 책을 거부하면, 견본 한 권이 짧을 때 세 권 모두 만들어지지
+    않는다. 다른 책의 묶음은 짧은 책이 함께 있어도 바이트까지 그대로다.
     """
-    books = [*sample_books(), SHORT_BOOK]
+    books = [*sample_books(), short]
     output_dir = tmp_path / "out"
     alone_dir = tmp_path / "alone"
     assert run(write_input(tmp_path, sample_books()), alone_dir) == 0
@@ -585,7 +609,7 @@ def test_문단이_넷뿐인_짧은_책도_장면의_세_종류와_빈_구간을
         assert (output_dir / f"{book_id}.zip").read_bytes() == (
             alone_dir / f"{book_id}.zip"
         ).read_bytes()
-    path = output_dir / "book-short.zip"
+    path = output_dir / f"{short['id']}.zip"
     bundle = ZipBundleReader(max_uncompressed_bytes=MAX_UNCOMPRESSED_BYTES).read(path.read_bytes())
     assert bundle.errors == []
     result = validate_book_bundle(
@@ -594,12 +618,15 @@ def test_문단이_넷뿐인_짧은_책도_장면의_세_종류와_빈_구간을
         accepted_schema_version_no=1,
     )
     assert (result.errors, result.ignored_fields, result.normalized_embeddings) == ((), (), ())
-    layout = layout_of(SHORT_BOOK)
+    layout = layout_of(short)
     scenes = unzip(path).scenes
     covered: set[int] = set()
     for scene in scenes:
         assert scene["start_sentence_idx"] in layout.paragraph_firsts
         assert scene["end_sentence_idx"] in layout.paragraph_lasts
+        assert chapter_of(layout, scene["start_sentence_idx"]) == chapter_of(
+            layout, scene["end_sentence_idx"]
+        )
         covered.update(range(scene["start_sentence_idx"], scene["end_sentence_idx"] + 1))
     assert set(range(len(layout.texts))) - covered, "장면에 속하지 않는 문장이 없다"
     assert any(scene["mentioned_tracks"] for scene in scenes)

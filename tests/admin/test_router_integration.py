@@ -460,6 +460,35 @@ def test_text_that_cannot_be_stored_is_bundle_invalid_and_leaves_nothing(
     assert row_counts(clean_db) == NO_ROWS
 
 
+def test_label_too_small_for_a_32_bit_real_is_loaded_as_zero(
+    clean_db: str, client: TestClient
+) -> None:
+    """0이 아닌 아주 작은 valence와 arousal도 적재되고, 32비트 실수로 반올림한 0으로 담긴다.
+
+    2차 리뷰 COR-1. 두 컬럼은 REAL이다. 검증은 -1 이상 1 이하인 값을 받는데, 이 값을 그대로 넘기면
+    PostgreSQL이 REAL로 바꾸다 underflow 오류를 내서 위치 없는 500이 된다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.scenes[0]["valence"] = 5e-324
+    draft.scenes[1]["arousal"] = -1e-46
+
+    response = upload(client, token, to_zip_bytes(draft))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == success(1)
+    [version] = versions(clean_db)
+    labels = {
+        row["external_id"]: (row["valence"], row["arousal"])
+        for row in execute(
+            clean_db,
+            "SELECT external_id, valence, arousal FROM scenes WHERE book_version_id = :version_id",
+            version_id=version["id"],
+        )
+    }
+    assert labels == {"s1": (0.0, None), "s2": (None, 0.0), "s3": (None, None)}
+
+
 # --- TC-3.5.8 -----------------------------------------------------------------
 
 FAILURE_TEXT = "saveThenFail-secret-7d2e"

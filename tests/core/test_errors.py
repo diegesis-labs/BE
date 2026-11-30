@@ -1,7 +1,9 @@
 """공통 에러 형식의 테스트 (TC-0.3.1 ~ TC-0.3.5).
 
 모든 테스트는 `create_app()`으로 만든 앱을 쓴다. 처리기를 따로 만든 앱에만 등록해서 확인하면,
-`create_app()`이 처리기를 등록하지 않아도 초록이 되기 때문이다.
+`create_app()`이 처리기를 등록하지 않아도 초록이 되기 때문이다. 다만 OpenAPI 문서에 공통 형식의
+400이 하나도 없는 경우를 보는 테스트 하나는 `register_error_handlers()`만 건 앱을 쓴다.
+`create_app()`의 문서에는 그 400이 이미 있어 그 경우를 만들 수 없다.
 검증 실패, 처리되지 않은 예외, AppError를 일으킬 경로는 이 파일 안에서만 그 앱에 붙인다.
 테스트용 경로가 `app/` 아래에 있으면 실제 서버에도 열린다.
 """
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.core.errors import AppError
+from app.core.errors import AppError, register_error_handlers
 from app.main import create_app
 from tests.support.settings import TEST_FRONTEND_URL
 
@@ -450,3 +452,33 @@ def test_openapi_does_not_add_400_to_operations_without_input(client: TestClient
     document = client.get("/api/openapi.json").json()
 
     assert set(document["paths"]["/api/health"]["get"]["responses"]) == {"200"}
+
+
+class OtherError(BaseModel):
+    reason: str
+
+
+def test_openapi_drops_fastapi_validation_schemas_even_without_a_common_400() -> None:
+    """422를 지웠으면 그것이 가리키던 FastAPI의 스키마도 지운다(2차 리뷰 ARC-1).
+
+    경로가 400에 다른 모델을 직접 실었으면 공통 형식의 400은 그 경로에 들어가지 않는다. 그런
+    경로뿐인 문서에서도 HTTPValidationError와 ValidationError는 아무도 가리키지 않게 되므로 남기지
+    않는다. 프론트엔드가 이 문서로 만드는 타입에 이 서버가 쓰지 않는 형식이 섞이기 때문이다. 공통
+    형식의 스키마는 가리키는 400이 없으므로 넣지 않는다.
+    """
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.post("/test/orders", responses={400: {"model": OtherError}})
+    def create_order(order: Order) -> dict[str, int]:
+        return {"price": order.item.price}
+
+    document = app.openapi()
+
+    responses = document["paths"]["/test/orders"]["post"]["responses"]
+    assert "422" not in responses
+    assert schema_of(document, responses["400"]) == document["components"]["schemas"]["OtherError"]
+    schemas = document["components"]["schemas"]
+    assert "HTTPValidationError" not in schemas
+    assert "ValidationError" not in schemas
+    assert "ValidationErrorResponse" not in schemas
