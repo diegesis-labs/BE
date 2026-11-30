@@ -1,0 +1,417 @@
+"""책 묶음의 테스트 도우미(tests/support/bundles.py)가 지키는 약속의 테스트.
+
+어댑터, 검증, service, router, 예시 묶음의 테스트는 이 도우미가 만든 "정상 묶음"을 한 곳씩 바꿔 쓰고,
+가짜 BundleReader와 가짜 BookStore가 남긴 기록으로 "읽었다", "저장을 부탁했다", "저장하지 않았다"를
+판정한다. 도우미가 docs/backlog/epic-3/testcase.md 머리의 "정상 묶음"과 다르거나 기록을 빠뜨리면,
+그 테스트들이 문서와 다른 묶음을 시험하거나 틀린 구현을 통과시킨다.
+
+그래서 이 파일의 기대값은 도우미의 상수를 가져오지 않고 testcase.md에 적힌 값을 그대로 적는다.
+"""
+
+import asyncio
+import math
+import threading
+from array import array
+from collections.abc import Callable, Iterable
+from typing import Any
+
+import pytest
+
+from app.core.ports import (
+    BookStore,
+    BookToStore,
+    BundleError,
+    BundleReader,
+    ChapterToStore,
+    EmbeddingModelInfo,
+    JsonLine,
+    MentionedTrack,
+    SceneToStore,
+    VectorRow,
+)
+from tests.support.bundles import (
+    FakeBookStore,
+    FakeBundleReader,
+    normal_bundle,
+    to_read_bundle,
+    unit_vector,
+)
+
+MUQ_FILE = "scene_embeddings.muq-mulan.parquet"
+TEST_MODEL_FILE = "scene_embeddings.test-model.parquet"
+
+
+def length(values: Iterable[float]) -> float:
+    return math.sqrt(math.fsum(value * value for value in values))
+
+
+def is_float32(value: float) -> bool:
+    """32비트 실수로 바꿔도 값이 그대로인가. 벡터 파일에 32비트로 써도 값이 바뀌지 않는다는 뜻이다."""
+    return array("f", [value])[0] == value
+
+
+# --- normal_bundle: testcase.md의 "정상 묶음" ----------------------------------
+
+
+def test_normal_bundle_manifest_is_the_testcase_manifest() -> None:
+    assert normal_bundle().manifest == {
+        "bundle_type": "book",
+        "schema_version_no": 1,
+        "created_at": "2026-11-24T09:30:00Z",
+        "book": {
+            "id": "sample-novel",
+            "title": "견본 소설",
+            "author": "견본 작가",
+            "language": "ko",
+            "chapters": [
+                {"chapter_no": 1, "title": "제1장", "first_sentence_idx": 0},
+                {"chapter_no": 2, "title": "제2장", "first_sentence_idx": 6},
+            ],
+        },
+        "embedding_models": [{"name": "muq-mulan", "dim": 512}],
+        "files": {
+            "sentences": "sentences.jsonl",
+            "scenes": "scenes.jsonl",
+            "embeddings": {"muq-mulan": MUQ_FILE},
+        },
+    }
+
+
+def test_normal_bundle_has_ten_sentences_with_paragraph_starts_only_at_0_3_6_8() -> None:
+    sentences = normal_bundle().sentences
+
+    # n번째 항목이 idx n-1이다.
+    assert [sentence["idx"] for sentence in sentences] == list(range(10))
+    assert [sentence["idx"] for sentence in sentences if sentence["is_paragraph_start"]] == [
+        0,
+        3,
+        6,
+        8,
+    ]
+    for sentence in sentences:
+        assert set(sentence) == {"idx", "is_paragraph_start", "text"}
+        assert type(sentence["is_paragraph_start"]) is bool
+        assert isinstance(sentence["text"], str)
+        assert sentence["text"].strip()
+    # 문장마다 본문이 달라서, 챕터 본문을 조립한 결과에서 어느 문장인지 가려낼 수 있다.
+    assert len({sentence["text"] for sentence in sentences}) == 10
+
+
+def test_normal_bundle_scenes_cover_every_sentence_but_3() -> None:
+    scenes = normal_bundle().scenes
+
+    assert [
+        (scene["id"], scene["start_sentence_idx"], scene["end_sentence_idx"]) for scene in scenes
+    ] == [("s1", 0, 2), ("s2", 4, 5), ("s3", 6, 9)]
+    covered = {
+        idx
+        for scene in scenes
+        for idx in range(scene["start_sentence_idx"], scene["end_sentence_idx"] + 1)
+    }
+    assert covered == set(range(10)) - {3}
+    for scene in scenes:
+        # 평가 라벨은 키째로 없다.
+        assert set(scene) == {
+            "id",
+            "start_sentence_idx",
+            "end_sentence_idx",
+            "caption",
+            "mentioned_tracks",
+        }
+        assert scene["mentioned_tracks"] == []
+        # 캡션은 영어 문장이다.
+        assert isinstance(scene["caption"], str)
+        assert scene["caption"].isascii()
+        assert scene["caption"].strip()
+
+
+def test_normal_bundle_has_one_unit_float32_vector_of_512_per_scene() -> None:
+    vectors = normal_bundle().vectors
+
+    assert list(vectors) == [MUQ_FILE]
+    rows = vectors[MUQ_FILE]
+    assert [row_id for row_id, _ in rows] == ["s1", "s2", "s3"]
+    for _, values in rows:
+        assert len(values) == 512
+        assert all(type(value) is float and is_float32(value) for value in values)
+        assert length(values) == pytest.approx(1.0, abs=1e-6)
+    assert len({tuple(values) for _, values in rows}) == 3
+
+
+def test_normal_bundle_builds_models_files_and_vectors_for_given_models() -> None:
+    draft = normal_bundle((("muq-mulan", 512), ("test-model", 4)))
+
+    assert draft.manifest["embedding_models"] == [
+        {"name": "muq-mulan", "dim": 512},
+        {"name": "test-model", "dim": 4},
+    ]
+    assert draft.manifest["files"]["embeddings"] == {
+        "muq-mulan": MUQ_FILE,
+        "test-model": TEST_MODEL_FILE,
+    }
+    assert list(draft.vectors) == [MUQ_FILE, TEST_MODEL_FILE]
+    for file, dim in [(MUQ_FILE, 512), (TEST_MODEL_FILE, 4)]:
+        rows = draft.vectors[file]
+        assert [row_id for row_id, _ in rows] == ["s1", "s2", "s3"]
+        for _, values in rows:
+            assert len(values) == dim
+            assert length(values) == pytest.approx(1.0, abs=1e-6)
+    # 모델이 달라도 바뀌지 않는 부분은 정상 묶음 그대로다.
+    plain = normal_bundle()
+    assert (draft.sentences, draft.scenes, draft.manifest["book"]) == (
+        plain.sentences,
+        plain.scenes,
+        plain.manifest["book"],
+    )
+
+
+def test_normal_bundle_returns_independent_objects_on_each_call() -> None:
+    first = normal_bundle()
+    second = normal_bundle()
+
+    first.manifest["book"]["chapters"][1]["first_sentence_idx"] = 9
+    first.manifest["files"]["embeddings"]["muq-mulan"] = "other.parquet"
+    first.sentences[0]["text"] = "바뀐 문장"
+    first.sentences.append({"idx": 10, "is_paragraph_start": False, "text": "더한 문장"})
+    first.scenes[1]["mentioned_tracks"].append({"title": "Michelle", "artist": None})
+    first.vectors[MUQ_FILE][0][1][0] = 2.0
+
+    assert second.manifest["book"]["chapters"][1]["first_sentence_idx"] == 6
+    assert second.manifest["files"]["embeddings"]["muq-mulan"] == MUQ_FILE
+    assert second.sentences[0]["text"] != "바뀐 문장"
+    assert len(second.sentences) == 10
+    assert second.scenes[1]["mentioned_tracks"] == []
+    assert second.vectors[MUQ_FILE][0][1][0] != 2.0
+    assert second == normal_bundle()
+
+
+# --- unit_vector ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dim", [1, 4, 512])
+def test_unit_vector_is_a_deterministic_unit_length_float32_vector(dim: int) -> None:
+    vector = unit_vector(dim, seed=7)
+
+    assert len(vector) == dim
+    assert all(type(value) is float and is_float32(value) for value in vector)
+    assert length(vector) == pytest.approx(1.0, abs=1e-6)
+    again = unit_vector(dim, seed=7)
+    assert again == vector
+    assert again is not vector
+
+
+def test_unit_vector_differs_by_seed() -> None:
+    assert unit_vector(512, seed=1) != unit_vector(512, seed=2)
+
+
+# --- to_read_bundle ------------------------------------------------------------
+
+
+def test_to_read_bundle_is_read_without_errors_and_numbers_lines_from_1() -> None:
+    draft = normal_bundle()
+
+    read = to_read_bundle(draft)
+
+    assert read.manifest_read is True
+    assert read.manifest == draft.manifest
+    assert list(read.errors) == []
+    assert set(read.jsonl_files) == {"sentences.jsonl", "scenes.jsonl"}
+    assert list(read.jsonl_files["sentences.jsonl"]) == [
+        JsonLine(line_no=line_no, value=sentence)
+        for line_no, sentence in enumerate(draft.sentences, start=1)
+    ]
+    assert [line.line_no for line in read.jsonl_files["sentences.jsonl"]] == list(range(1, 11))
+    assert list(read.jsonl_files["scenes.jsonl"]) == [
+        JsonLine(line_no=1, value=draft.scenes[0]),
+        JsonLine(line_no=2, value=draft.scenes[1]),
+        JsonLine(line_no=3, value=draft.scenes[2]),
+    ]
+    assert set(read.vector_files) == {MUQ_FILE}
+    assert list(read.vector_files[MUQ_FILE]) == [
+        VectorRow(id=row_id, embedding=values) for row_id, values in draft.vectors[MUQ_FILE]
+    ]
+
+
+def test_to_read_bundle_carries_given_errors() -> None:
+    errors = [
+        BundleError(file="scenes.jsonl", reason="JSON으로 읽을 수 없습니다.", line_no=2),
+        BundleError(file="", reason="zip 파일로 읽을 수 없습니다."),
+    ]
+
+    read = to_read_bundle(normal_bundle(), errors=errors)
+
+    assert list(read.errors) == errors
+
+
+def test_to_read_bundle_names_files_as_written_in_manifest() -> None:
+    draft = normal_bundle()
+    draft.manifest["files"]["sentences"] = "text.jsonl"
+    draft.manifest["files"]["scenes"] = "scene-list.jsonl"
+
+    read = to_read_bundle(draft)
+
+    assert set(read.jsonl_files) == {"text.jsonl", "scene-list.jsonl"}
+    assert len(read.jsonl_files["text.jsonl"]) == 10
+    assert len(read.jsonl_files["scene-list.jsonl"]) == 3
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        pytest.param(lambda manifest: manifest.pop("files"), id="files-missing"),
+        pytest.param(lambda manifest: manifest.update(files=["sentences.jsonl"]), id="files-list"),
+        pytest.param(
+            lambda manifest: manifest["files"].update(sentences=7, scenes=None), id="names-not-str"
+        ),
+    ],
+)
+def test_to_read_bundle_falls_back_to_default_names_when_manifest_has_no_usable_name(
+    broken: Callable[[Any], object],
+) -> None:
+    draft = normal_bundle()
+    broken(draft.manifest)
+
+    read = to_read_bundle(draft)
+
+    assert set(read.jsonl_files) == {"sentences.jsonl", "scenes.jsonl"}
+
+
+def test_to_read_bundle_falls_back_to_default_names_when_manifest_is_not_an_object() -> None:
+    draft = normal_bundle()
+    draft.manifest = [draft.manifest]
+
+    read = to_read_bundle(draft)
+
+    assert read.manifest == [normal_bundle().manifest]
+    assert set(read.jsonl_files) == {"sentences.jsonl", "scenes.jsonl"}
+
+
+def test_to_read_bundle_is_a_snapshot_not_affected_by_later_changes_to_the_draft() -> None:
+    draft = normal_bundle()
+    read = to_read_bundle(draft)
+
+    draft.manifest["book"]["title"] = "바뀐 제목"
+    draft.sentences[0]["text"] = "바뀐 문장"
+    draft.scenes.pop()
+    draft.vectors[MUQ_FILE][0][1][0] = 2.0
+
+    assert read == to_read_bundle(normal_bundle())
+
+
+# --- FakeBundleReader ----------------------------------------------------------
+
+
+async def test_fake_bundle_reader_records_bytes_and_threads_and_returns_given_result() -> None:
+    result = to_read_bundle(normal_bundle(), errors=[BundleError(file="", reason="가짜 오류")])
+    reader = FakeBundleReader(result)
+    loop_thread = threading.get_ident()
+
+    first = reader.read(b"first")
+    second = await asyncio.to_thread(reader.read, b"second")
+
+    assert first is result
+    assert second is result
+    assert reader.received == [b"first", b"second"]
+    assert reader.call_count == 2
+    # 이벤트 루프의 스레드에서 부른 것과 다른 스레드에서 부른 것을 가려낸다.
+    assert reader.thread_ids[0] == loop_thread
+    assert reader.thread_ids[1] != loop_thread
+
+
+def test_fake_bundle_reader_returns_the_normal_bundle_by_default() -> None:
+    reader = FakeBundleReader()
+
+    assert reader.read(b"") == to_read_bundle(normal_bundle())
+    assert reader.call_count == 1
+
+
+# --- FakeBookStore -------------------------------------------------------------
+
+
+def small_book() -> BookToStore:
+    return BookToStore(
+        id="sample-novel",
+        title="견본 소설",
+        author=None,
+        language="ko",
+        chapters=(
+            ChapterToStore(
+                chapter_no=1,
+                title="제1장",
+                first_sentence_idx=0,
+                last_sentence_idx=0,
+                content={
+                    "paragraphs": [{"paragraph_idx": 0, "sentences": [{"idx": 0, "text": "문장"}]}]
+                },
+            ),
+        ),
+        scenes=(
+            SceneToStore(
+                external_id="s1",
+                start_sentence_idx=0,
+                end_sentence_idx=0,
+                caption="calm solo piano",
+                valence=None,
+                arousal=None,
+                tags=None,
+                gems=None,
+                mentioned_tracks=(MentionedTrack(title="Michelle", artist=None),),
+                embeddings={"test-model": [1.0, 0.0]},
+            ),
+        ),
+    )
+
+
+async def test_fake_book_store_lists_registered_models_and_follows_later_changes() -> None:
+    store = FakeBookStore()
+
+    first = await store.list_embedding_models()
+    first.append(EmbeddingModelInfo(name="from-caller", dim=1))
+    store.models = [EmbeddingModelInfo(name="extra-model", dim=4)]
+    second = await store.list_embedding_models()
+
+    # 처음 목록은 마이그레이션이 넣은 두 모델이다.
+    assert first[:2] == [
+        EmbeddingModelInfo(name="muq-mulan", dim=512),
+        EmbeddingModelInfo(name="test-random", dim=512),
+    ]
+    # 돌려준 목록을 고쳐도 가짜의 목록은 그대로이고, 바꾼 목록은 다음 호출부터 나온다.
+    assert second == [EmbeddingModelInfo(name="extra-model", dim=4)]
+    assert store.calls == ["list_embedding_models", "list_embedding_models"]
+    assert store.saved_books == []
+
+
+async def test_fake_book_store_records_books_and_returns_given_version_no() -> None:
+    store = FakeBookStore(version_no=3)
+    book = small_book()
+
+    version_no = await store.save_book_version(book)
+
+    assert version_no == 3
+    assert store.saved_books == [book]
+    assert store.saved_books[0] is book
+    assert store.calls == ["save_book_version"]
+
+
+async def test_fake_book_store_raises_save_error_after_recording_the_book() -> None:
+    error = RuntimeError("가짜 저장 실패")
+    store = FakeBookStore(save_error=error)
+
+    with pytest.raises(RuntimeError) as caught:
+        await store.save_book_version(small_book())
+
+    assert caught.value is error
+    assert store.saved_books == [small_book()]
+    assert store.calls == ["save_book_version"]
+
+
+def test_fakes_satisfy_the_ports() -> None:
+    """가짜는 포트를 구조적으로 만족한다.
+
+    두 대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    """
+    reader: BundleReader = FakeBundleReader()
+    store: BookStore = FakeBookStore()
+
+    assert isinstance(reader, FakeBundleReader)
+    assert isinstance(store, FakeBookStore)
