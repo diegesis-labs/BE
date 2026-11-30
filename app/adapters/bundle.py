@@ -37,7 +37,8 @@ MANIFEST_FILE = "manifest.json"
 BYTES_PER_MB = 1024 * 1024
 # manifest.json의 files에서 JSONL 파일의 이름이 적힌 키(docs/AI_CONTRACT.md 4.1절).
 JSONL_FILE_KEYS = ("sentences", "scenes")
-# 벡터 파일에서 읽는 열. 다른 열은 읽지 않는다(docs/AI_CONTRACT.md 3.4절, 4.4절).
+# 벡터 파일에서 값을 읽는 열. 다른 열의 값은 읽지 않는다(docs/AI_CONTRACT.md 3.4절, 4.4절). 다만
+# pyarrow는 파일을 열 때 꼬리의 메타데이터에서 모든 열과 행 그룹의 정보를 해석한다(3차 리뷰 SEC-1).
 ID_COLUMN = "id"
 EMBEDDING_COLUMN = "embedding"
 # 목차에 적힌 크기보다 많이 풀지 않고 읽을 수 있는 압축 방식(위의 모듈 설명).
