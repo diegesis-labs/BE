@@ -8,6 +8,12 @@ BundleReader가 읽은 묶음(ReadBundle)을 받아 규격에 맞는지 검사�
 3. sentences.jsonl. 필수 필드와 타입, idx가 0부터 빠짐없이 이어지는가.
 4. 챕터. chapter_no와 first_sentence_idx의 순서와 범위. 챕터의 오류는 manifest.json의 오류다.
 5. scenes.jsonl. 필수 필드와 타입, id의 중복, 범위, 겹침, 평가 라벨, mentioned_tracks.
+6. 벡터 파일(모델마다). id가 있는 장면을 가리키는가, 한 장면에 행이 하나인가, 모든 장면에 벡터가
+   있는가, 값이 모두 실수이고 그 수가 차원과 같은가, NaN과 무한대가 없고 길이가 0이 아닌가.
+7. 정규화. 길이가 1에서 NORM_TOLERANCE를 넘게 벗어난 벡터만 길이로 나누고 파일별로 센다.
+
+검사하면서 규격에 없는 필드를 파일별로 모으고(ignored_fields), 오류가 없으면 챕터의 본문을
+docs/API.md 4.6절의 paragraphs 모양으로 조립한다(ADR-016).
 
 지키는 것:
 
@@ -20,11 +26,14 @@ BundleReader가 읽은 묶음(ReadBundle)을 받아 규격에 맞는지 검사�
 - 한 곳이 어긋나서 검사할 수 없게 된 항목은 건너뛴다. 고칠 곳 하나가 오류 하나로 보이게 하기
   위해서다. 어댑터가 읽지 못한 줄과 파일(ReadBundle.errors)도 같다.
 - reason에는 어긋난 필드의 이름과 받은 값을 적는다. 문장의 본문과 캡션은 적지 않으며, 받은 값의
-  문자열은 앞부분만 적는다.
-- 규격에 없는 필드는 오류가 아니다.
+  문자열은 앞부분만 적는다. 벡터 파일의 오류에는 문제가 된 장면의 ID를 적는다.
+- 규격에 없는 필드는 오류가 아니다. 그 이름만 모으고 값은 결과의 책에 담지 않는다(ADR-044).
+- 벡터의 길이는 표준 라이브러리의 math로 계산하고, 받은 값의 정밀도를 그대로 둔다. 32비트 실수로
+  반올림하는 것은 저장할 때 데이터베이스의 일이다(ADR-045, ADR-046).
 """
 
 import json
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,6 +48,7 @@ from app.core.ports import (
     MentionedTrack,
     ReadBundle,
     SceneToStore,
+    VectorRow,
 )
 
 MANIFEST_FILE = "manifest.json"
@@ -60,6 +70,34 @@ GEMS_DIMENSIONS = (
     "sadness",
 )
 _GEMS = frozenset(GEMS_DIMENSIONS)
+# 벡터의 길이가 1에서 이만큼 넘게 벗어나면 정규화한다. 이만큼 이하로 벗어난 벡터는 받은 값 그대로
+# 둔다(docs/AI_CONTRACT.md 2절, ADR-045).
+NORM_TOLERANCE = 0.001
+
+# 규격에 있는 필드(docs/AI_CONTRACT.md 4절). 이 밖의 필드는 무시한 필드로 모은다(ADR-044).
+# files.embeddings의 키는 모델의 이름이지 필드가 아니므로 견주지 않는다.
+_MANIFEST_FIELDS = frozenset(
+    {"bundle_type", "schema_version_no", "created_at", "book", "embedding_models", "files"}
+)
+_BOOK_FIELDS = frozenset({"id", "title", "author", "language", "chapters"})
+_CHAPTER_FIELDS = frozenset({"chapter_no", "title", "first_sentence_idx"})
+_MODEL_FIELDS = frozenset({"name", "dim"})
+_FILES_FIELDS = frozenset({"sentences", "scenes", "embeddings"})
+_SENTENCE_FIELDS = frozenset({"idx", "is_paragraph_start", "text"})
+_SCENE_FIELDS = frozenset(
+    {
+        "id",
+        "start_sentence_idx",
+        "end_sentence_idx",
+        "caption",
+        "valence",
+        "arousal",
+        "tags",
+        "gems",
+        "mentioned_tracks",
+    }
+)
+_TRACK_FIELDS = frozenset({"title", "artist"})
 
 # reason에 받은 값을 적을 때 문자열은 이 글자 수까지, 목록의 값은 이 개수까지만 적는다.
 _SHOWN_CHARS = 40
@@ -92,8 +130,12 @@ class BookValidation:
     """검증의 결과.
 
     - book은 저장할 책이다. 이 로직이 찾은 오류나 읽기의 오류(ReadBundle.errors)가 하나라도 있으면
-      None이다.
+      None이다. 장면의 벡터는 정규화를 마친 값이다.
     - errors는 이 로직이 찾은 오류다. 읽기의 오류는 넣지 않는다. 합치는 것은 부르는 쪽의 일이다.
+    - ignored_fields는 규격에 없는 필드이며, 파일마다 같은 필드는 한 번만 담는다.
+    - normalized_embeddings는 정규화한 벡터가 있는 벡터 파일과 그 수다. 수가 0인 파일은 담지 않는다.
+    - ignored_fields와 normalized_embeddings는 오류가 있어도 찾은 만큼 담는다. 오류가 있는 벡터는
+      정규화한 수에 세지 않는다. 순서는 같은 입력에 언제나 같다.
     """
 
     book: BookToStore | None
@@ -124,10 +166,8 @@ def validate_book_bundle(
     return BookValidation(
         book=None if errors or bundle.errors else book,
         errors=errors,
-        # 규격에 없는 필드는 아직 모으지 않는다.
-        ignored_fields=(),
-        # 벡터는 아직 검사하지도 정규화하지도 않는다.
-        normalized_embeddings=(),
+        ignored_fields=checker.ignored_fields(),
+        normalized_embeddings=checker.normalized_embeddings(),
     )
 
 
@@ -189,15 +229,89 @@ class _ModelList:
 
 
 @dataclass(frozen=True)
+class _ModelFile:
+    """검사할 벡터 파일 하나.
+
+    dim은 값의 수를 견줄 차원이다. 모델이 등록된 것과 이름과 차원이 맞을 때에만 있다. 등록되지
+    않았거나, 차원이 등록된 값과 다르거나, 차원을 읽을 수 없어 manifest.json의 오류가 난 모델은
+    None이며, 그 벡터 파일의 값의 수를 견주지 않는다. 그 오류에서 따라 나오는 오류이기 때문이다.
+    """
+
+    file: str
+    dim: int | None
+
+
+@dataclass(frozen=True)
 class _Files:
     """manifest.json의 files를 읽은 것. 어느 파일인지 알 수 없으면 None이다.
 
-    models는 accepted 모델의 이름에서 그 벡터 파일의 이름으로 간다.
+    models는 embedding_models에서 이름을 읽은 모델 가운데 files.embeddings에 파일 이름이 문자열로
+    적힌 것이다. 모델의 이름에서 검사할 벡터 파일로 가며, embedding_models에 적힌 순서다.
     """
 
     sentences: str | None
     scenes: str | None
-    models: Mapping[str, str]
+    models: Mapping[str, _ModelFile]
+
+
+@dataclass(frozen=True)
+class _Sentence:
+    starts_paragraph: bool
+    text: str
+
+
+@dataclass(frozen=True)
+class _Sentences:
+    """문장 파일을 검사한 결과.
+
+    - last_idx: 마지막 문장 인덱스. 알 수 없으면 None이다.
+    - lines: 모든 줄을 읽었고 오류가 없을 때의 문장. n번째 항목이 문장 인덱스 n이다. 아니면
+      None이다.
+    """
+
+    last_idx: int | None
+    lines: Sequence[_Sentence] | None
+
+
+@dataclass(frozen=True)
+class _ChapterRange:
+    """맞는 챕터 하나. first와 last는 챕터의 양 끝 문장이며 둘 다 챕터에 든다."""
+
+    chapter_no: int
+    title: str
+    first: int
+    last: int
+
+
+@dataclass(frozen=True)
+class _SceneIds:
+    """장면 파일에서 읽은 장면의 ID. 벡터 파일이 가리키는 장면을 견주는 데 쓴다.
+
+    - known: id를 읽은 장면의 ID. 처음 나온 줄의 순서이며 한 번씩이다.
+    - complete: 장면 파일의 모든 줄을 읽었고 모든 줄의 id를 읽었다. 거짓이면 장면의 ID를 다 알 수
+      없으므로 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"를 견주지 않는다.
+    - repeated: 두 줄 이상에 나온 ID. 겹친 줄의 장면이 원래 어느 ID였는지 알 수 없으므로, 있으면
+      "없는 장면을 가리킨다"를 견주지 않고, 그 ID의 행이 여럿인 것도 오류로 내지 않는다.
+    """
+
+    known: Sequence[str]
+    complete: bool
+    repeated: frozenset[str]
+
+
+_UNKNOWN_SCENE_IDS = _SceneIds(known=(), complete=False, repeated=frozenset())
+
+
+@dataclass(frozen=True)
+class _VectorFileCheck:
+    """벡터 파일 하나를 검사한 결과.
+
+    vectors는 오류가 없는 벡터를 장면 ID에서 정규화를 마친 값으로 담는다. normalized는 그 가운데
+    정규화한 벡터의 수다.
+    """
+
+    vectors: Mapping[str, Sequence[float]]
+    normalized: int
 
 
 @dataclass(frozen=True)
@@ -223,13 +337,38 @@ class _Scene:
     mentioned_tracks: tuple[MentionedTrack, ...]
 
 
+@dataclass(frozen=True)
+class _SceneCheck:
+    """장면 파일을 검사한 결과. scenes는 모든 줄을 읽었고 모든 장면이 맞을 때에만 있다."""
+
+    scenes: Sequence[_Scene] | None
+    ids: _SceneIds
+
+
 class _BookChecker:
-    """종류와 버전을 통과한 책 묶음 하나를 검사한다. 찾은 오류를 errors에 찾은 순서대로 모은다."""
+    """종류와 버전을 통과한 책 묶음 하나를 검사한다.
+
+    찾은 오류를 errors에 찾은 순서대로 모은다. 규격에 없는 필드와 파일별로 정규화한 벡터의 수도
+    찾은 순서대로 모은다. 순서를 집합에 맡기지 않으므로 같은 입력에는 언제나 같은 순서다.
+    """
 
     def __init__(self, bundle: ReadBundle, registered_models: Sequence[EmbeddingModelInfo]) -> None:
         self._bundle = bundle
         self._registered = {model.name: model.dim for model in registered_models}
         self.errors: list[BundleError] = []
+        # 값은 쓰지 않는다. 처음 넣은 순서를 지키며 겹치는 것을 한 번만 담으려고 dict를 쓴다.
+        self._ignored: dict[IgnoredField, None] = {}
+        self._normalized: dict[str, int] = {}
+
+    def ignored_fields(self) -> tuple[IgnoredField, ...]:
+        return tuple(self._ignored)
+
+    def normalized_embeddings(self) -> tuple[NormalizedEmbeddings, ...]:
+        return tuple(
+            NormalizedEmbeddings(file=file, count=count)
+            for file, count in self._normalized.items()
+            if count > 0
+        )
 
     def _reporter(self, file: str, line_no: int | None = None) -> Report:
         def report(reason: str) -> None:
@@ -243,32 +382,53 @@ class _BookChecker:
         오류가 있는지는 errors로 본다. 오류가 있어도 책을 돌려줄 수 있으므로 부르는 쪽이 가른다.
         """
         report = self._reporter(MANIFEST_FILE)
+        self._note_manifest_ignored(manifest)
         _required(manifest, "created_at", "created_at", _STRING, report)
         book, raw_chapters = self._check_book(manifest, report)
         models = self._check_embedding_models(manifest, report)
         files = self._check_files(manifest, models, report)
 
-        last_sentence_idx = (
-            None if files.sentences is None else self._check_sentences(files.sentences)
+        sentences = (
+            _Sentences(last_idx=None, lines=None)
+            if files.sentences is None
+            else self._check_sentences(files.sentences)
         )
         chapters = (
             None
             if raw_chapters is None
-            else self._check_chapters(raw_chapters, last_sentence_idx, report)
+            else self._check_chapters(raw_chapters, sentences.last_idx, report)
         )
-        scenes = (
-            None if files.scenes is None else self._check_scenes(files.scenes, last_sentence_idx)
+        scene_check = (
+            _SceneCheck(scenes=None, ids=_UNKNOWN_SCENE_IDS)
+            if files.scenes is None
+            else self._check_scenes(files.scenes, sentences.last_idx)
         )
+        embeddings = self._check_vectors(files.models, scene_check.ids)
 
-        if book is None or chapters is None or scenes is None:
+        scenes = scene_check.scenes
+        if (
+            book is None
+            or chapters is None
+            or sentences.lines is None
+            or scenes is None
+            or embeddings is None
+        ):
             return None
-        embeddings = self._embeddings_as_read(files.models)
         return BookToStore(
             id=book.id,
             title=book.title,
             author=book.author,
             language=book.language,
-            chapters=tuple(chapters),
+            chapters=tuple(
+                ChapterToStore(
+                    chapter_no=chapter.chapter_no,
+                    title=chapter.title,
+                    first_sentence_idx=chapter.first,
+                    last_sentence_idx=chapter.last,
+                    content=_chapter_content(sentences.lines, chapter.first, chapter.last),
+                )
+                for chapter in chapters
+            ),
             scenes=tuple(
                 SceneToStore(
                     external_id=scene.id,
@@ -370,20 +530,24 @@ class _BookChecker:
         sentences = _required_str(files, "sentences", "files.sentences", report)
         scenes = _required_str(files, "scenes", "files.scenes", report)
         embeddings = _required_object(files, "embeddings", "files.embeddings", report)
-        model_files: dict[str, str] = {}
-        if embeddings is not None and models.complete:
-            for name in models.named:
-                # 등록되지 않은 이름은 대개 이름을 잘못 적은 것이다. 그 이름의 파일이 없다는
-                # 오류를 따로 내지 않는다.
-                if name in models.unregistered:
-                    continue
-                file_name = embeddings.get(name, _MISSING)
-                if file_name is _MISSING:
+        model_files: dict[str, _ModelFile] = {}
+        if embeddings is None:
+            return _Files(sentences=sentences, scenes=scenes, models=model_files)
+        for name in models.named:
+            # 짝은 embedding_models를 다 읽었을 때에만 견준다. 그리고 등록되지 않은 이름은 대개
+            # 이름을 잘못 적은 것이므로, 그 이름의 파일이 없다는 오류를 따로 내지 않는다.
+            pairs_checked = models.complete and name not in models.unregistered
+            file_name = embeddings.get(name, _MISSING)
+            if file_name is _MISSING:
+                if pairs_checked:
                     report(f"files.embeddings에 임베딩 모델({_show(name)})의 벡터 파일이 없습니다.")
-                elif not isinstance(file_name, str):
+            elif not isinstance(file_name, str):
+                if pairs_checked:
                     report(_type_mismatch(f"files.embeddings의 {_show(name)}", "문자열", file_name))
-                elif name in models.accepted:
-                    model_files[name] = file_name
+            else:
+                # manifest.json의 오류가 난 모델의 벡터 파일도 값은 검사한다. 차원만 견주지 않는다.
+                model_files[name] = _ModelFile(file=file_name, dim=models.accepted.get(name))
+        if models.complete:
             for name in embeddings:
                 if name not in models.named:
                     report(
@@ -394,8 +558,8 @@ class _BookChecker:
 
     # --- 문장 ---------------------------------------------------------------------------
 
-    def _check_sentences(self, name: str) -> int | None:
-        """문장 파일을 검사하고 마지막 문장 인덱스를 돌려준다. 알 수 없으면 None이다.
+    def _check_sentences(self, name: str) -> _Sentences:
+        """문장 파일을 검사하고 마지막 문장 인덱스와, 오류가 없으면 문장들을 돌려준다.
 
         idx는 0부터 앞 문장에 1씩 더한 값이어야 한다. 따라 나오는 오류를 만들지 않도록:
 
@@ -405,21 +569,27 @@ class _BookChecker:
         """
         lines = self._read_lines(name)
         if lines is None:
-            return None
+            return _Sentences(last_idx=None, lines=None)
         unread = self._unread_line_nos(name)
         if not lines and not unread:
             self._reporter(name)(
                 "문장이 하나도 없습니다. 책 묶음에는 문장이 하나 이상 있어야 합니다."
             )
-            return None
+            return _Sentences(last_idx=None, lines=None)
         slots: list[tuple[int, JsonLine | None]] = [(line.line_no, line) for line in lines]
         slots.extend((line_no, None) for line_no in unread)
         slots.sort(key=lambda slot: slot[0])
 
+        errors_before = len(self.errors)
+        sentences: list[_Sentence] = []
         # 바로 앞 문장의 인덱스로 볼 수 있는 값. 앞의 것이 기대한 인덱스로 친 값이다.
         previous: tuple[int, ...] = (-1,)
         for line_no, line in slots:
-            idx = None if line is None else self._check_sentence_line(name, line)
+            idx = None
+            if line is not None:
+                idx, sentence = self._check_sentence_line(name, line)
+                if sentence is not None:
+                    sentences.append(sentence)
             if idx is None:
                 previous = tuple(value + 1 for value in previous)
             elif any(idx == value + 1 for value in previous):
@@ -430,25 +600,38 @@ class _BookChecker:
                     f"idx({idx})가 앞 문장에서 이어지지 않습니다. 기대한 인덱스는 {expected}입니다."
                 )
                 previous = (expected, idx)
-        return max(previous)
+        # 오류가 없으면 줄마다 문장이 하나씩 있고, idx가 0부터 이어지므로 n번째가 문장 n이다.
+        complete = not unread and len(self.errors) == errors_before
+        return _Sentences(last_idx=max(previous), lines=sentences if complete else None)
 
-    def _check_sentence_line(self, name: str, line: JsonLine) -> int | None:
-        """문장 한 줄의 필드를 검사하고 읽은 idx를 돌려준다. 읽을 수 없으면 None이다."""
+    def _check_sentence_line(
+        self, name: str, line: JsonLine
+    ) -> tuple[int | None, _Sentence | None]:
+        """문장 한 줄의 필드를 검사한다.
+
+        읽은 idx(읽을 수 없으면 None)와, 줄에 오류가 없으면 그 문장을 돌려준다.
+        """
         report = self._reporter(name, line.line_no)
+        errors_before = len(self.errors)
         sentence = _as_object(line.value, "문장", report)
         if sentence is None:
-            return None
+            return None, None
+        self._note_ignored(name, sentence, _SENTENCE_FIELDS, "")
         idx = _required_int(sentence, "idx", "idx", report)
-        _required(sentence, "is_paragraph_start", "is_paragraph_start", _BOOLEAN, report)
-        _required(sentence, "text", "text", _STRING, report)
-        return idx
+        starts = _required(sentence, "is_paragraph_start", "is_paragraph_start", _BOOLEAN, report)
+        text = _required_str(sentence, "text", "text", report)
+        if len(self.errors) > errors_before or not isinstance(starts, bool) or text is None:
+            return idx, None
+        return idx, _Sentence(starts_paragraph=starts, text=text)
 
     # --- 챕터 ---------------------------------------------------------------------------
 
     def _check_chapters(
         self, items: list[object], last_sentence_idx: int | None, report: Report
-    ) -> list[ChapterToStore] | None:
+    ) -> list[_ChapterRange] | None:
         """챕터를 검사한다. 마지막 문장 인덱스를 모르면 그것을 넘는지 보지 않는다.
+
+        모든 챕터가 맞고 마지막 문장 인덱스를 알면 챕터마다의 범위를 돌려준다.
 
         chapter_no는 목록의 위치로 견준다. first_sentence_idx는 첫 챕터가 0이고, 뒤의 챕터는 앞의
         맞는 챕터보다 커야 한다. 첫 챕터는 값이 틀리거나 읽을 수 없어도 0으로 치고, 틀린 챕터는
@@ -500,36 +683,35 @@ class _BookChecker:
                 records.append((chapter_no, title, first))
         if len(records) != len(items) or last_sentence_idx is None:
             return None
-        chapters: list[ChapterToStore] = []
+        chapters: list[_ChapterRange] = []
         for position, (chapter_no, title, first) in enumerate(records):
             last = (
                 records[position + 1][2] - 1 if position + 1 < len(records) else last_sentence_idx
             )
             chapters.append(
-                ChapterToStore(
-                    chapter_no=chapter_no,
-                    title=title,
-                    first_sentence_idx=first,
-                    last_sentence_idx=last,
-                    # 챕터의 본문은 아직 조립하지 않는다.
-                    content={"paragraphs": []},
-                )
+                _ChapterRange(chapter_no=chapter_no, title=title, first=first, last=last)
             )
         return chapters
 
     # --- 장면 ---------------------------------------------------------------------------
 
-    def _check_scenes(self, name: str, last_sentence_idx: int | None) -> list[_Scene] | None:
-        """장면 파일을 검사한다. 모든 줄을 읽었고 모든 장면이 맞으면 장면의 목록을 돌려준다."""
+    def _check_scenes(self, name: str, last_sentence_idx: int | None) -> _SceneCheck:
+        """장면 파일을 검사한다.
+
+        읽은 장면의 ID와, 모든 줄을 읽었고 모든 장면이 맞으면 장면의 목록을 돌려준다. 장면이 하나도
+        없으면 그 오류만 내고 장면의 ID를 모르는 것으로 친다. 벡터마다 "없는 장면을 가리킨다"는
+        오류를 따라 내지 않기 위해서다.
+        """
         lines = self._read_lines(name)
         if lines is None:
-            return None
+            return _SceneCheck(scenes=None, ids=_UNKNOWN_SCENE_IDS)
         unread = self._unread_line_nos(name)
         if not lines and not unread:
             self._reporter(name)(
                 "장면이 하나도 없습니다. 책 묶음에는 장면이 하나 이상 있어야 합니다."
             )
-            return None
+            return _SceneCheck(scenes=None, ids=_UNKNOWN_SCENE_IDS)
+        ids = _scene_ids(lines, has_unread_lines=bool(unread))
         scenes: list[_Scene] = []
         ranges: list[_Range] = []
         first_line_of: dict[str, int] = {}
@@ -539,8 +721,8 @@ class _BookChecker:
                 scenes.append(scene)
         self._check_overlaps(name, ranges)
         if len(scenes) != len(lines) or unread:
-            return None
-        return scenes
+            return _SceneCheck(scenes=None, ids=ids)
+        return _SceneCheck(scenes=scenes, ids=ids)
 
     def _check_scene_line(
         self,
@@ -559,6 +741,17 @@ class _BookChecker:
         scene = _as_object(line.value, "장면", report)
         if scene is None:
             return None
+        self._note_ignored(name, scene, _SCENE_FIELDS, "")
+        tracks = scene.get("mentioned_tracks")
+        if isinstance(tracks, list):
+            for track in cast("list[object]", tracks):
+                if isinstance(track, dict):
+                    self._note_ignored(
+                        name,
+                        cast("Mapping[str, object]", track),
+                        _TRACK_FIELDS,
+                        "mentioned_tracks.",
+                    )
 
         scene_id = _required_str(scene, "id", "id", report)
         if scene_id is not None:
@@ -634,19 +827,168 @@ class _BookChecker:
                 continue
             covering = current
 
+    # --- 벡터 파일 ----------------------------------------------------------------------
+
+    def _check_vectors(
+        self, model_files: Mapping[str, _ModelFile], ids: _SceneIds
+    ) -> dict[str, Mapping[str, Sequence[float]]] | None:
+        """모델마다 벡터 파일을 검사하고 정규화한 수를 파일별로 센다.
+
+        모든 벡터 파일을 읽었고 벡터 파일의 오류가 없으면, 모델 이름에서 장면 ID별 벡터로 가는 값을
+        돌려준다. 어댑터가 읽지 못한 벡터 파일은 검사하지 않는다. 어댑터가 이미 그 오류를 올렸다.
+        두 모델이 같은 파일을 가리키면 같은 차원으로는 한 번만 검사하고 한 번만 센다.
+        """
+        errors_before = len(self.errors)
+        checked: dict[tuple[str, int | None], _VectorFileCheck | None] = {}
+        embeddings: dict[str, Mapping[str, Sequence[float]]] = {}
+        complete = True
+        for model, target in model_files.items():
+            key = (target.file, target.dim)
+            if key not in checked:
+                rows = self._read_vector_rows(target.file)
+                result = None if rows is None else self._check_vector_file(target, rows, ids)
+                checked[key] = result
+                if result is not None and target.file not in self._normalized:
+                    self._normalized[target.file] = result.normalized
+            result = checked[key]
+            if result is None:
+                complete = False
+                continue
+            embeddings[model] = result.vectors
+        if not complete or len(self.errors) > errors_before:
+            return None
+        return embeddings
+
+    def _check_vector_file(
+        self, target: _ModelFile, rows: Sequence[VectorRow], ids: _SceneIds
+    ) -> _VectorFileCheck:
+        """벡터 파일 하나를 검사한다. 오류는 file이 그 파일이고 line_no가 없다.
+
+        따라 나오는 오류를 만들지 않도록:
+
+        - 장면의 ID를 다 알 수 없거나(ids.complete가 거짓) 장면의 ID가 겹치면, 행이 없는 장면을
+          가리키는지 견주지 않는다. 장면의 ID를 다 알 수 없거나 이 파일에 id를 읽을 수 없는 행이
+          있으면, 벡터가 없는 장면이 있는지 견주지 않는다.
+        - 같은 장면의 행이 여럿이면 오류 하나를 내고 앞의 행만 검사한다. 없는 장면을 가리키는 행은
+          그 오류 하나만 낸다. 값의 문제는 벡터 하나에 오류 하나다.
+        """
+        report = self._reporter(target.file)
+        counts: dict[str, int] = {}
+        unreadable_ids: list[object] = []
+        for row in rows:
+            if isinstance(row.id, str):
+                counts[row.id] = counts.get(row.id, 0) + 1
+            else:
+                unreadable_ids.append(row.id)
+        if unreadable_ids:
+            report(
+                f"id 열에 문자열이 아닌 값({_show_many(unreadable_ids)})이 있습니다. "
+                "id 열에는 장면의 ID를 적어야 합니다."
+            )
+
+        known = set(ids.known)
+        check_targets = ids.complete and not ids.repeated
+        vectors: dict[str, list[float]] = {}
+        normalized = 0
+        seen: set[str] = set()
+        for row in rows:
+            scene_id = row.id
+            if not isinstance(scene_id, str) or scene_id in seen:
+                continue
+            seen.add(scene_id)
+            if check_targets and scene_id not in known:
+                report(
+                    f"없는 장면({_show(scene_id)})을 가리키는 행이 있습니다. "
+                    "장면 파일에 그 id의 장면이 없습니다."
+                )
+                continue
+            if counts[scene_id] > 1 and scene_id not in ids.repeated:
+                report(
+                    f"장면 {_show(scene_id)}의 벡터가 {counts[scene_id]}개 있습니다. "
+                    "장면마다 하나씩 있어야 합니다."
+                )
+            checked = _check_vector(scene_id, row.embedding, target.dim, report)
+            if checked is not None:
+                vectors[scene_id], was_normalized = checked
+                if was_normalized:
+                    normalized += 1
+
+        if ids.complete and not unreadable_ids:
+            for scene_id in ids.known:
+                if scene_id not in counts:
+                    report(
+                        f"장면 {_show(scene_id)}의 벡터가 없습니다. "
+                        "모든 장면에 모델마다 벡터가 하나씩 있어야 합니다."
+                    )
+        return _VectorFileCheck(vectors=vectors, normalized=normalized)
+
+    # --- 규격에 없는 필드 ---------------------------------------------------------------
+
+    def _note_ignored(
+        self, file: str, value: Mapping[str, object], known: frozenset[str], prefix: str
+    ) -> None:
+        """value의 필드 가운데 known에 없는 것을 무시한 필드로 담는다. 이름은 prefix로 시작한다."""
+        for key in value:
+            if key not in known:
+                self._ignored.setdefault(IgnoredField(file=file, field=f"{prefix}{key}"), None)
+
+    def _note_manifest_ignored(self, manifest: Mapping[str, object]) -> None:
+        """manifest.json의 객체마다 규격에 없는 필드를 담는다. 목록의 항목은 인덱스 없이 적는다."""
+        self._note_ignored(MANIFEST_FILE, manifest, _MANIFEST_FIELDS, "")
+        book = manifest.get("book")
+        if isinstance(book, dict):
+            book = cast("Mapping[str, object]", book)
+            self._note_ignored(MANIFEST_FILE, book, _BOOK_FIELDS, "book.")
+            chapters = book.get("chapters")
+            if isinstance(chapters, list):
+                for chapter in cast("list[object]", chapters):
+                    if isinstance(chapter, dict):
+                        self._note_ignored(
+                            MANIFEST_FILE,
+                            cast("Mapping[str, object]", chapter),
+                            _CHAPTER_FIELDS,
+                            "book.chapters.",
+                        )
+        models = manifest.get("embedding_models")
+        if isinstance(models, list):
+            for model in cast("list[object]", models):
+                if isinstance(model, dict):
+                    self._note_ignored(
+                        MANIFEST_FILE,
+                        cast("Mapping[str, object]", model),
+                        _MODEL_FIELDS,
+                        "embedding_models.",
+                    )
+        files = manifest.get("files")
+        if isinstance(files, dict):
+            self._note_ignored(
+                MANIFEST_FILE, cast("Mapping[str, object]", files), _FILES_FIELDS, "files."
+            )
+
     # --- 읽은 파일 ----------------------------------------------------------------------
 
     def _read_lines(self, name: str) -> Sequence[JsonLine] | None:
-        """manifest.json에 적힌 JSONL 파일의 줄. 어댑터가 읽지 못했으면 None이다.
-
-        어댑터는 읽지 못한 파일의 오류를 errors에 담는다(app/core/ports.py). 그 약속과 달리 오류
-        없이 파일이 빠져 있으면 그 파일의 오류를 낸다. 오류도 책도 없는 결과를 돌려주지 않기
-        위해서다.
-        """
+        """manifest.json에 적힌 JSONL 파일의 줄. 어댑터가 읽지 못했으면 None이다."""
         lines = self._bundle.jsonl_files.get(name)
-        if lines is None and not any(error.file == name for error in self._bundle.errors):
-            self._reporter(name)("묶음에서 이 파일을 읽지 못했습니다.")
+        if lines is None:
+            self._report_if_unread_silently(name)
         return lines
+
+    def _read_vector_rows(self, name: str) -> Sequence[VectorRow] | None:
+        """manifest.json에 적힌 벡터 파일의 행. 어댑터가 읽지 못했으면 None이다."""
+        rows = self._bundle.vector_files.get(name)
+        if rows is None:
+            self._report_if_unread_silently(name)
+        return rows
+
+    def _report_if_unread_silently(self, name: str) -> None:
+        """어댑터는 읽지 못한 파일의 오류를 errors에 담는다(app/core/ports.py).
+
+        그 약속과 달리 오류 없이 파일이 빠져 있으면 그 파일의 오류를 낸다. 오류도 책도 없는 결과나,
+        벡터가 빠진 책을 돌려주지 않기 위해서다.
+        """
+        if not any(error.file == name for error in self._bundle.errors):
+            self._reporter(name)("묶음에서 이 파일을 읽지 못했습니다.")
 
     def _unread_line_nos(self, name: str) -> list[int]:
         """어댑터가 읽지 못한 그 파일의 줄 번호. 겹치는 번호는 한 번이다."""
@@ -656,21 +998,89 @@ class _BookChecker:
                 line_nos[error.line_no] = None
         return list(line_nos)
 
-    def _embeddings_as_read(
-        self, model_files: Mapping[str, str]
-    ) -> dict[str, dict[str, list[float]]]:
-        """모델마다, 장면 ID에서 벡터 파일의 그 행의 값으로 간다. 값은 검사하지 않고 받은 그대로다.
 
-        같은 ID의 행이 여럿이면 앞의 것이다.
-        """
-        embeddings: dict[str, dict[str, list[float]]] = {}
-        for model, file_name in model_files.items():
-            vectors: dict[str, list[float]] = {}
-            for row in self._bundle.vector_files.get(file_name, ()):
-                if isinstance(row.id, str) and row.id not in vectors:
-                    vectors[row.id] = cast("list[float]", list(row.embedding))
-            embeddings[model] = vectors
-        return embeddings
+def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneIds:
+    """장면 파일의 줄에서 장면의 ID를 읽는다. 줄의 다른 필드에 오류가 있어도 id만 본다."""
+    known: dict[str, None] = {}
+    repeated: dict[str, None] = {}
+    complete = not has_unread_lines
+    for line in sorted(lines, key=lambda line: line.line_no):
+        value = line.value
+        scene_id = (
+            cast("Mapping[str, object]", value).get("id") if isinstance(value, dict) else None
+        )
+        if not isinstance(scene_id, str):
+            complete = False
+        elif scene_id in known:
+            repeated[scene_id] = None
+        else:
+            known[scene_id] = None
+    return _SceneIds(known=tuple(known), complete=complete, repeated=frozenset(repeated))
+
+
+def _chapter_content(sentences: Sequence[_Sentence], first: int, last: int) -> dict[str, object]:
+    """챕터의 본문. docs/API.md 4.6절 응답의 paragraphs와 같은 모양이다(ADR-016).
+
+    문단은 is_paragraph_start가 참인 문장에서 시작하고, 챕터의 첫 문장은 그 값과 관계없이 문단의
+    시작이다. paragraph_idx는 챕터마다 0부터 센다. 문장에는 책 전체의 idx와 text만 담는다.
+    """
+    paragraphs: list[dict[str, object]] = []
+    current: list[dict[str, object]] = []
+    for idx in range(first, last + 1):
+        sentence = sentences[idx]
+        if idx == first or sentence.starts_paragraph:
+            current = []
+            paragraphs.append({"paragraph_idx": len(paragraphs), "sentences": current})
+        current.append({"idx": idx, "text": sentence.text})
+    return {"paragraphs": paragraphs}
+
+
+# --- 벡터 하나의 검사와 정규화 ------------------------------------------------------------
+
+
+def _check_vector(
+    scene_id: str, embedding: object, dim: int | None, report: Report
+) -> tuple[list[float], bool] | None:
+    """벡터 하나를 검사하고 정규화한다. 문제가 있으면 오류 하나를 내고 None을 돌려준다.
+
+    맞으면 (저장할 값, 정규화했는가)를 돌려준다. 길이가 1에서 NORM_TOLERANCE 이하로 벗어난 벡터는
+    받은 값 그대로 두고, 넘게 벗어난 벡터만 길이로 나눈다. dim이 None이면 값의 수를 견주지 않는다.
+    받은 목록을 바꾸지 않고 언제나 새 목록을 돌려준다.
+    """
+    label = f"장면 {_show(scene_id)}의 벡터"
+    if isinstance(embedding, str | bytes) or not isinstance(embedding, Sequence):
+        report(f"{label}가 실수의 목록이 아닙니다(받은 값: {_show(embedding)}).")
+        return None
+    items = cast("Sequence[object]", embedding)
+    wrong = [item for item in items if not _is_number(item)]
+    if wrong:
+        report(f"{label}에 실수가 아닌 값({_show_many(wrong)})이 있습니다.")
+        return None
+    if dim is not None and len(items) != dim:
+        report(f"{label}에 든 값의 수({len(items)})가 manifest.json에 적힌 차원({dim})과 다릅니다.")
+        return None
+    values = [_as_float(cast("int | float", item)) for item in items]
+    if not all(math.isfinite(value) for value in values):
+        report(f"{label}에 NaN이나 무한대가 있습니다.")
+        return None
+    largest = max((abs(value) for value in values), default=0.0)
+    if largest == 0:
+        report(f"{label}의 길이가 0입니다. 길이가 0인 벡터는 정규화할 수 없습니다.")
+        return None
+    if abs(math.hypot(*values) - 1) <= NORM_TOLERANCE:
+        return values, False
+    # 가장 큰 값으로 먼저 나눈다. 값이 아주 크거나 작아도 길이를 구하다 넘치거나 0이 되지 않는다.
+    scaled = [value / largest for value in values]
+    length = math.hypot(*scaled)
+    return [value / length for value in scaled], True
+
+
+def _as_float(value: int | float) -> float:
+    """정수도 실수로 받는다. 실수로 나타낼 수 없을 만큼 큰 정수는 무한대로 친다."""
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
 
 
 # --- 필드 하나의 검사 ---------------------------------------------------------------------

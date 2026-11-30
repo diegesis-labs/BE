@@ -585,11 +585,12 @@ def test_chapter_content_is_grouped_into_paragraphs_per_chapter(mutation: Mutati
 
 
 def test_one_sentence_chapter_is_one_paragraph() -> None:
+    """2챕터가 문장 9 하나이면 1챕터는 문장 0~8이고 문단은 0, 3, 6, 8에서 시작한다."""
     draft = changed(put("book.chapters.1.first_sentence_idx", 9))
 
     book = assert_passes(validate_draft(draft))
 
-    assert book.chapters[0].content == expected_content(draft, [[0, 1, 2], [3, 4, 5, 6, 7], [8]])
+    assert book.chapters[0].content == expected_content(draft, [[0, 1, 2], [3, 4, 5], [6, 7], [8]])
     assert book.chapters[1].content == expected_content(draft, [[9]])
 
 
