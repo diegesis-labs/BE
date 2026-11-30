@@ -234,6 +234,23 @@ def reorder_scenes(*line_nos: int) -> Mutation:
     return mutate
 
 
+def rename_model(old: str, new: str) -> Mutation:
+    """manifest.json에서 모델의 이름을 embedding_models와 files.embeddings의 키에서 함께 바꾼다.
+
+    실제 묶음에서 이름을 잘못 적으면 두 곳이 함께 틀린다. 이름 하나만 바꾸면 두 곳의 짝이 어긋난다는
+    오류가 함께 나와서, 이름을 대소문자나 공백을 맞춰 견주는 틀린 구현도 오류를 낸다.
+    """
+
+    def mutate(draft: BundleDraft) -> None:
+        for model in draft.manifest["embedding_models"]:
+            if model["name"] == old:
+                model["name"] = new
+        embeddings = draft.manifest["files"]["embeddings"]
+        embeddings[new] = embeddings.pop(old)
+
+    return mutate
+
+
 # --- 어댑터가 읽지 못한 줄과 파일 --------------------------------------------------------
 
 UNREAD_LINE = "JSON으로 읽을 수 없는 줄입니다."
@@ -376,6 +393,14 @@ MANIFEST_ERROR_CASES = [
     pytest.param(
         put("embedding_models.0.name", "muq-mulan "), "muq-mulan ", id="model-name-trailing-space"
     ),
+    pytest.param(
+        rename_model("muq-mulan", "MuQ-MuLan"), "MuQ-MuLan", id="model-name-case-everywhere"
+    ),
+    pytest.param(
+        rename_model("muq-mulan", "muq-mulan "),
+        "muq-mulan ",
+        id="model-name-trailing-space-everywhere",
+    ),
     pytest.param(put("embedding_models.0.dim", 256), "dim", id="model-dim-256"),
     pytest.param(
         put("embedding_models", [{"name": "muq-mulan", "dim": 512}] * 2),
@@ -445,6 +470,19 @@ def test_last_chapter_may_be_one_sentence() -> None:
         (1, 0, 8),
         (2, 9, 9),
     ]
+
+
+@pytest.mark.parametrize("name", ["MuQ-MuLan", "muq-mulan ", " muq-mulan", "MUQ-MULAN"])
+def test_model_names_are_compared_letter_for_letter(name: str) -> None:
+    """모델의 이름은 대소문자를 맞추거나 앞뒤 공백을 떼지 않고 견준다(ADR-043).
+
+    이름을 두 곳에서 함께 바꾸면 등록되지 않은 모델이라는 오류 하나이고 reason에 그 이름이 있다.
+    """
+    error = assert_single_error(
+        validate_draft(changed(rename_model("muq-mulan", name))), MANIFEST, None
+    )
+
+    assert name in error.reason
 
 
 def test_registered_models_come_from_the_argument() -> None:
