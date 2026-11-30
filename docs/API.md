@@ -672,6 +672,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
 ### 4.9 관리자: 산출물 묶음 적재
 
+책 묶음의 적재는 Epic 3에서 구현하고, 음악 묶음의 적재는 Epic 5에서 구현합니다. 그래서 이 절의 응답과 동작 순서는 책 묶음을 기준으로 적습니다.
+
 - **`POST /api/admin/bundles`**: 산출물 묶음을 올립니다.
   - **Request Header**
 
@@ -700,6 +702,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       "ignored_fields": [
         { "file": "scenes.jsonl", "field": "literary_tags" },
         { "file": "scenes.jsonl", "field": "mentioned_tracks.composer" }
+      ],
+      "normalized_embeddings": [
+        { "file": "scene_embeddings.muq-mulan.parquet", "count": 12 }
       ]
     }
     ```
@@ -709,6 +714,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | `bundle_type` | 적재한 묶음의 종류입니다. |
     | `book` | 적재한 책의 ID와, 이번 적재로 만들어진 버전의 번호입니다. 처음 올린 책은 `version_no`가 `1`이고, 같은 `id`의 책을 다시 올릴 때마다 1씩 커집니다. |
     | `ignored_fields` | 묶음에 들어 있었지만 규격에 없어서 백엔드가 읽지 않은 필드의 목록입니다. `field`는 그 필드의 이름이고, 안쪽의 필드는 `book.subtitle`처럼 점으로 잇습니다. 목록 안의 항목에 든 필드는 `mentioned_tracks.composer`처럼 항목의 인덱스 없이 적으며, 이 점이 `VALIDATION_ERROR`의 `field`(2.3절)와 다릅니다. 한 파일의 같은 필드는 여러 줄이나 여러 항목에 있어도 한 번만 담습니다. 없으면 빈 목록입니다. |
+    | `normalized_embeddings` | 벡터의 길이가 1이 아니어서 백엔드가 정규화한 뒤 저장한 벡터가 있는 파일의 목록입니다. `file`은 벡터 파일의 이름이고, `count`는 그 파일에서 정규화한 벡터의 수입니다. 정규화한 벡터가 없는 파일은 담지 않으며, 하나도 없으면 빈 목록입니다. |
 
   - **Response Body** (`422 Unprocessable Entity`): 묶음이 규격에 어긋나면 아무것도 적재하지 않고 오류 목록을 응답합니다.
 
@@ -735,7 +741,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ```
 
   - **Response Body** (`400 Bad Request`): 요청에 `file` 필드가 없으면 2.3절의 `VALIDATION_ERROR`를 응답합니다.
-  - **Response Body** (`413 Content Too Large`): 올린 파일이 설정값 `BUNDLE_MAX_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 크면 응답합니다.
+  - **Response Body** (`413 Content Too Large`): 올린 파일이 설정값 `BUNDLE_MAX_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 크면 응답합니다. 이 값의 1MB는 1024×1024바이트입니다.
 
     ```json
     { "code": "CONTENT_TOO_LARGE", "message": "묶음이 너무 큽니다." }
@@ -745,43 +751,86 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **설명**
     - 에러의 형식은 2.3절과 같고, `BUNDLE_INVALID`의 `detail`은 `{ "file", "line_no", "reason" }`의 목록입니다. `file`은 문제가 있는 파일의 이름이며, 특정 파일을 가리킬 수 없으면 빈 문자열 `""`입니다. `line_no`는 그 파일에서 문제가 있는 줄의 번호이며 1부터 셉니다. `manifest.json`이나 Parquet 파일처럼 줄을 가리킬 수 없는 오류에는 `line_no`가 없습니다.
-    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
+    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, 묶음을 푼 크기가 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 클 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
     - 규격에 없는 필드는 오류가 아닙니다. 백엔드는 그 필드를 무시하고 적재한 뒤, 성공 응답의 `ignored_fields`로 알립니다. 관리자 화면은 이 목록을 보여 주어, 필드 이름을 잘못 적은 것을 알아챌 수 있게 합니다.
+    - 벡터의 길이가 1이 아니어도 오류가 아닙니다. 백엔드는 그 벡터를 정규화해서 저장하고, 성공 응답의 `normalized_embeddings`로 알립니다. 다만 값에 NaN이나 무한대가 있는 벡터와 길이가 0인 벡터는 `BUNDLE_INVALID`로 거부합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)).
     - 같은 책을 다시 올리면 기존 내용을 지우지 않고 새 버전으로 쌓으며, 독자에게는 가장 최신 버전만 보입니다([ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)).
     - 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재의 결과를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)).
     - 묶음의 규격과 검증 항목은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다. 응답과 오류를 이렇게 정한 이유는 [ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)에 있습니다.
 
-  - **동작 순서**
+  - **동작 순서**: 백엔드 안의 참여자는 [ARCHITECTURE.md 8절](ARCHITECTURE.md#8-코드-구조)의 층입니다. 검증에서 `422`로 끝나는 경우에는 데이터베이스에 아무것도 쓰지 않습니다.
 
     ```mermaid
     sequenceDiagram
       actor A as 관리자
       participant FE as 프론트엔드 (관리자 화면)
-      participant BE as 백엔드
+      participant R as router (관문 포함)
+      participant S as service
+      participant B as 묶음 읽기 (BundleReader)
+      participant P as repository
       participant DB as PostgreSQL
 
       A->>FE: zip 파일 선택
-      FE->>BE: POST /api/admin/bundles (file)
-      BE->>BE: 로그인, 허용 목록, 관리자 권한 확인
-      alt file 필드가 없음
-        BE-->>FE: 400 VALIDATION_ERROR
+      FE->>R: POST /api/admin/bundles (file)
+      Note over R: 출처 확인(2.4절)을 통과한 요청만 여기에 닿습니다.
+
+      R->>DB: 로그인 상태와 허용 목록 조회
+      DB-->>R: 사용자와 역할
+      alt 로그인 상태가 없음
+        R-->>FE: 401 NOT_AUTHENTICATED
+      else 허용 목록에 없음
+        R-->>FE: 403 NOT_ALLOWED
+      else 관리자가 아님
+        R-->>FE: 403 ADMIN_ONLY
+      else file 필드가 없음
+        R-->>FE: 400 VALIDATION_ERROR
       else 파일이 BUNDLE_MAX_SIZE_MB보다 큼
-        BE-->>FE: 413 CONTENT_TOO_LARGE
-      else
-        BE->>BE: zip과 manifest.json 읽기
-        BE->>DB: 등록된 임베딩 모델 조회
-        DB-->>BE: 모델의 이름과 차원
-        BE->>BE: 묶음 전체 검증, 규격에 없는 필드 모으기
+        R-->>FE: 413 CONTENT_TOO_LARGE
+      else 요청을 받음
+        R->>S: 묶음 적재 (파일)
+
+        S->>B: 묶음 열기
+        B->>B: zip 목차 읽기, 푼 크기의 합 확인
+        B->>B: manifest.json 읽기
+        B-->>S: 목차와 manifest.json
+        Note over S,B: zip으로 읽을 수 없거나, 푼 크기가 상한을 넘거나,<br/>manifest.json이 없거나, bundle_type이나 schema_version_no를<br/>받을 수 없으면 여기에서 422 BUNDLE_INVALID로 끝납니다.
+
+        S->>P: 등록된 임베딩 모델 조회
+        P->>DB: SELECT embedding_models
+        DB-->>P: 모델의 이름과 차원
+        P-->>S: 모델의 이름과 차원
+
+        S->>B: sentences.jsonl, scenes.jsonl, 벡터 파일 읽기
+        B-->>S: 문장, 장면, 장면 벡터
+        S->>S: 묶음 전체 검증 (AI_CONTRACT.md 5절)
+        S->>S: 규격에 없는 필드 모으기
+        S->>S: 길이가 1이 아닌 벡터를 정규화하고 수 세기
+
         alt 오류가 하나라도 있음
-          BE-->>FE: 422 BUNDLE_INVALID (오류 목록)
+          S-->>R: 오류 목록
+          R-->>FE: 422 BUNDLE_INVALID (오류 목록)
         else 오류가 없음
-          BE->>DB: 하나의 트랜잭션으로 새 버전의 책, 챕터, 장면, 장면 벡터 저장
-          DB-->>BE: 저장 완료
-          BE-->>FE: 200 (bundle_type, book, ignored_fields)
+          S->>S: 문장을 챕터와 문단으로 묶기
+          S->>P: 책 저장 (책, 챕터, 장면, 장면 벡터)
+          P->>DB: BEGIN
+          P->>DB: books에 넣거나 제목, 저자, 언어를 갱신 (그 책의 행을 잠금)
+          P->>DB: 그 책의 가장 큰 version_no 조회
+          DB-->>P: 가장 큰 version_no (처음이면 없음)
+          P->>DB: 이전 버전의 is_current를 false로 변경
+          P->>DB: book_versions에 새 버전 저장 (version_no + 1, is_current = true)
+          P->>DB: chapters, scenes, scene_embeddings 저장
+          P->>DB: COMMIT
+          DB-->>P: 저장 완료
+          P-->>S: 새 버전의 version_no
+          S-->>R: 책의 ID, version_no, 무시한 필드, 정규화한 벡터의 수
+          R-->>FE: 200 (bundle_type, book, ignored_fields, normalized_embeddings)
         end
       end
       FE-->>A: 결과 또는 오류 목록 표시
     ```
+
+    - 같은 책의 묶음이 동시에 둘 올라오면, 나중에 온 요청은 `books`의 행 잠금에서 앞의 요청이 끝나기를 기다린 뒤 그다음 `version_no`를 받습니다([ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)).
+    - 저장하는 도중에 문제가 생기면 트랜잭션 전체를 되돌리고 `500 INTERNAL_ERROR`를 응답합니다. 이때에도 데이터베이스에는 아무것도 남지 않습니다.
 
 ### 4.10 관리자: 평가 자료 내보내기
 
