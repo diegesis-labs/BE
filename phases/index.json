@@ -14,6 +14,10 @@
       "dir": "2-deploy",
       "status": "completed",
       "completed_at": "2026-11-29T18:57:43+0900"
+    },
+    {
+      "dir": "3-book-bundle",
+      "status": "pending"
     }
   ]
 }

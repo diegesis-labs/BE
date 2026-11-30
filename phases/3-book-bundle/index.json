@@ -1,0 +1,61 @@
+{
+  "project": "Diegesis BE",
+  "phase": "3-book-bundle",
+  "steps": [
+    {
+      "step": 0,
+      "name": "settings-and-deps",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "book-models",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "bundle-ports",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "books-repository",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "bundle-adapter",
+      "status": "pending"
+    },
+    {
+      "step": 5,
+      "name": "validation-structure",
+      "status": "pending"
+    },
+    {
+      "step": 6,
+      "name": "validation-vectors",
+      "status": "pending"
+    },
+    {
+      "step": 7,
+      "name": "admin-service",
+      "status": "pending"
+    },
+    {
+      "step": 8,
+      "name": "admin-router",
+      "status": "pending"
+    },
+    {
+      "step": 9,
+      "name": "sample-bundles",
+      "status": "pending"
+    },
+    {
+      "step": 10,
+      "name": "readme-ops",
+      "status": "pending"
+    }
+  ]
+}
