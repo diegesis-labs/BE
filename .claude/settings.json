@@ -2,7 +2,17 @@
   "permissions": {
     "deny": [
       "Read(./.env)",
-      "Edit(./.env)"
+      "Edit(./.env)",
+      "Read(./.env.local)",
+      "Edit(./.env.local)",
+      "Read(./.env.prod)",
+      "Edit(./.env.prod)",
+      "Read(~/**/.env)",
+      "Edit(~/**/.env)",
+      "Read(~/**/.env.local)",
+      "Edit(~/**/.env.local)",
+      "Read(~/**/.env.prod)",
+      "Edit(~/**/.env.prod)"
     ]
   },
   "hooks": {

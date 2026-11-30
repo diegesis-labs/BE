@@ -18,7 +18,7 @@ COMPOSE_FILE = REPO_ROOT / "compose.yaml"
 
 SERVER_SERVICES = ["migrate", "api"]
 
-# 서버의 설정 클래스가 기본값 없이 요구하는 값 가운데 compose가 개발자의 `.env`에서 넘기는 것.
+# 서버의 설정 클래스가 기본값 없이 요구하는 값 가운데 compose가 개발자의 `.env.local`에서 넘기는 것.
 LOGIN_SETTING_NAMES = ["FRONTEND_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]
 
 # compose의 변수 치환 `${NAME:-기본값}`. 변수가 없거나 비어 있으면 기본값을 쓴다.
@@ -72,7 +72,7 @@ def command_words(name: str) -> list[str]:
 
 def test_no_service_has_platform_or_env_file() -> None:
     # 각 컴퓨터는 자기 CPU 아키텍처로 빌드한다.
-    # 그리고 개발자의 `.env`가 컨테이너 안의 주소를 덮어쓰면 안 된다.
+    # 그리고 개발자의 `.env.local`이 컨테이너 안의 주소를 덮어쓰면 안 된다.
     for name, definition in services().items():
         assert "platform" not in definition, f"{name}에 platform이 있다"
         assert "env_file" not in definition, f"{name}에 env_file이 있다"
@@ -103,8 +103,9 @@ def test_api_and_migrate_share_the_same_database_url() -> None:
 # --- E1 T1.7.3: 로그인 설정값 ------------------------------------------------
 # migrations/env.py도 설정 클래스로 DATABASE_URL을 읽으므로, 기본값이 없는 값이 빠지면 api만이
 # 아니라 migrate도 실패한다. 그래서 두 서비스가 같은 값을 받는다. 서비스에 env_file이 없다는 것은
-# 위의 test_no_service_has_platform_or_env_file이 확인한다. compose는 레포 최상위의 `.env`를 변수
-# 치환에만 읽으므로, 아래 세 값만 컨테이너로 들어가고 `.env`의 DATABASE_URL은 들어가지 않는다.
+# 위의 test_no_service_has_platform_or_env_file이 확인한다. compose는 `--env-file .env.local`로 받은
+# 파일을 변수 치환에만 읽으므로, 아래 세 값만 컨테이너로 들어가고 그 파일의 DATABASE_URL은 들어가지
+# 않는다.
 
 
 def substitution(value: str) -> tuple[str, str]:
@@ -119,7 +120,7 @@ def test_server_services_get_login_settings_from_same_named_variables(name: str)
     env = environment(name)
     for setting in LOGIN_SETTING_NAMES:
         assert setting in env, f"{name}의 environment에 {setting}이 없다"
-        # 값을 파일에 적지 않고 같은 이름의 변수(개발자의 `.env`나 환경변수)에서 받는다.
+        # 값을 파일에 적지 않고 같은 이름의 변수(개발자의 `.env.local`이나 환경변수)에서 받는다.
         variable, _ = substitution(env[setting])
         assert variable == setting, f"{name}의 {setting}이 다른 변수 {variable}을 읽는다"
 
@@ -132,7 +133,8 @@ def test_api_and_migrate_share_the_same_login_settings() -> None:
 
 @pytest.mark.parametrize("name", SERVER_SERVICES)
 def test_frontend_url_defaults_to_local_frontend(name: str) -> None:
-    # `.env`가 없어도(스모크는 --env-file /dev/null로 돈다) 서버가 검증을 통과하는 값으로 뜬다.
+    # `.env.local`이 없어도(스모크는 --env-file /dev/null로 돈다) 서버가 검증을 통과하는 값으로
+    # 뜬다.
     _, default = substitution(environment(name)["FRONTEND_URL"])
     assert default == "http://localhost:5173"
 

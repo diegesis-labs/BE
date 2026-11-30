@@ -645,7 +645,7 @@ class TestSettings:
 
     def test_defaults_are_compose_defaults(self) -> None:
         settings = resolve_settings({}, {})
-        assert settings == CheckSettings(
+        assert settings == CheckSettings.local(
             frontend_url=DEFAULT_FRONTEND_URL, api_port=8080, db_port=5432
         )
         assert settings.backend_url == "http://localhost:8080"
@@ -654,7 +654,9 @@ class TestSettings:
 
     def test_dotenv_when_no_environment(self) -> None:
         dotenv = {"FRONTEND_URL": "http://127.0.0.1:3000", "API_PORT": "8081", "DB_PORT": "5433"}
-        assert resolve_settings({}, dotenv) == CheckSettings("http://127.0.0.1:3000", 8081, 5433)
+        assert resolve_settings({}, dotenv) == CheckSettings.local(
+            "http://127.0.0.1:3000", 8081, 5433
+        )
 
     def test_environment_wins_over_dotenv(self) -> None:
         environ = {"API_PORT": "9000"}
@@ -711,7 +713,7 @@ class TestSettings:
         assert "--denied-email" in result.stdout
 
     def test_help_describes_the_check_of_adr_031(self, capsys: pytest.CaptureFixture[str]) -> None:
-        # README는 종료 코드의 뜻을 --help에서 보라고 한다. --help는 스크립트가 하는 일과 종료
+        # 종료 코드의 뜻은 --help에서 본다. --help는 스크립트가 하는 일과 종료
         # 코드의 뜻을 지금의 방식(ADR-031)대로 말해야 한다(3차 리뷰 BEH-1).
         with pytest.raises(SystemExit) as exc:
             parse_args(["--help"])

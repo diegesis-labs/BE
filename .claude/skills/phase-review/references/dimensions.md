@@ -27,6 +27,7 @@ diff의 코드가 **자기가 하려는 일을 실제로 하는가**를 본다. 
 
 - compose의 db healthcheck가 `pg_isready`에 호스트를 주지 않아 유닉스 소켓만 봤다. pgvector 이미지의 첫 초기화 중 임시 서버(`listen_addresses=''`)가 뜬 순간 healthy가 되어, TCP로 붙는 migrate가 거부당할 수 있었다(Epic 0 COR-1). `depends_on: service_healthy`가 기대는 healthcheck가 뒤따르는 서비스와 같은 경로(TCP)로 확인하는지 본다.
 - 로그인 결과 처리가 "쌍을 조회해 없으면 INSERT"를 믿었다. 그런데 같은 사람의 첫 로그인 두 개가 겹치면 둘 다 "없음"을 본 뒤 한쪽 INSERT가 `uq_users_email`에 걸려 500으로 끝났다(Epic 1 COR-1). 고유 제약이 있는 테이블에 조회한 뒤 넣는 경로가 있으면, `ON CONFLICT`나 위반 처리로 경합을 닫았는지, 실제 DB에서 두 요청을 겹쳐 돌려 봤는지 본다.
+- 반영 스크립트가 "서비스 템플릿(`spec.template`)의 이미지가 새 이미지이고 `/api/health`가 200이면 반영됐다"를 믿었다. 그런데 문서가 안내하는 되돌리기(이전 리비전으로 트래픽 이동)를 한 뒤에는 새 리비전이 트래픽을 받지 않아, 초록인데 옛 코드가 서빙됐다. `prod_env.py`의 갱신도 같은 상태에서 "갱신"을 출력했다(Epic 2 COR-1). 배포나 설정 반영의 확인이 원하는 상태(템플릿)가 아니라 실제로 트래픽을 받는 리비전을 보는지 확인한다.
 
 **보지 않는 것** — 문서/요구사항 대조(behavioral), 테스트가 무엇을 단언하는가(test coverage), 파일 배치와 규칙 위반(architecture).
 
@@ -51,6 +52,7 @@ diff의 코드가 **자기가 하려는 일을 실제로 하는가**를 본다. 
 **전례**
 
 - 로그에 비밀값이 없는지를 caplog와 TestClient로만 확인했다. 그런데 운영의 uvicorn 접근 로그(INFO, 기본값)가 쿼리를 포함한 경로를 남겨, OAuth 결과 처리의 `code`와 `state`가 평문으로 남았다(Epic 1 SEC-1). 쿼리로 비밀값을 받는 경로가 생기면, 실제 진입점(`python -m app`)으로 띄운 서버의 출력까지 확인하는지 본다.
+- 운영 DB의 인증서 확인을 주소의 꼴(`ssl=require`)에 맡기고, 그 꼴은 `prod_env.py`가 검사한다고 믿었다. 그런데 점검 스크립트(`login_check.py --prod`)는 `.env.prod`를 직접 읽어 그 검사를 거치지 않았고, Neon의 원본 주소(`sslmode=require`)나 `ssl`이 없는 주소를 받아 Neon 소유자의 비밀번호를 확인하지 않는 TLS나 평문으로 보냈다(Epic 2 3차 SEC-1). 보안 확인이 입력의 꼴에 달려 있으면, 그 입력이 들어오는 모든 진입점이 같은 검사를 거치는지 본다.
 
 **보지 않는 것** — 일반 버그(correctness), 디렉터리 구조(architecture). 실제 공격 경로를 그릴 수 없는 "이론적으로 위험" 항목은 minor 이하로 두거나 버려라.
 

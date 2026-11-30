@@ -78,7 +78,7 @@ def entrypoint_env(log_level: str) -> dict[str, str]:
 
 
 def run_entrypoint(log_level: str, tmp_path: Path) -> str:
-    # 빈 작업 경로에서 돌려 개발자의 `.env`를 읽지 않는다.
+    # 빈 작업 경로에서 돌려 개발자의 `.env.local`을 읽지 않는다.
     result = subprocess.run(
         [sys.executable, "-c", PROBE],
         cwd=tmp_path,

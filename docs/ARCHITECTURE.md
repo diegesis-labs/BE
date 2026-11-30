@@ -448,7 +448,7 @@ BE/
 │   └── adapters/          # 포트의 구현체 (pgvector, storage, google, bundle)
 ├── migrations/            # 데이터베이스 구조 변경 이력 (Alembic)
 ├── tests/                 # app/ 과 같은 구조로 둔다.
-├── scripts/               # 로컬 개발용 예시 데이터 만들기 등
+├── scripts/               # 운영 반영(prod_env.py, cloud-run-deploy.sh), 로그인 점검(login_check.py), 검사와 harness
 ├── docs/
 ├── .github/workflows/     # 검사와 자동 배포 (CI/CD)
 ├── Dockerfile             # 서버의 컨테이너 이미지
@@ -486,6 +486,7 @@ BE/
 | 배포                  | Docker 컨테이너                           | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md)          |
 | 자동 배포와 이미지 보관       | GitHub Actions, Docker Hub            | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md#37-자동-배포) |
 | 배포 인프라              | GCP(프론트엔드와 백엔드), Cloudflare R2(음원), Cloudflare(도메인) | [ADR-023](ADR.md#adr-023-배포-인프라), [INFRA.md](INFRA.md) |
+| 백엔드 운영 환경           | Cloud Run(asia-southeast1), Neon(싱가포르, 직접 연결), Secret Manager(운영 설정값), Workload Identity Federation(CI의 인증) | [ADR-034](ADR.md#adr-034-배포-구성과-운영-설정값의-관리), [INFRA.md](INFRA.md) |
 
 
 각 도구의 버전은 프로젝트를 세팅하는 시점에 최신 안정 버전을 확인해서 고정합니다.

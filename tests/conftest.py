@@ -58,7 +58,7 @@ def postgres_container() -> Iterator[PostgresContainer]:
 def database_url(postgres_container: PostgresContainer) -> str:
     """마이그레이션을 끝까지 적용한 컨테이너의 주소. asyncpg 형식(postgresql+asyncpg://...)이다.
 
-    개발자의 `.env`나 개발용 데이터베이스가 아니라 이 주소에만 접속해야 한다
+    개발자의 `.env.local`이나 개발용 데이터베이스가 아니라 이 주소에만 접속해야 한다
     (docs/DEVELOPMENT.md 4.3절).
     """
     url = postgres_container.get_connection_url()
@@ -72,7 +72,7 @@ def app_env(
 ) -> Iterator[None]:
     """테스트용 설정값(tests/support/settings.py)으로 get_settings()가 읽히는 상태를 만든다.
 
-    - 작업 경로를 빈 임시 폴더로 옮긴다. 개발자의 `.env`에 다른 값이 있으면 테스트가 그 값으로
+    - 작업 경로를 빈 임시 폴더로 옮긴다. 개발자의 `.env.local`에 다른 값이 있으면 테스트가 그 값으로
       돌기 때문이다. 테스트가 쓰는 tmp_path와는 다른 폴더라서, 테스트가 만든 파일도 보이지 않는다.
     - 설정 클래스의 환경변수를 모두 지운 뒤 기본값이 없는 값만 넣는다. 나머지는 기본값으로 읽힌다.
     - DATABASE_URL은 닿지 않는 주소다. 단위 테스트가 실수로 데이터베이스에 닿으면 연결 오류로

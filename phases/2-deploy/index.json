@@ -1,0 +1,72 @@
+{
+  "project": "Diegesis BE",
+  "phase": "2-deploy",
+  "steps": [
+    {
+      "step": 0,
+      "name": "settings-env-file",
+      "status": "completed",
+      "started_at": "2026-11-27T12:26:13+0900",
+      "summary": "설정 클래스의 env_file을 `.env.local` 하나로 바꾸고(.env와 .env.prod는 읽지 않음, ADR-034), .env.example의 안내를 고치고, TC-2.1.1(.env.local만 읽힘)과 TC-2.1.2(.env·.env.prod는 읽히지 않아 필수 값 네 개가 빠짐)의 테스트를 더하고, write_dotenv·developer_checkout과 테스트·앱 주석의 `.env`를 `.env.local`로 고쳤다",
+      "completed_at": "2026-11-27T12:31:20+0900"
+    },
+    {
+      "step": 1,
+      "name": "env-local-tooling",
+      "status": "completed",
+      "started_at": "2026-11-27T12:32:17+0900",
+      "summary": "점검 스크립트의 DOTENV_PATH를 레포 최상위의 `.env.local`로, COMPOSE_UP을 `docker compose --env-file .env.local up --build -d --wait`로 바꾸고 안내 문구의 `.env`를 고쳤고(TC-2.1.3), compose 스모크의 (5)가 이미지 안의 `.env`·`.env.local`·`.env.prod` 세 이름만 찾게 넓혔으며(TC-2.1.4, `.env.example` 같은 견본은 통과), `.dockerignore` 테스트에 `.env.prod`를 더하고, README의 compose 명령에 `--env-file .env.local`과 그 파일이 없을 때의 안내를 붙이고 compose.yaml·test_compose.py의 주석을 `.env.local`로 맞췄다",
+      "completed_at": "2026-11-27T12:44:19+0900"
+    },
+    {
+      "step": 2,
+      "name": "prod-env-sync",
+      "status": "completed",
+      "started_at": "2026-11-27T12:45:26+0900",
+      "summary": "`scripts/prod_env.py`를 만들었다. `python -m scripts.prod_env [--env-file PATH] [--image docker.io/<이름>/<저장소>:sha-<40자리>]`로 `.env.prod`를 `parse_dotenv`로 읽어 필수 키·빈 값·Cloud Run 예약 이름(PORT, K_*, CLOUD_RUN_*)·설정 클래스에 없는 키·DATABASE_URL의 꼴(asyncpg, ssl=require, sslmode·channel_binding·-pooler 없음)·https의 FRONTEND_URL과 init 인자만 읽는 Settings 하위 클래스의 검증을 gcloud를 부르기 전에 확인하고(틀리면 키와 이유만 출력하고 2), 서비스·Job·시크릿을 list 조회로만 판단해(조회 실패는 1) 시크릿을 만들고 바뀐 값만 `versions add --data-file=-`의 표준 입력으로 올리고 be-run에 secretAccessor를 준 뒤, 서비스와 Job에 같은 숫자 버전의 `--set-secrets`를 걸거나 없으면 `--image`와 정해진 설정으로 만든다. 상수 PROJECT·REGION·SERVICE·JOB·RUNTIME_SERVICE_ACCOUNT·SECRET_PREFIX를 모듈 최상위에 두고, gcloud는 주입한 Runner로만 부른다. `tests/infra/test_prod_env.py`가 가짜 실행기로 TC-2.2.1~2.2.5와 조회·변경 실패, 재실행을 확인한다(56개)",
+      "completed_at": "2026-11-27T12:59:56+0900"
+    },
+    {
+      "step": 3,
+      "name": "deploy-script",
+      "status": "completed",
+      "started_at": "2026-11-27T13:01:08+0900",
+      "summary": "`scripts/cloud-run-deploy.sh`를 만들었다. `GITHUB_SHA=<40자리> GITHUB_REPOSITORY=<소유자>/<저장소> scripts/cloud-run-deploy.sh docker.io/<이름>/<저장소>:sha-$GITHUB_SHA`로 입력(인자 하나, 소문자 40자리 sha, 소유자/저장소, 이 커밋의 sha- 태그만; latest·다른 커밋은 2)을 확인하고, `git ls-remote …refs/heads/main`으로 최신인지 본 뒤(낡았으면 이유를 찍고 0, 조회 실패·빈 결과는 1) Job 이미지 갱신 → `jobs execute --wait`(실패하면 서비스를 바꾸지 않고 1) → 다시 최신 확인(낡았으면 0) → 서비스 이미지 갱신 → `services describe`로 status.url과 containers[0].image를 읽어 이미지가 다르면 1, `<주소>/api/health`(curl 시간 제한·재시도)가 `{\"status\":\"ok\"}`가 아니면 1로 끝난다. 모든 gcloud에 --project·--region·--quiet를 붙이고 갱신에는 --image만 넘기며, 상수 PROJECT·REGION·SERVICE·JOB을 prod_env.py와 같은 값으로 `NAME=\"값\"` 한 줄씩 둔다. `scripts/cloud-run-deploy.test.sh`가 PATH의 가짜 gcloud·git·curl로 TC-2.3.1~2.3.5와 조회 실패를 확인하고(145개), `test_shell_tests_are_collected`에 더했다",
+      "completed_at": "2026-11-27T13:11:52+0900"
+    },
+    {
+      "step": 4,
+      "name": "deploy-workflow",
+      "status": "completed",
+      "started_at": "2026-11-27T13:13:03+0900",
+      "summary": "`.github/workflows/ci.yml`에 `deploy` job을 더했다. `needs: [image]`, job 수준의 `if`로 main의 push에서만 돌고, 권한은 이 job에만 `contents: read`·`id-token: write`를 둔다. step은 checkout(persist-credentials: false) → GCP 등록 확인(env로 받은 GCP_WORKLOAD_IDENTITY_PROVIDER·GCP_DEPLOY_SERVICE_ACCOUNT가 비면 두 이름과 README의 운영 절차를 알리고 1) → `google-github-actions/auth@v3`(workload_identity_provider·service_account를 vars로, 키 없음) → `setup-gcloud@v3` → `scripts/cloud-run-deploy.sh \"docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}\"`(DOCKERHUB_IMAGE는 step의 env)이며, concurrency와 step의 if는 더하지 않았고 머리 주석을 지금의 규칙으로 고쳤다. `tests/infra/test_workflow.py`는 ALLOWED_VARS·리터럴 금지 목록에 두 variable을 더하고, 권한 테스트가 deploy만 정확히 그 권한을 갖게 하며, PR step 판단을 job 수준의 if까지 보는 `runs_only_on_main_push`로 바꾸고, TC-2.3.6(needs·if, auth가 deploy에만 하나·입력 둘·credentials_json 없음·checkout 뒤, 등록 확인을 bash로 돌려 빈 값 셋은 실패·둘 다 있으면 통과, 반영 step이 마지막·run 한 줄·인자·env, 반영 스크립트가 run에 한 번, deploy에 latest 없음, prod_env.py와 cloud-run-deploy.sh의 PROJECT·REGION·SERVICE·JOB 대조)을 더했다(43개, 반증 조건 넷 모두 빨강 확인)",
+      "completed_at": "2026-11-27T13:21:10+0900"
+    },
+    {
+      "step": 5,
+      "name": "login-check-prod-settings",
+      "status": "completed",
+      "started_at": "2026-11-27T13:22:22+0900",
+      "summary": "점검 스크립트에 운영 모드를 더했다. `--prod`·`--env-file`(기본 레포 최상위 `.env.prod`)·`--backend-url`을 `Args.prod`(`ProdArgs`)에 담고(앞 둘을 `--prod` 없이 주거나 `--prod`에 `--backend-url`이 없으면 2), `CheckSettings`를 frontend_url·backend_url·database_url(repr 제외)·database_label·session_ttl·prod로 일반화해 로컬은 `CheckSettings.local`(값은 Epic 1과 같음, Epic 1 테스트는 만드는 줄만 `.local`로)로 만들고, `resolve_prod_settings(dotenv, *, backend_url)`가 환경변수 없이 `https://localhost|127.0.0.1:포트`(443·경로·대문자 거절)와 `https://호스트[:포트]`의 백엔드, postgresql 꼴의 DATABASE_URL(값을 이유에 담지 않음, 표시는 호스트만), LOGIN_SESSION_TTL_HOURS(없으면 336)를 정한다. `connect_read_only`는 `asyncpg_dsn`으로 `ssl=`을 `sslmode=`로 바꿔 읽기 전용으로 접속하고, `judge_allowed_after_login`은 prod·session_ttl·state_cookie를 받아 모드에 따라 `diegesis_session`과 `BrowserWatch.login_state_cookie`(로그인 시작이 심은 Set-Cookie)의 Secure를 판정하며(운영에서 못 보면 보고), `_check_allowed`가 설정의 값을 넘긴다. 운영 모드의 안내는 --backend-url·Cloud Run 서비스, `.env.prod`와 `uv run python -m scripts.prod_env`, `database_problem`(호스트와 예외 이름만), Neon 콘솔의 SQL Editor로 바꾸고(로컬 문구는 그대로), main의 설정 줄은 운영에서 호스트와 수명만 보인다. `tests/infra/test_login_check_prod.py`가 TC-2.4.1·2.4.2·2.4.4와 층의 배선을 확인한다(98개, 반증 조건 다섯과 배선·sslmode 변이 모두 빨강 확인)",
+      "completed_at": "2026-11-27T13:43:55+0900"
+    },
+    {
+      "step": 6,
+      "name": "login-check-prod-tls",
+      "status": "completed",
+      "started_at": "2026-11-27T13:45:08+0900",
+      "summary": "점검 스크립트의 운영 모드가 HTTPS로 받고 HTTPS로 넘기게 했다. `--tls-cert`·`--tls-key`를 `ProdArgs`에 더하고(--prod에 없거나 로컬 모드에서 주면 2), `stand_in_tls_context`가 `_settings`에서 서버 쪽 SSLContext를 만들어 `CheckSettings.tls`(repr·비교 제외)에 담으며(읽지 못하거나 짝이 아니면 경로와 예외 이름, `mkcert -install`·`mkcert localhost 127.0.0.1`의 고치는 방법만 보이고 3), `FrontendStandIn`은 `tls`·`backend_https`·`backend_tls`(기본값 `ssl.create_default_context()`)를 받는다. `_StandInServer.finish_request`가 TLS 핸드셰이크를 연결마다의 스레드에서 하고(제한 30초, 실패하면 그 연결만 닫음), `_Backend.parse(url, https=)`는 스킴을 만드는 쪽이 정하고 `host_header`에서 기본 포트를 뺀다. https의 백엔드로는 `HTTPSConnection`으로 넘기며 인증서를 확인하지 못하면(`SSLCertVerificationError`) 넘기지 않고 502와 이유를 기록하고, `_http_get`도 https에 같은 기본 컨텍스트(주입 가능)로 확인하며 실패하면 None이다. `run_checks`는 운영 모드에서만 `tls`와 `backend_https=True`를 넘기고(로컬의 인자는 그대로, tls가 없으면 ValueError), 독스트링·description·epilog에 운영 모드에 필요한 것과 실행 예, 지키는 것을 더했다. `tests/infra/test_login_check_prod.py`가 openssl로 임시 CA·서명 인증서·자체 서명·다른 이름의 인증서를 만들어(못 찾으면 실패) TC-2.4.3(HTTPS 전달과 헤더·본문·Set-Cookie 보존, 믿을 수 없는 백엔드는 502·미전달, 기본 컨텍스트, 빈 연결, 실패한 핸드셰이크, `_http_get`)과 인자·main의 2·3, run_checks의 배선, 안내를 확인한다(138개, 반증 조건 셋과 hostname만 끄기·_http_get 확인 끄기 변이 모두 빨강 확인)",
+      "completed_at": "2026-11-27T14:05:54+0900"
+    },
+    {
+      "step": 7,
+      "name": "deploy-docs",
+      "status": "completed",
+      "started_at": "2026-11-27T14:07:07+0900",
+      "summary": "문서만 고쳤다. INFRA.md는 절의 번호와 제목을 그대로 두고 머리말·1절·2.1절을 지금의 구성(Cloud Run `diegesis-be` asia-southeast1, Neon 싱가포르 PostgreSQL 19 직접 연결, `.env.prod`→Secret Manager, CI의 `deploy` job, 프론트엔드는 같은 프로젝트의 Cloud Run asia-northeast3, 운영 로그인은 ADR-035)으로 고치고, 3절 머리에 3.1·3.2·3.6·3.7이 정해졌다는 문장을 두고, 3.1(Cloud Run과 남은 고려사항: 잠듦, 본문 크기, 요청 시간)·3.2(Neon 무료 등급의 한계 표, SQL Editor)·3.5(운영의 돌아올 주소 `https://localhost:5173/...`, 프론트엔드 연결 때 바꿈)·3.6(`diegesis-be-<키>`, be-run만 읽기 권한, 바꾸는 법)·3.7(deploy를 그린 그림, 반영 순서와 규칙, GCP variable 둘)·3.9(리전과 옮길 것)를 고쳤다. CONFIGURATION.md는 1·2절과 그림을 `.env.local`/`.env.prod`로, 3.1에 운영의 PORT, 3.2에 운영 DATABASE_URL의 꼴과 Neon 주소에서 바꿀 것, 4절을 4.1 `.env.local`·4.2 `.env.prod`(자리표시자, prod_env의 거절 규칙)로 고쳤다. README에 `## 운영`(처음 세우기 1~6번: neon, API, 서비스 계정, WIF, gh variable, 처음 배포 / 값 바꾸기 / 운영의 허용 목록은 허용 목록 절로 링크 / 운영 로그인 점검)을 더하고 문서·폴더 구조에 스크립트를 더했으며, 허용 목록 절의 제목과 sql 블록은 그대로다(프로젝트 번호는 명령 안의 `gcloud projects describe`로 얻고, 연결 문자열은 sed로 바꿔 `.env.prod`에 바로 더함, 인증서는 레포 밖 `~/.diegesis-tls`). DEVELOPMENT.md의 `.env`를 `.env.local`로, HARNESS.md 5절에 `CLOUDSDK_CONFIG` 예와 deny를 더했다. AC(test_readme_allowlist 10개, check.sh 1433개) 통과, 문서 앵커 298개 확인. 코드와 어긋나는 것(고치지 않음): ci.yml의 안내는 '공급자', 문서는 '제공자'; MANUAL.md 6번은 인증서를 worktree 최상위에 만든다(README는 레포 밖); GLOSSARY에 Workload Identity Federation·Secret Manager·운영 로그인 점검이 없다",
+      "completed_at": "2026-11-27T14:23:24+0900"
+    }
+  ],
+  "created_at": "2026-11-27T12:26:13+0900",
+  "completed_at": "2026-11-29T18:57:43+0900"
+}

@@ -1,8 +1,9 @@
-"""`.github/workflows/ci.yml`의 테스트 (TC-0.7.1 ~ TC-0.7.5).
+"""`.github/workflows/ci.yml`의 테스트 (TC-0.7.1 ~ TC-0.7.5, TC-2.3.6).
 
 workflow가 GitHub에서 실제로 도는지는 여기서 판정하지 않는다. phase가 끝난 뒤 첫 PR에서
-확인한다(docs/backlog/epic-0/E0-project-setup.md의 "끝나는 조건"). 이 파일은 workflow를 읽어서
-단언할 수 있는 것을 본다.
+확인한다(docs/backlog/epic-0/E0-project-setup.md의 "끝나는 조건"). `deploy` job이 실제 GCP에서
+성공하는지도 PR을 `main`에 합친 뒤에 그 커밋의 CI로 확인한다(docs/backlog/epic-2/testcase.md의
+"이 Epic에서 판정하지 않는 것"). 이 파일은 workflow를 읽어서 단언할 수 있는 것을 본다.
 
 버전 문자열을 이 파일에 적지 않는다. uv의 버전은 `Dockerfile`과 workflow를 둘 다 읽어서 비교한다.
 버전은 docs/DEVELOPMENT.md 1절이 정한 파일에만 있어야 하기 때문이다.
@@ -10,6 +11,7 @@ workflow가 GitHub에서 실제로 도는지는 여기서 판정하지 않는다
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,20 +21,39 @@ from typing import Any
 import pytest
 import yaml
 
+import scripts.prod_env as prod_env
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 DOCKERFILE = REPO_ROOT / "Dockerfile"
+DEPLOY_SCRIPT = REPO_ROOT / "scripts" / "cloud-run-deploy.sh"
 
 UV_IMAGE = "ghcr.io/astral-sh/uv"
 SETUP_UV = "astral-sh/setup-uv"
 LOGIN = "docker/login-action"
 BUILD_PUSH = "docker/build-push-action"
+CHECKOUT = "actions/checkout"
+GCP_AUTH = "google-github-actions/auth"
+SETUP_GCLOUD = "google-github-actions/setup-gcloud"
 
 ALLOWED_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
-ALLOWED_VARS = {"DOCKERHUB_IMAGE"}
+ALLOWED_VARS = {"DOCKERHUB_IMAGE", "GCP_WORKLOAD_IDENTITY_PROVIDER", "GCP_DEPLOY_SERVICE_ACCOUNT"}
 USERNAME_EXPR = "${{ secrets.DOCKERHUB_USERNAME }}"
 TOKEN_EXPR = "${{ secrets.DOCKERHUB_TOKEN }}"
 IMAGE_EXPR = "${{ vars.DOCKERHUB_IMAGE }}"
+WIF_PROVIDER_EXPR = "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}"
+DEPLOY_ACCOUNT_EXPR = "${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}"
+
+# deploy job만 권한을 따로 정한다. id-token: write가 있는 job은 GCP의 배포 권한을 얻을 수 있다.
+DEPLOY_PERMISSIONS = {"contents": "read", "id-token": "write"}
+
+# 반영 step의 명령. 이미지는 이 커밋의 sha- 태그이며, 셸이 env의 DOCKERHUB_IMAGE와 Actions가
+# 넣어 주는 GITHUB_SHA로 채운다. latest로 반영하지 않는다(docs/INFRA.md 3.7절).
+DEPLOY_COMMAND = "scripts/cloud-run-deploy.sh"
+DEPLOY_IMAGE_ARG = "docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA}"
+
+# scripts/prod_env.py와 scripts/cloud-run-deploy.sh가 같은 값을 써야 하는 상수(E2 S2.3).
+SHARED_DEPLOY_CONSTANTS = ("PROJECT", "REGION", "SERVICE", "JOB")
 
 # 로그인과 push를 거는 조건. `&&`로 이은 아래 두 항만 있어야 한다. 순서는 따지지 않는다.
 MAIN_PUSH_TERMS = {"github.event_name == 'push'", "github.ref == 'refs/heads/main'"}
@@ -137,6 +158,18 @@ def is_main_push_condition(condition: Any) -> bool:
     terms = {re.sub(r"\s+", " ", term.strip(" ()\t\n")) for term in expr.split("&&")}
     terms = {re.sub(r"\s*==\s*", " == ", term) for term in terms}
     return terms == MAIN_PUSH_TERMS
+
+
+def runs_only_on_main_push(job_name: str, step: dict[str, Any] | None = None) -> bool:
+    """job이, 또는 그 job의 step이 `main`의 push에서만 도는지.
+
+    job 수준의 `if`가 `main`의 push로 제한하면 그 job의 step도 step의 `if`와 관계없이 `main`의
+    push에서만 돈다. job이 건너뛰어지면 그 안의 step은 하나도 돌지 않기 때문이다. job 수준의 `if`가
+    없거나 다른 조건이면 step의 `if`를 본다.
+    """
+    if is_main_push_condition(job(job_name).get("if")):
+        return True
+    return step is not None and is_main_push_condition(step.get("if"))
 
 
 def pushes(step: dict[str, Any]) -> bool:
@@ -384,8 +417,14 @@ def test_pushed_image_is_tagged_latest_and_commit_sha() -> None:
 
 def test_top_level_permissions_are_contents_read_only() -> None:
     assert workflow().get("permissions") == {"contents": "read"}
-    # job에서 권한을 넓히면 최상위의 권한이 뜻을 잃는다.
+    # job에서 권한을 넓히면 최상위의 권한이 뜻을 잃는다. 권한을 따로 정하는 것은 deploy job
+    # 하나이며, 그 job도 GCP에 인증할 토큰(id-token)을 받는 것 말고는 넓히지 않는다(TC-2.3.6).
+    assert job("deploy").get("permissions") == DEPLOY_PERMISSIONS, (
+        f"deploy job의 권한이 {DEPLOY_PERMISSIONS}가 아니다: {job('deploy').get('permissions')!r}"
+    )
     for name, definition in jobs().items():
+        if name == "deploy":
+            continue
         assert "permissions" not in definition, f"{name} job이 권한을 따로 정한다"
 
 
@@ -415,6 +454,8 @@ def test_names_of_registered_values_are_never_assigned_literals() -> None:
         "DOCKERHUB_USERNAME": USERNAME_EXPR,
         "DOCKERHUB_TOKEN": TOKEN_EXPR,
         "DOCKERHUB_IMAGE": IMAGE_EXPR,
+        "GCP_WORKLOAD_IDENTITY_PROVIDER": WIF_PROVIDER_EXPR,
+        "GCP_DEPLOY_SERVICE_ACCOUNT": DEPLOY_ACCOUNT_EXPR,
     }
 
     def walk(node: Any) -> None:
@@ -442,7 +483,7 @@ def test_pull_request_steps_do_not_depend_on_secrets_or_vars() -> None:
     # secrets와 variable을 등록하기 전에도, secrets를 받지 못하는 PR(Dependabot 등)에서도
     # 빌드 확인은 초록이어야 한다.
     for job_name, step in all_steps():
-        if is_main_push_condition(step.get("if")):
+        if runs_only_on_main_push(job_name, step):
             continue
         for expr in expressions("\n".join(strings(step))):
             assert not re.search(r"\b(secrets|vars)\b", expr), (
@@ -490,6 +531,187 @@ def test_image_name_guard_fails_with_instructions_when_variable_is_empty() -> No
 def test_image_name_guard_passes_when_variable_is_set() -> None:
     result = run_guard("example/image")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- TC-2.3.6: deploy job -------------------------------------------------------
+
+EXAMPLE_WIF_PROVIDER = "projects/123456789/locations/global/workloadIdentityPools/gh/providers/gh"
+EXAMPLE_DEPLOY_ACCOUNT = "deployer@example-project.iam.gserviceaccount.com"
+
+
+def step_index(job_name: str, action: str) -> int:
+    """job 안에서 action을 쓰는 step의 위치. 그런 step이 정확히 하나여야 한다."""
+    found = [i for i, step in enumerate(steps(job_name)) if uses(step, action)]
+    assert len(found) == 1, f"{job_name} job에서 {action}을 쓰는 step이 {len(found)}개다"
+    return found[0]
+
+
+def test_deploy_job_runs_after_image_only_on_main_push() -> None:
+    needs = job("deploy").get("needs")
+    names = [needs] if isinstance(needs, str) else list(needs or [])
+    assert "image" in names, f"deploy job이 image job을 기다리지 않는다: needs={names}"
+    # PR에서 돌면 PR의 코드가 운영에 반영된다.
+    assert runs_only_on_main_push("deploy"), (
+        f"deploy job이 main의 push로 제한되지 않는다: if={job('deploy').get('if')!r}"
+    )
+    # step에 조건을 달면 job은 초록인데 반영은 건너뛸 수 있다. 조건은 job 수준의 하나로 둔다.
+    for step in steps("deploy"):
+        assert "if" not in step, f"deploy job의 step에 조건이 걸려 있다: {step}"
+
+
+def test_gcp_auth_uses_workload_identity_only_in_deploy_job() -> None:
+    found = [job_name for job_name, step in all_steps() if uses(step, GCP_AUTH)]
+    assert found == ["deploy"], f"{GCP_AUTH}를 쓰는 step이 deploy job에만 하나 있지 않다: {found}"
+    step = steps("deploy")[step_index("deploy", GCP_AUTH)]
+    # 서비스 계정의 키 없이 Workload Identity Federation으로 배포용 서비스 계정이 된다(ADR-034).
+    assert with_inputs(step) == {
+        "workload_identity_provider": WIF_PROVIDER_EXPR,
+        "service_account": DEPLOY_ACCOUNT_EXPR,
+    }, f"{GCP_AUTH}의 입력이 다르다: {with_inputs(step)!r}"
+    # 공개 레포의 CI에 오래 쓰는 자격 증명을 두지 않는다.
+    assert "credentials_json" not in workflow_text()
+    # auth가 작업 폴더에 만드는 자격 증명 파일을 checkout이 지우지 않도록 checkout을 먼저 한다.
+    assert step_index("deploy", CHECKOUT) < step_index("deploy", GCP_AUTH), (
+        "deploy job이 인증한 뒤에 checkout한다"
+    )
+
+
+def gcp_registration_guard() -> dict[str, Any]:
+    """인증하기 전에 두 GCP variable이 비어 있지 않은지 확인하는 step."""
+    deploy = steps("deploy")
+    auth = step_index("deploy", GCP_AUTH)
+    guards = [
+        step
+        for step in deploy[:auth]
+        if "run" in step
+        and (step.get("env") or {}).get("GCP_WORKLOAD_IDENTITY_PROVIDER") == WIF_PROVIDER_EXPR
+        and (step.get("env") or {}).get("GCP_DEPLOY_SERVICE_ACCOUNT") == DEPLOY_ACCOUNT_EXPR
+    ]
+    assert guards, "인증하기 전에 두 GCP variable을 확인하는 step이 없다"
+    assert len(guards) == 1
+    return guards[0]
+
+
+def run_gcp_registration_guard(provider: str, account: str) -> subprocess.CompletedProcess[str]:
+    script = str(gcp_registration_guard()["run"])
+    assert "${{" not in script, "확인 스크립트가 식(${{ }})을 직접 쓴다. env로 넘겨라"
+    return subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", script],
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "GCP_WORKLOAD_IDENTITY_PROVIDER": provider,
+            "GCP_DEPLOY_SERVICE_ACCOUNT": account,
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider", "account"),
+    [("", ""), ("", EXAMPLE_DEPLOY_ACCOUNT), (EXAMPLE_WIF_PROVIDER, "")],
+    ids=["both-empty", "provider-empty", "account-empty"],
+)
+def test_gcp_registration_guard_fails_with_instructions_when_a_variable_is_empty(
+    provider: str, account: str
+) -> None:
+    result = run_gcp_registration_guard(provider, account)
+    assert result.returncode != 0, "GCP variable이 비어 있는데도 인증으로 넘어간다"
+    output = result.stdout + result.stderr
+    # 무엇을 등록해야 하는지와, 값의 꼴이 있는 곳(INFRA.md 3.7절)을 알린다.
+    for expected in (
+        "GCP_WORKLOAD_IDENTITY_PROVIDER",
+        "GCP_DEPLOY_SERVICE_ACCOUNT",
+        "docs/INFRA.md",
+    ):
+        assert expected in output, f"출력에 {expected}가 없다: {output}"
+
+
+def test_gcp_registration_guard_passes_when_both_variables_are_set() -> None:
+    result = run_gcp_registration_guard(EXAMPLE_WIF_PROVIDER, EXAMPLE_DEPLOY_ACCOUNT)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def deploy_step() -> dict[str, Any]:
+    """deploy job에서 반영 스크립트를 부르는 step."""
+    calls = [step for step in steps("deploy") if "cloud-run-deploy.sh" in str(step.get("run", ""))]
+    assert len(calls) == 1, f"deploy job에서 반영 스크립트를 부르는 step이 {len(calls)}개다"
+    return calls[0]
+
+
+def test_deploy_step_is_last_and_calls_deploy_script_with_commit_image() -> None:
+    deploy = steps("deploy")
+    step = deploy_step()
+    position = deploy.index(step)
+    assert position == len(deploy) - 1, "반영 step이 deploy job의 마지막 step이 아니다"
+    # 반영하기 전에 인증하고 gcloud를 준비한다.
+    assert step_index("deploy", GCP_AUTH) < step_index("deploy", SETUP_GCLOUD) < position, (
+        f"deploy job이 {GCP_AUTH}, {SETUP_GCLOUD}, 반영의 순서가 아니다"
+    )
+    # 실패를 삼키는 줄(`|| true`)이나 반영하기 전에 끝내는 줄(`exit 0`)이 끼지 않도록, run은 반영
+    # 스크립트를 부르는 한 줄이어야 한다.
+    lines = run_lines(step)
+    assert len(lines) == 1, f"반영 step의 run이 한 줄이 아니다: {lines}"
+    assert shlex.split(lines[0]) == [DEPLOY_COMMAND, DEPLOY_IMAGE_ARG], (
+        f'반영 스크립트를 {DEPLOY_COMMAND} "{DEPLOY_IMAGE_ARG}"로 부르지 않는다: {lines[0]}'
+    )
+    # 이미지 이름은 variable을 step의 env로 받는다. GITHUB_SHA와 GITHUB_REPOSITORY는 Actions가 넣어
+    # 주는 기본 환경변수를 그대로 쓴다.
+    assert step.get("env") == {"DOCKERHUB_IMAGE": IMAGE_EXPR}, (
+        f"반영 step의 env가 다르다: {step.get('env')!r}"
+    )
+
+
+def test_deploy_script_is_called_from_one_place_only() -> None:
+    found = [
+        f"{job_name} job의 {step.get('name') or step.get('run')!r}"
+        for job_name, step in all_steps()
+        for _ in re.findall(r"cloud-run-deploy\.sh", str(step.get("run", "")))
+    ]
+    assert len(found) == 1, f"run에서 반영 스크립트가 나오는 곳이 하나가 아니다: {found}"
+
+
+def test_deploy_job_never_mentions_latest() -> None:
+    # 거의 동시에 두 번 합쳐지면 latest가 옛 커밋을 가리킬 수 있다(docs/INFRA.md 3.7절).
+    # runs-on의 ubuntu-latest는 실행기의 이름이고 이미지의 태그가 아니므로 뺀다.
+    definition = {key: value for key, value in job("deploy").items() if key != "runs-on"}
+    for text in strings(definition):
+        assert "latest" not in text.lower(), f"deploy job에 latest가 나온다: {text!r}"
+
+
+def shell_constants(path: Path, names: tuple[str, ...]) -> dict[str, str]:
+    """셸 스크립트에서 `NAME="값"` 줄로 정한 상수의 값.
+
+    이름마다 그 이름에 값을 넣는 줄이 정확히 하나이고, 그 줄이 `NAME="값"` 꼴이어야 한다. 다른
+    줄에서 값을 다시 넣으면 `NAME="값"` 줄의 값이 실제로 쓰이는 값이 아닐 수 있기 때문이다.
+    """
+    assert path.is_file(), f"{path.relative_to(REPO_ROOT)}가 없다"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    found: dict[str, str] = {}
+    keyword = r"(readonly|export|declare|local|typeset)(\s+-\w+)*\s+"
+    for name in names:
+        assigning = re.compile(rf"\s*({keyword})?{name}=")
+        assignments = [line for line in lines if assigning.match(line)]
+        assert assignments, f'{path.name}에 {name}="값" 줄이 없다'
+        assert len(assignments) == 1, f"{path.name}에서 {name}에 값을 넣는 줄이 여럿이다"
+        match = re.fullmatch(rf'{name}="([^"$`\\]*)"', assignments[0])
+        assert match, f'{path.name}의 {name} 줄이 {name}="값" 꼴이 아니다: {assignments[0]!r}'
+        found[name] = match.group(1)
+    return found
+
+
+def test_deploy_script_constants_match_prod_env() -> None:
+    # 두 스크립트가 다른 프로젝트, 리전, 서비스, Job을 가리키면, prod_env.py가 설정한 서비스와 다른
+    # 곳에 반영하거나 반영할 곳을 찾지 못한다(E2 S2.3).
+    shell = shell_constants(DEPLOY_SCRIPT, SHARED_DEPLOY_CONSTANTS)
+    for name in SHARED_DEPLOY_CONSTANTS:
+        expected = getattr(prod_env, name, None)
+        assert isinstance(expected, str) and expected, f"scripts/prod_env.py에 {name}이 없다"
+        assert shell[name] == expected, (
+            f"{name}이 다르다: scripts/cloud-run-deploy.sh는 {shell[name]!r}, "
+            f"scripts/prod_env.py는 {expected!r}"
+        )
 
 
 # --- TC-0.7.5: actionlint -------------------------------------------------------

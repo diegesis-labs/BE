@@ -13,11 +13,15 @@ from app.core.frontend_url import check_frontend_url, uses_https
 
 
 class Settings(BaseSettings):
-    # `.env`는 작업 경로에서 찾는다. `python -m app`, alembic, compose는 모두 프로젝트 최상위에서
-    # 실행하므로 프로젝트 최상위의 `.env`가 읽힌다. 같은 이름이 있으면 환경변수가 우선한다.
+    # 읽는 파일은 작업 경로의 `.env.local` 하나다. `python -m app`과 alembic은 프로젝트 최상위에서
+    # 실행하므로 프로젝트 최상위의 `.env.local`이 읽힌다. 같은 이름이 있으면 환경변수가 우선한다.
+    # 운영의 값이 든 `.env.prod`는 읽지 않으며, 묶음으로도 넣지 않는다. 그 파일이 있는 개발자의
+    # 컴퓨터에서 로컬로 띄운 서버나 테스트가 운영의 데이터베이스에 붙으면 안 되기 때문이다(ADR-034).
     # `.env.example`에는 다른 Epic이 쓸 값도 들어 있으므로,
     # 클래스에 없는 값은 거부하지 않고 무시한다.
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env.local", env_file_encoding="utf-8", extra="ignore"
+    )
 
     port: int = 8080
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -54,7 +58,8 @@ class Settings(BaseSettings):
 @cache
 def get_settings() -> Settings:
     """설정을 처음 부를 때 읽고, 그 뒤로는 같은 인스턴스를 돌려준다."""
-    # `Settings()`라고 쓰면 pyright는 기본값이 없는 값의 인자가 빠졌다고 본다. 그 값들은 인자가
-    # 아니라 환경변수와 `.env`에서 오므로, 빈 입력을 검증하게 해서 같은 읽기 과정을 거치게 한다.
-    # model_validate도 BaseSettings의 __init__을 거쳐 환경변수와 `.env`를 읽는다.
+    # `Settings()`라고 쓰면 pyright는 기본값이 없는 값의 인자가 빠졌다고 본다. 그 값들은
+    # 인자가 아니라 환경변수와 `.env.local`에서 오므로, 빈 입력을 검증하게 해서 같은 읽기
+    # 과정을 거치게 한다. model_validate도 BaseSettings의 __init__을 거쳐 환경변수와
+    # `.env.local`을 읽는다.
     return Settings.model_validate({})

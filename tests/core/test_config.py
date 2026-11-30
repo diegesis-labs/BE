@@ -1,8 +1,8 @@
-"""설정 클래스의 테스트 (TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, 그리고 로그인 설정값).
+"""설정 클래스의 테스트 (TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, 그리고 로그인 설정값).
 
-설정 클래스는 작업 경로의 `.env`를 읽는다. 테스트는 작업 경로를 임시 폴더로 옮겨서
-그 안의 `.env`만 보이게 하고, 관련 환경변수를 지운 상태에서 확인한다.
-개발자의 실제 `.env`가 있든 없든 결과가 같아야 한다.
+설정 클래스는 작업 경로의 `.env.local`을 읽는다. 테스트는 작업 경로를 임시 폴더로 옮겨서
+그 안의 `.env.local`만 보이게 하고, 관련 환경변수를 지운 상태에서 확인한다.
+개발자의 실제 `.env.local`이 있든 없든 결과가 같아야 한다.
 """
 
 from collections.abc import Iterator
@@ -34,7 +34,8 @@ SETTING_FIELDS = {
     "login_cookie_name",
 }
 
-# DATABASE_URL 말고 기본값이 없는 값. `.env`에 이 줄들을 함께 적으면 DATABASE_URL 하나만 빠진다.
+# DATABASE_URL 말고 기본값이 없는 값. `.env.local`에 이 줄들을 함께 적으면 DATABASE_URL 하나만
+# 빠진다.
 OTHER_REQUIRED_DOTENV = (
     f"FRONTEND_URL={TEST_FRONTEND_URL}\n"
     f"GOOGLE_CLIENT_ID={TEST_GOOGLE_CLIENT_ID}\n"
@@ -56,7 +57,8 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pa
 
 
 def write_dotenv(folder: Path, content: str) -> None:
-    (folder / ".env").write_text(content, encoding="utf-8")
+    """설정 클래스가 읽는 로컬의 환경변수 파일(`.env.local`)을 쓴다."""
+    (folder / ".env.local").write_text(content, encoding="utf-8")
 
 
 def set_required_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,7 +77,7 @@ def error_locations(error: ValidationError) -> list[tuple[int | str, ...]]:
 
 
 def test_database_url_missing_everywhere_fails_validation() -> None:
-    """DATABASE_URL이 환경변수에도 .env에도 없으면 설정을 읽는 순간 검증 오류가 난다."""
+    """DATABASE_URL이 환경변수에도 .env.local에도 없으면 설정을 읽는 순간 검증 오류가 난다."""
     with pytest.raises(ValidationError) as excinfo:
         get_settings()
 
@@ -87,7 +89,7 @@ def test_database_url_missing_everywhere_fails_validation() -> None:
 def test_database_url_missing_with_other_values_in_dotenv_still_fails(
     isolated_env: Path,
 ) -> None:
-    """.env에 다른 값만 있고 DATABASE_URL이 없어도 검증 오류가 난다."""
+    """.env.local에 다른 값만 있고 DATABASE_URL이 없어도 검증 오류가 난다."""
     write_dotenv(isolated_env, "PORT=9000\nLOG_LEVEL=DEBUG\n" + OTHER_REQUIRED_DOTENV)
 
     with pytest.raises(ValidationError) as excinfo:
@@ -115,7 +117,7 @@ def test_empty_database_url_fails_validation(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_dotenv_with_values_not_in_class_is_read(isolated_env: Path) -> None:
-    """.env에 설정 클래스에 없는 값이 있어도 거부하지 않고 무시한다."""
+    """.env.local에 설정 클래스에 없는 값이 있어도 거부하지 않고 무시한다."""
     write_dotenv(
         isolated_env,
         "APP_ENV=local\n"
@@ -137,7 +139,7 @@ def test_dotenv_with_values_not_in_class_is_read(isolated_env: Path) -> None:
 
 
 def test_copy_of_env_example_is_read(isolated_env: Path) -> None:
-    """`cp .env.example .env`를 한 직후의 상태로도 설정을 읽을 수 있다."""
+    """`cp .env.example .env.local`을 한 직후의 상태로도 설정을 읽을 수 있다."""
     example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     write_dotenv(isolated_env, example)
 
@@ -158,7 +160,7 @@ def test_copy_of_env_example_is_read(isolated_env: Path) -> None:
 def test_environment_variable_wins_over_dotenv(
     isolated_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """같은 이름의 값이 환경변수와 .env에 모두 있으면 환경변수의 값을 쓴다."""
+    """같은 이름의 값이 환경변수와 .env.local에 모두 있으면 환경변수의 값을 쓴다."""
     write_dotenv(
         isolated_env,
         "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
@@ -177,7 +179,7 @@ def test_environment_variable_wins_over_dotenv(
 
 
 def test_dotenv_value_is_used_when_environment_variable_is_absent(isolated_env: Path) -> None:
-    """환경변수가 없으면 .env의 값을 쓴다."""
+    """환경변수가 없으면 .env.local의 값을 쓴다."""
     write_dotenv(
         isolated_env,
         "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
@@ -190,6 +192,67 @@ def test_dotenv_value_is_used_when_environment_variable_is_absent(isolated_env: 
     assert settings.database_url == "postgresql+asyncpg://from:dotenv@localhost:5432/diegesis"
     assert settings.port == 9000
     assert settings.log_level == "WARNING"
+
+
+# --- TC-2.1.1, TC-2.1.2: 읽는 환경변수 파일 (ADR-034) ---------------------------
+
+
+def test_settings_are_read_from_env_local(isolated_env: Path) -> None:
+    """TC-2.1.1: 작업 폴더에 `.env.local`만 있으면 설정은 그 파일의 값을 가진다."""
+    write_dotenv(
+        isolated_env,
+        "PORT=9300\n"
+        "DATABASE_URL=postgresql+asyncpg://from:env-local@localhost:5432/diegesis\n"
+        "FRONTEND_URL=http://localhost:5174\n"
+        "GOOGLE_CLIENT_ID=env-local-client-id\n"
+        "GOOGLE_CLIENT_SECRET=env-local-secret\n",
+    )
+    assert sorted(path.name for path in isolated_env.iterdir()) == [".env.local"]
+
+    settings = get_settings()
+
+    assert settings.port == 9300
+    assert settings.database_url == "postgresql+asyncpg://from:env-local@localhost:5432/diegesis"
+    assert settings.frontend_url == "http://localhost:5174"
+    assert settings.google_client_id == "env-local-client-id"
+    assert settings.google_client_secret.get_secret_value() == "env-local-secret"
+
+
+def test_dotenv_and_env_prod_are_not_read(isolated_env: Path) -> None:
+    """TC-2.1.2: `.env`와 `.env.prod`는 읽지 않는다. `.env.local`이 없으면 필수 값이 모두 빠진다.
+
+    `.env.prod`에는 운영의 값이 들어 있다. 개발자의 컴퓨터에서 로컬로 띄운 서버나 테스트가 그 값으로
+    운영의 데이터베이스에 붙으면 안 된다(ADR-034). `.env`는 바꾸기 전의 로컬 파일 이름이다.
+    두 파일의 PORT를 서로 다르게 적어, 어느 파일이 읽히더라도 결과가 달라지게 한다.
+    """
+    (isolated_env / ".env").write_text(
+        "PORT=9401\n"
+        "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
+        + OTHER_REQUIRED_DOTENV,
+        encoding="utf-8",
+    )
+    (isolated_env / ".env.prod").write_text(
+        "PORT=9402\n"
+        "DATABASE_URL=postgresql+asyncpg://from:env-prod@ep-x.neon.tech/neondb?ssl=require\n"
+        "FRONTEND_URL=https://localhost:5173\n"
+        "GOOGLE_CLIENT_ID=prod-client-id\n"
+        "GOOGLE_CLIENT_SECRET=prod-secret\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert sorted((e["loc"], e["type"]) for e in excinfo.value.errors()) == [
+        (("database_url",), "missing"),
+        (("frontend_url",), "missing"),
+        (("google_client_id",), "missing"),
+        (("google_client_secret",), "missing"),
+    ]
+    # 오류에는 설정 클래스가 받은 입력이 함께 찍힌다. 두 파일의 값이 하나도 입력에 없어야 한다.
+    message = str(excinfo.value)
+    for value in ("9401", "9402", "from:dotenv", "from:env-prod", "prod-client-id"):
+        assert value not in message
 
 
 # --- TC-0.1.4 ---------------------------------------------------------------

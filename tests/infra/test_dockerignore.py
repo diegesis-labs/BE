@@ -1,6 +1,7 @@
-"""`.dockerignore`의 테스트 (TC-0.5.2).
+"""`.dockerignore`의 테스트 (TC-0.5.2, TC-2.1.4).
 
-`.env`가 빌드 맥락에 들어가면 공개 저장소의 이미지로 나갈 수 있다(docs/DECISIONS.md의 D-37).
+`.env`, `.env.local`, `.env.prod`가 빌드 맥락에 들어가면 공개 저장소의 이미지로 나갈 수 있다
+(docs/DECISIONS.md의 D-37, docs/ADR.md의 ADR-034).
 """
 
 from fnmatch import fnmatch
@@ -48,7 +49,7 @@ def test_dockerignore_lists_env_and_env_variants() -> None:
     assert ".env.*" in patterns()
 
 
-@pytest.mark.parametrize("path", [".env", ".env.local", ".env.production"])
+@pytest.mark.parametrize("path", [".env", ".env.local", ".env.prod", ".env.production"])
 def test_env_files_are_excluded_from_build_context(path: str) -> None:
     # 뒤에 오는 `!` 패턴이 다시 넣으면 목록에 `.env`가 있어도 빌드 맥락에 들어간다.
     assert excluded(path), f"{path}가 빌드 맥락에 들어간다"

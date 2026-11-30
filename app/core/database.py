@@ -1,4 +1,4 @@
-"""데이터베이스 연결을 조립한다. 판정하는 로직은 두지 않는다.
+"""데이터베이스 연결을 조립한다. 판정은 주소가 TLS를 요구하는지 하나만 둔다(create_engine, ADR-036).
 
 이 모듈을 import하는 것만으로는 엔진을 만들거나 설정을 읽지 않는다.
 단위 테스트는 DATABASE_URL 없이 돌기 때문이다. 엔진은 서버를 조립하는 쪽이나
@@ -10,11 +10,13 @@ create_app()과 앱의 시작은 설정을 읽지 않아야 하고(tests/test_ma
 database_lifespan이 그 엔진을 닫는다.
 """
 
+import ssl
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -24,19 +26,31 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.config import get_settings
 
+# 주소의 `ssl`이 이 값이면 TLS를 요구하는 주소로 보고, 서버의 인증서와 호스트 이름을 확인한다.
+_TLS_REQUIRED = frozenset({"require", "verify-ca", "verify-full"})
+
 
 def create_engine(url: str | None = None) -> AsyncEngine:
     """비동기 엔진을 만든다. 주소를 주지 않으면 설정 클래스의 database_url을 쓴다.
 
-    통합 테스트는 컨테이너의 주소를 직접 넘긴다. 개발자의 `.env`에 든 주소에 접속하지 않기 위해서다.
+    통합 테스트는 컨테이너의 주소를 직접 넘긴다. 개발자의 `.env.local`에 든 주소에 접속하지 않기
+    위해서다.
 
     문장이 실패했을 때의 예외에 바인딩 값을 담지 않는다(hide_parameters). 그 예외는 서버 로그에
     추적과 함께 남는데, 바인딩 값에는 허용 목록 밖의 이메일과 token_hash가 들어 있기 때문이다
     (2차 리뷰 SEC-1).
+
+    주소의 `ssl`이 TLS를 요구하면(운영의 `?ssl=require`) 그 값을 주소에서 빼고, 시스템의 CA로
+    서버의 인증서와 호스트 이름을 확인하는 `SSLContext`를 asyncpg에 넘긴다. 문자열 `require`를
+    그대로 넘기면 asyncpg는 암호화만 하고 상대를 확인하지 않아, 중간자가 서버인 척할 수 있다
+    (Epic 2 1차 리뷰 SEC-1, ADR-036). 마이그레이션 Job도 이 엔진으로 접속한다.
     """
-    return create_async_engine(
-        url if url is not None else get_settings().database_url, hide_parameters=True
-    )
+    parsed = make_url(url if url is not None else get_settings().database_url)
+    connect_args: dict[str, object] = {}
+    if parsed.query.get("ssl") in _TLS_REQUIRED:
+        parsed = parsed.difference_update_query(["ssl"])
+        connect_args["ssl"] = ssl.create_default_context()
+    return create_async_engine(parsed, hide_parameters=True, connect_args=connect_args)
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

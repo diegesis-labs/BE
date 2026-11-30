@@ -5,14 +5,47 @@
 
 ## 실행 방법
 
+### 로컬 모드
+
 compose로 서버를 띄우고, 허용 목록에 계정 A를 `user`로 넣은 뒤 실행한다.
 
     uv run python scripts/login_check.py --allowed-email <허용 목록에 넣은 계정 A> \
         --denied-email <허용 목록에 없는 계정 B>
 
 `FRONTEND_URL`, `API_PORT`, `DB_PORT`는 compose와 같은 방법으로 정한다. 환경변수가 있으면 그것을,
-없으면 레포 최상위의 `.env`를, 그것도 없으면 compose의 기본값을 쓴다. 대역 서버는 서버가 쓰는 것과
-같은 `FRONTEND_URL`에 떠야 하기 때문이다(E1 T1.7.3).
+없으면 레포 최상위의 `.env.local`을, 그것도 없으면 compose의 기본값을 쓴다. compose도 서버를
+`docker compose --env-file .env.local ...`로 띄우면 같은 파일을 읽는다(ADR-034). 대역 서버는 서버가
+쓰는 것과 같은 `FRONTEND_URL`에 떠야 하기 때문이다(E1 T1.7.3).
+
+### 운영 모드
+
+`--prod`를 주면 운영의 백엔드(Cloud Run)와 데이터베이스(Neon)를 상대로 같은 점검을 한다(ADR-035).
+대역 서버는 이 컴퓨터의 `https://localhost:5173`에서 HTTPS로 받고, `/api` 요청을 운영의 백엔드로
+HTTPS로 넘긴다. 운영 모드에는 다음이 필요하다.
+
+- 값을 채운 `.env.prod`. `FRONTEND_URL`은 `https://localhost:5173`이고, 그 값과 Google 클라이언트의
+  값을 `uv run python -m scripts.prod_env`로 운영에 반영해 두었어야 한다.
+- 운영의 Google OAuth 클라이언트(Google 콘솔)에 돌아올 주소로 등록한
+  `https://localhost:5173/api/auth/google/callback`
+- mkcert로 만든 `localhost`의 인증서와 개인 키. 개인 키를 커밋하지 않도록 레포 밖의
+  `~/.diegesis-tls`에 만든다. `mkcert -install`로 이 컴퓨터와 브라우저가
+  mkcert의 CA를 믿게 한 뒤, `mkdir -p ~/.diegesis-tls`와
+  `(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)`로 `localhost+1.pem`과
+  `localhost+1-key.pem`을 만든다.
+- 운영의 허용 목록에 `user`로 넣은 계정 A와, 넣지 않은 계정 B
+
+    uv run python scripts/login_check.py --prod \
+        --backend-url https://<서비스 주소>.run.app \
+        --tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem \
+        --allowed-email <운영의 허용 목록에 넣은 계정 A> --denied-email <허용 목록에 없는 계정 B>
+
+운영 모드는 환경변수와 `.env.local`을 보지 않고, `--env-file`의 파일(기본값은 레포 최상위의
+`.env.prod`)에서 `FRONTEND_URL`, `DATABASE_URL`, `LOGIN_SESSION_TTL_HOURS`를 읽는다. 로컬의 셸에
+남은 값이 운영의 값을 덮으면 운영의 서버와 다른 주소에 대역 서버가 뜨기 때문이다. `FRONTEND_URL`은
+`https://localhost:포트`나 `https://127.0.0.1:포트`여야 하고, 백엔드의 주소는 https여야 한다. 판정은
+로컬의 표와 같되, `diegesis_session`과 로그인 시작이 심은 `diegesis_oauth_state`에 `Secure`가 붙어야
+하고, `expires_at`은 `.env.prod`의 수명(없으면 336시간)으로 본다. 점검 전 확인이 보여 주는 고치는
+방법은 compose 대신 운영의 방법(`.env.prod`와 `scripts/prod_env.py`, Neon 콘솔)이다.
 
 ## 사람이 하는 일
 
@@ -54,25 +87,36 @@ docs/backlog/epic-1/testcase.md의 "로컬 로그인 점검의 테이블 상태"
   테스트는 `tests/infra/test_login_check*.py`에 있다. 그래서 판정과 출력은 대역 서버와
   데이터베이스에서 떼어 낸 순수 함수로 두고, 점검을 진행하는 부분은 그 함수들을 부르는 얇은 층으로
   둔다.
-- 개발용 데이터베이스를 읽기 전용 트랜잭션으로만 읽는다. 개발자의 데이터를 지우거나 바꾸지 않는다.
+- 개발용 데이터베이스와 운영의 데이터베이스를 읽기 전용 트랜잭션으로만 읽는다. 개발자의 데이터와
+  운영의 데이터를 지우거나 바꾸지 않는다.
+- 데이터베이스의 주소(`DATABASE_URL`)는 출력하지 않는다. 운영의 주소에는 사용자 이름과 비밀번호가
+  들어 있으므로, 출력에는 호스트 이름만 쓰고 예외는 이름만 쓴다.
+- 운영 모드도 같은 규칙을 지킨다. Neon을 읽기 전용 트랜잭션으로만 읽고, 쿠키의 값과 운영의 자격
+  증명(`DATABASE_URL`, 대역 서버의 개인 키 파일의 내용)을 출력하지 않으며, 검사와 CI에서 실행하지
+  않는다. 브라우저를 자동화하지 않는 것, 게스트 창, 기록한 뒤 응답하는 것도 로컬 모드와 같다.
+- 운영 모드의 대역 서버와 점검 전 확인은 백엔드의 인증서와 호스트 이름을 확인하고, 확인하지 못하면
+  넘기지 않는다(대역 서버는 502, 점검 전 확인은 닿지 못함). 믿을 수 없는 서버로 브라우저의 쿠키를
+  넘기면 안 되기 때문이다. 인증서의 확인을 끄는 옵션은 두지 않는다.
 - 브라우저를 자동화하는 도구를 쓰지 않고, 사람이 연 브라우저에 연결하지도 않는다. Google은 자동화로
   조종되는 브라우저의 로그인을 막는다(ADR-031).
 - 쿠키의 값은 헤더를 읽는 자리에서 바로 SHA-256으로 바꾸고, 값 자체는 어디에도 담지 않는다. 쿠키의
   값과 `token_hash`의 값은 출력하지 않으며, `token_hash`는 쿠키 값의 SHA-256과 같은지만 출력한다.
   로그인 결과 처리의 쿼리(Google의 code와 state)도 기록하지 않는다.
 
-이 파일은 `app/`을 import하지 않는다. 점검 스크립트는 compose로 띄운 서버를 바깥에서 보는 도구다.
-서버의 코드를 끌어오면 서버를 거치지 않은 것을 확인하게 된다.
+이 파일은 `app/`을 import하지 않는다. 점검 스크립트는 compose로 띄운 서버(운영 모드에서는 Cloud
+Run의 서버)를 바깥에서 보는 도구다. 서버의 코드를 끌어오면 서버를 거치지 않은 것을 확인하게 된다.
 
 ## 프론트엔드 대역 서버
 
 `FrontendStandIn`은 프론트엔드의 개발 서버(Vite)를 흉내 낸다. `FRONTEND_URL`의 주소에서 요청을
 받아, `/api`로 시작하는 요청은 백엔드로 넘기고 그 밖의 경로에는 대역의 화면을 낸다. 화면에는 지금의
 주소와, 프론트엔드가 하는 일을 대신하는 세 버튼(Google로 로그인, 내 정보 확인, 로그아웃)이 있다.
-백엔드로 넘길 때 하는 일은 다음과 같다.
+로컬 모드에서는 HTTP로 받아 http의 백엔드로 넘기고, 운영 모드에서는 mkcert의 인증서로 HTTPS로 받아
+https의 백엔드로 넘긴다. 백엔드로 넘길 때 하는 일은 다음과 같다.
 
-- `Host`는 백엔드의 `호스트:포트`로 바꾼다. 프론트엔드의 개발 서버가 `changeOrigin: true`로 하는
-  일이다(ADR-025). 그래서 돌아올 주소를 요청의 Host로 만드는 결함이 로컬에서도 드러난다(ADR-026).
+- `Host`는 백엔드의 `호스트[:포트]`로 바꾸며, 기본 포트(http의 80, https의 443)이면 포트를 붙이지
+  않는다. 프론트엔드의 개발 서버가 `changeOrigin: true`로 하는 일이다(ADR-025). 그래서 돌아올 주소를
+  요청의 Host로 만드는 결함이 로컬에서도 드러난다(ADR-026).
 - `Origin`, `Referer`, `Cookie`를 포함한 나머지 헤더와 메서드, 경로와 쿼리, 본문은 그대로 넘긴다.
   백엔드의 출처 확인과 로그인 상태가 이 값을 본다. 연결 하나에만 해당하는 hop-by-hop 헤더만 뺀다.
 - 백엔드의 응답은 리디렉션을 따라가지 않고 상태 코드, 헤더, 본문을 그대로 돌려준다. `Set-Cookie`가
@@ -80,8 +124,16 @@ docs/backlog/epic-1/testcase.md의 "로컬 로그인 점검의 테이블 상태"
   지우는 것과 로그인 상태의 쿠키를 심는 것을 함께 보내므로, 합치거나 하나를 빠뜨리면 브라우저의
   상태가 실제 프론트엔드와 달라진다.
 
-백엔드와는 `http.client`로 통신한다. `http.client`는 리디렉션을 따라가지 않고, 응답 헤더를 받은
-그대로(같은 이름이 여러 번 와도 따로따로) 돌려준다.
+백엔드와는 `http.client`로 통신한다(https의 백엔드는 `HTTPSConnection`). `http.client`는
+리디렉션을 따라가지 않고, 응답 헤더를 받은 그대로(같은 이름이 여러 번 와도 따로따로) 돌려준다.
+
+운영 모드의 HTTPS는 다음과 같이 다룬다.
+
+- https의 백엔드로는 `ssl.create_default_context()`로 인증서와 호스트 이름을 확인하며 넘긴다.
+  확인하지 못하면 요청을 한 바이트도 보내지 않고 502와 이유를 돌려주며, 그 요청과 응답도 기록한다.
+- HTTPS로 받을 때 TLS 핸드셰이크는 연결마다의 스레드에서 한다. 연결을 받는 루프에서 하면 브라우저가
+  미리 열어 두고 아무것도 보내지 않는 연결 하나가 대역 서버 전체를 멈추기 때문이다. 핸드셰이크가
+  실패하거나 제한 시간이 지나면 그 연결만 닫는다.
 """
 
 import argparse
@@ -94,17 +146,18 @@ import itertools
 import json
 import os
 import socket
+import ssl
 import sys
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Self
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 import asyncpg
 
@@ -141,28 +194,61 @@ BACKEND_TIMEOUT_SECONDS = 30
 # 요청을 받는 스레드가 멈추라는 신호를 확인하는 간격. stop()이 이만큼 안에 돌아온다.
 SHUTDOWN_POLL_SECONDS = 0.05
 
+# HTTPS로 받는 대역 서버가 연결 하나의 TLS 핸드셰이크를 기다리는 시간의 상한. 브라우저가 미리 열어
+# 두고 쓰지 않는 연결은 이만큼 지나면 닫는다. 핸드셰이크는 연결마다의 스레드에서 하므로, 기다리는
+# 동안에도 다른 연결의 요청을 받는다.
+TLS_HANDSHAKE_TIMEOUT_SECONDS = 30
+
 
 @dataclass(frozen=True)
 class _Backend:
     url: str
+    https: bool
     host: str
     port: int
-    netloc: str
+    # 넘기는 요청의 Host. 백엔드의 `호스트[:포트]`이며, 기본 포트(http의 80, https의 443)이면
+    # 포트를 붙이지 않는다. 브라우저와 프론트엔드의 개발 서버가 Host를 적는 모양이다.
+    host_header: str
 
     @classmethod
-    def parse(cls, url: str) -> Self:
-        """`http://호스트:포트` 꼴의 주소만 받는다. 경로, 쿼리, 사용자 정보가 붙으면 거절한다."""
+    def parse(cls, url: str, *, https: bool = False) -> Self:
+        """`http://호스트:포트`(https이면 `https://호스트[:포트]`) 꼴의 주소만 받는다.
+
+        어느 스킴을 받을지는 대역 서버를 만드는 쪽이 정한다(로컬 모드는 http만, 운영 모드는
+        https만). 다른 스킴이거나 경로, 쿼리, 사용자 정보가 붙으면 거절한다.
+        """
+        scheme, default_port = ("https", 443) if https else ("http", 80)
         parts = urlsplit(url)
         if (
-            parts.scheme != "http"
+            parts.scheme != scheme
             or not parts.hostname
             or parts.username is not None
             or parts.path not in ("", "/")
             or parts.query
             or parts.fragment
         ):
-            raise ValueError(f"backend_url은 http://호스트:포트 꼴이어야 한다: {url!r}")
-        return cls(url=url, host=parts.hostname, port=parts.port or 80, netloc=parts.netloc)
+            raise ValueError(f"backend_url은 {scheme}://호스트:포트 꼴이어야 한다: {url!r}")
+        host_header = parts.netloc
+        if parts.port == default_port:
+            host_header = host_header.rsplit(":", 1)[0]
+        return cls(
+            url=url,
+            https=https,
+            host=parts.hostname,
+            port=parts.port or default_port,
+            host_header=host_header,
+        )
+
+
+def _verifying_context() -> ssl.SSLContext:
+    """백엔드에 HTTPS로 보낼 때의 기본 컨텍스트. 이 컴퓨터가 믿는 CA로 인증서를 확인하고, 주소의
+    호스트 이름이 인증서에 있는지 확인한다.
+
+    http.client에 맡기지 않고 직접 만든다. 맡기면 바꿔 끼울 수 있는
+    `ssl._create_default_https_context`를 따르기 때문이다. 확인을 끄는 길은 두지 않는다. 믿을 수
+    없는 서버로 브라우저의 쿠키를 넘기면 안 된다(ADR-035).
+    """
+    return ssl.create_default_context()
 
 
 def _dropped_headers(connection_values: list[str]) -> frozenset[str]:
@@ -369,10 +455,17 @@ class _StandInServer(ThreadingHTTPServer):
         address: tuple[str, int],
         backend: _Backend,
         observe: Callable[[Exchange], None] | None,
+        *,
+        tls: ssl.SSLContext | None,
+        backend_tls: ssl.SSLContext | None,
     ) -> None:
         super().__init__(address, _StandInHandler)
         self.backend = backend
         self.observe = observe
+        # 서버 쪽 TLS 설정. 있으면 HTTPS로, 없으면 HTTP로 받는다.
+        self.tls = tls
+        # https의 백엔드로 넘길 때 백엔드의 인증서를 확인하는 클라이언트 쪽 컨텍스트.
+        self.backend_tls = backend_tls
         # 요청을 받은 순번과 기록을 남긴 순번을 매기는 카운터. 요청은 스레드마다 따로 받는다.
         self._ticks = itertools.count(1)
         self._lock = threading.Lock()
@@ -388,6 +481,33 @@ class _StandInServer(ThreadingHTTPServer):
             return
         with self._lock:
             self.observe(make(next(self._ticks)))
+
+    def finish_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: Any
+    ) -> None:
+        """연결 하나를 처리한다. ThreadingMixIn이 연결마다의 스레드에서 부른다.
+
+        HTTPS로 받으면 TLS 핸드셰이크를 여기서 한다. 연결을 받는 루프(get_request)에서 하면,
+        브라우저가 미리 열어 두고 아무것도 보내지 않는 연결 하나가 그 루프를 붙잡아 대역 서버 전체가
+        멈춘다. 표준 라이브러리의 HTTPSServer가 그렇게 하므로 쓰지 않는다. 핸드셰이크가 실패하거나
+        제한 시간이 지나면 그 연결만 닫으며, 그 연결은 기록하지도 백엔드로 넘기지도 않는다.
+        """
+        if self.tls is None:
+            super().finish_request(request, client_address)
+            return
+        assert isinstance(request, socket.socket)
+        request.settimeout(TLS_HANDSHAKE_TIMEOUT_SECONDS)
+        try:
+            connection = self.tls.wrap_socket(request, server_side=True)
+        except OSError:
+            # 실패한 핸드셰이크의 소켓은 wrap_socket이 닫았다. ssl.SSLError도 OSError다.
+            return
+        try:
+            # 핸드셰이크 뒤에는 HTTP로 받을 때처럼 제한 시간 없이 요청을 읽는다.
+            connection.settimeout(None)
+            super().finish_request(connection, client_address)
+        finally:
+            self.shutdown_request(connection)
 
 
 class _StandInHandler(BaseHTTPRequestHandler):
@@ -453,12 +573,23 @@ class _StandInHandler(BaseHTTPRequestHandler):
             return
 
         dropped = _dropped_headers(self.headers.get_all("Connection") or [])
-        conn = http.client.HTTPConnection(
-            backend.host, backend.port, timeout=BACKEND_TIMEOUT_SECONDS
-        )
+        conn: http.client.HTTPConnection
+        if backend.https:
+            # 연결할 때 백엔드의 인증서와 호스트 이름을 확인한다. 확인하지 못하면 요청을 한 바이트도
+            # 보내지 않는다.
+            conn = http.client.HTTPSConnection(
+                backend.host,
+                backend.port,
+                timeout=BACKEND_TIMEOUT_SECONDS,
+                context=server.backend_tls,
+            )
+        else:
+            conn = http.client.HTTPConnection(
+                backend.host, backend.port, timeout=BACKEND_TIMEOUT_SECONDS
+            )
         try:
             conn.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
-            conn.putheader("Host", backend.netloc)
+            conn.putheader("Host", backend.host_header)
             for name, value in self.headers.items():
                 if name.lower() != "host" and name.lower() not in dropped:
                     conn.putheader(name, value)
@@ -467,6 +598,14 @@ class _StandInHandler(BaseHTTPRequestHandler):
             status, reason = response.status, response.reason
             headers = response.getheaders()
             content = response.read()
+        except ssl.SSLCertVerificationError as exc:
+            # 믿을 수 없는 서버로 브라우저의 쿠키를 넘기면 안 된다(ADR-035).
+            self._plain(
+                502,
+                f"백엔드({backend.url})의 인증서를 확인하지 못해 넘기지 않았다: "
+                f"{exc.verify_message}",
+            )
+            return
         except (OSError, http.client.HTTPException) as exc:
             self._plain(502, f"백엔드({backend.url})에 닿지 못했다: {type(exc).__name__}")
             return
@@ -520,6 +659,11 @@ class FrontendStandIn:
 
     `observe`를 주면 요청과 응답 하나마다 `Exchange`를 하나 넘긴다. 요청을 받는 스레드에서 부르므로,
     `observe`는 오래 걸리지 않아야 하고 다른 스레드에서 불려도 안전해야 한다.
+
+    `tls`(서버 쪽 TLS 설정)를 주면 HTTPS로, 주지 않으면 HTTP로 받는다. `backend_https`가 참이면
+    `backend_url`은 `https://호스트[:포트]`여야 하고 백엔드로 HTTPS로 넘기며, 거짓이면
+    `http://호스트:포트`여야 한다. https의 백엔드는 `backend_tls`(기본값은 `_verifying_context()`)로
+    인증서와 호스트 이름을 확인하며, 확인하지 못하면 넘기지 않고 502를 돌려준다.
     """
 
     def __init__(
@@ -529,10 +673,19 @@ class FrontendStandIn:
         listen_port: int,
         backend_url: str,
         observe: Callable[[Exchange], None] | None = None,
+        tls: ssl.SSLContext | None = None,
+        backend_https: bool = False,
+        backend_tls: ssl.SSLContext | None = None,
     ) -> None:
+        if backend_tls is not None and not backend_https:
+            raise ValueError("backend_tls는 https의 백엔드(backend_https=True)에만 쓴다.")
         self._address = (listen_host, listen_port)
-        self._backend = _Backend.parse(backend_url)
+        self._backend = _Backend.parse(backend_url, https=backend_https)
         self._observe = observe
+        self._tls = tls
+        self._backend_tls: ssl.SSLContext | None = None
+        if backend_https:
+            self._backend_tls = backend_tls if backend_tls is not None else _verifying_context()
         self._server: _StandInServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -540,7 +693,13 @@ class FrontendStandIn:
         """포트를 잡고 백그라운드 스레드에서 요청을 받기 시작한다."""
         if self._server is not None:
             raise RuntimeError("대역 서버가 이미 떠 있다.")
-        server = _StandInServer(self._address, self._backend, self._observe)
+        server = _StandInServer(
+            self._address,
+            self._backend,
+            self._observe,
+            tls=self._tls,
+            backend_tls=self._backend_tls,
+        )
         thread = threading.Thread(
             target=server.serve_forever,
             kwargs={"poll_interval": SHUTDOWN_POLL_SECONDS},
@@ -597,6 +756,11 @@ TIME_TOLERANCE = timedelta(minutes=1)
 LOGIN_WAIT_SECONDS = 300
 # 점검을 시작하기 전에 백엔드를 부를 때 기다리는 시간.
 PREFLIGHT_TIMEOUT_SECONDS = 5
+# 운영의 Cloud Run은 최소 인스턴스가 0이라, 잠든 뒤의 첫 요청은 인스턴스가 뜰 때까지 기다린다. 그
+# 시간이 위의 제한을 넘을 수 있으므로, 운영 모드의 점검 전 헬스체크는 닿지 못하면 이만큼 쉬었다가
+# 모두 이만큼 묻는다. 로컬 모드는 한 번만 묻는다.
+PROD_HEALTH_ATTEMPTS = 4
+PROD_HEALTH_RETRY_SECONDS = 3
 
 # compose.yaml의 기본값과 db 서비스의 로컬 전용 계정.
 DEFAULT_FRONTEND_URL = "http://localhost:5173"
@@ -606,15 +770,25 @@ DB_LOGIN = "diegesis:diegesis"
 DB_NAME = "diegesis"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
-# compose가 `${...}`를 채우려고 읽는 파일. compose.yaml과 같은 폴더(레포 최상위)에 있다.
-DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env"
+# 로컬의 값이 든 파일. compose에 `--env-file .env.local`로 넘겨 `${...}`를 채우는 파일이며,
+# compose.yaml과 같은 폴더(레포 최상위)에 있다(ADR-034).
+DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env.local"
+# 운영 모드가 기본으로 읽는 파일. 운영의 값의 원본이며 레포 최상위에 있다(ADR-034, ADR-035).
+PROD_DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env.prod"
+
+# 운영 모드의 고치는 방법에 쓰는 이름. 이 파일은 scripts/prod_env.py를 import하지 않으므로(그
+# 파일은 app/을 import한다) 서비스의 이름을 따로 적고, 같은 값인지는 테스트가 확인한다.
+PROD_SERVICE = "diegesis-be"
+PROD_ENV_SYNC = "uv run python -m scripts.prod_env"
+NEON_SQL_EDITOR = "Neon 콘솔의 SQL Editor"
 
 EXIT_OK = 0
 EXIT_MISMATCH = 1
 EXIT_PREFLIGHT = 3
 EXIT_ABORTED = 4
 
-COMPOSE_UP = "docker compose up --build -d --wait"
+# compose는 이름이 `.env`인 파일만 저절로 읽으므로 `.env.local`은 옵션으로 넘긴다.
+COMPOSE_UP = "docker compose --env-file .env.local up --build -d --wait"
 PSQL = "docker compose exec db psql -U diegesis -d diegesis"
 
 
@@ -623,11 +797,37 @@ PSQL = "docker compose exec db psql -U diegesis -d diegesis"
 
 @dataclass(frozen=True)
 class CheckSettings:
-    """점검이 쓰는 주소. compose와 같은 방법으로 정한다(resolve_settings)."""
+    """점검이 쓰는 값.
 
+    로컬 모드는 resolve_settings가, 운영 모드는 resolve_prod_settings가 정한다.
+    """
+
+    # 대역 서버가 받을 주소. 서버의 FRONTEND_URL과 같아야 한다.
     frontend_url: str
-    api_port: int
-    db_port: int
+    backend_url: str
+    # 운영의 주소에는 데이터베이스의 사용자 이름과 비밀번호가 들어 있으므로 repr에 넣지 않는다.
+    database_url: str = field(repr=False)
+    # 사람에게 보여 줄 데이터베이스의 이름. 로컬은 `localhost:포트`, 운영은 호스트 이름만이다.
+    database_label: str
+    # 서버의 로그인 상태의 수명(LOGIN_SESSION_TTL_HOURS). 로그인 후의 expires_at을 이것으로 본다.
+    session_ttl: timedelta
+    # 운영 모드인가. 두 쿠키의 Secure의 판정과 고치는 방법의 안내가 이것으로 갈린다.
+    prod: bool
+    # 운영 모드의 대역 서버가 HTTPS로 받을 때의 서버 쪽 TLS 설정(stand_in_tls_context). 로컬 모드는
+    # None이며 HTTP로 받는다. SSLContext는 값으로 견줄 수 없으므로 설정끼리 견줄 때 뺀다.
+    tls: ssl.SSLContext | None = field(default=None, repr=False, compare=False)
+
+    @classmethod
+    def local(cls, frontend_url: str, api_port: int, db_port: int) -> Self:
+        """compose로 띄운 서버와 데이터베이스를 보는 로컬 모드의 설정."""
+        return cls(
+            frontend_url=frontend_url,
+            backend_url=f"http://localhost:{api_port}",
+            database_url=f"postgresql://{DB_LOGIN}@localhost:{db_port}/{DB_NAME}",
+            database_label=f"localhost:{db_port}",
+            session_ttl=LOGIN_SESSION_TTL,
+            prod=False,
+        )
 
     @property
     def frontend_host(self) -> str:
@@ -638,16 +838,19 @@ class CheckSettings:
         return urlsplit(self.frontend_url).port or 80
 
     @property
-    def backend_url(self) -> str:
-        return f"http://localhost:{self.api_port}"
+    def api_port(self) -> int:
+        """백엔드의 주소의 포트."""
+        parts = urlsplit(self.backend_url)
+        return parts.port or (443 if parts.scheme == "https" else 80)
 
     @property
-    def database_url(self) -> str:
-        return f"postgresql://{DB_LOGIN}@localhost:{self.db_port}/{DB_NAME}"
+    def db_port(self) -> int:
+        """데이터베이스의 주소의 포트."""
+        return urlsplit(self.database_url).port or DEFAULT_DB_PORT
 
 
 def parse_dotenv(text: str) -> dict[str, str]:
-    """`.env`의 `이름=값` 줄을 읽는다. 빈 줄과 `#`으로 시작하는 줄은 건너뛴다.
+    """`.env.local`의 `이름=값` 줄을 읽는다. 빈 줄과 `#`으로 시작하는 줄은 건너뛴다.
 
     값을 따옴표로 감쌌으면 닫는 따옴표까지가 값이고, 그 뒤(줄 끝 주석 등)는 compose처럼 버린다.
     감싸지 않았으면 ` #` 뒤의 줄 끝 주석을 뺀다.
@@ -674,8 +877,8 @@ def parse_dotenv(text: str) -> dict[str, str]:
 def _compose_value(
     name: str, environ: Mapping[str, str], dotenv: Mapping[str, str], default: str
 ) -> str:
-    # compose는 셸의 환경변수를 `.env`보다 먼저 보고, `${이름:-기본값}`은 비어 있는 값도
-    # 기본값으로 바꾼다.
+    # compose는 셸의 환경변수를 `--env-file`로 받은 파일보다 먼저 보고, `${이름:-기본값}`은
+    # 비어 있는 값도 기본값으로 바꾼다.
     value = environ[name] if name in environ else dotenv.get(name, "")
     return value or default
 
@@ -710,17 +913,189 @@ def resolve_settings(environ: Mapping[str, str], dotenv: Mapping[str, str]) -> C
             "로컬 점검의 FRONTEND_URL은 http://localhost:포트나 http://127.0.0.1:포트 꼴이어야 "
             f"한다: {frontend_url!r}"
         )
-    return CheckSettings(
+    return CheckSettings.local(
         frontend_url=frontend_url,
         api_port=_port("API_PORT", _compose_value("API_PORT", environ, dotenv, "8080")),
         db_port=_port("DB_PORT", _compose_value("DB_PORT", environ, dotenv, "5432")),
     )
 
 
+def _prod_frontend_url(value: str) -> str:
+    """운영 점검의 FRONTEND_URL. 대역 서버가 이 컴퓨터에서 HTTPS로 받을 주소다.
+
+    서버는 이 값이 https이면 쿠키에 Secure를 붙이고(ADR-027), 상태를 바꾸는 요청의 Origin을 이 값과
+    글자 그대로 비교한다. 그래서 브라우저가 Origin을 적는 모양(소문자, 기본 포트를 적지 않음)과
+    같아야 한다.
+    """
+    form = "https://localhost:포트나 https://127.0.0.1:포트"
+    parts = urlsplit(value)
+    try:
+        port = parts.port
+    except ValueError:
+        raise ValueError(f"FRONTEND_URL의 포트를 읽지 못했다: {value!r}") from None
+    if (
+        parts.scheme != "https"
+        or parts.hostname not in LOCAL_HOSTS
+        or port is None
+        or value != f"https://{parts.hostname}:{port}"
+    ):
+        raise ValueError(f"운영 점검의 FRONTEND_URL은 {form} 꼴이어야 한다: {value!r}")
+    if not 0 < port < 65536 or port == 443:
+        # 브라우저는 Origin에 기본 포트(443)를 적지 않으므로 서버의 출처 확인과 맞지 않는다.
+        raise ValueError(
+            f"FRONTEND_URL의 포트는 443이 아닌 1부터 65535까지의 번호여야 한다: {value!r}"
+        )
+    return value
+
+
+def _prod_backend_url(value: str) -> str:
+    """운영의 백엔드 주소(Cloud Run 서비스의 주소). `https://호스트[:포트]`만 받는다."""
+    parts = urlsplit(value)
+    try:
+        _ = parts.port
+    except ValueError:
+        raise ValueError(f"--backend-url의 포트를 읽지 못했다: {value!r}") from None
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or "@" in parts.netloc
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or value.endswith(("?", "#"))
+    ):
+        raise ValueError(f"--backend-url은 https://호스트[:포트] 꼴이어야 한다: {value!r}")
+    return value
+
+
+def _database_host(value: str) -> str:
+    """운영의 DATABASE_URL의 호스트 이름. 이유에 주소의 값(사용자 이름과 비밀번호)을 담지 않는다."""
+    if not value:
+        raise ValueError("DATABASE_URL이 없거나 비어 있다.")
+    if not value.startswith(("postgresql+asyncpg://", "postgresql://")):
+        raise ValueError("DATABASE_URL은 postgresql+asyncpg://나 postgresql://로 시작해야 한다.")
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+    except ValueError:
+        parts, host = None, None
+    # 사용자 이름과 비밀번호 뒤의 @는 주소 전체에서도, 호스트 부분에서도 한 번이어야 한다.
+    # scripts/prod_env.py의 database_url_reasons와 같은 기준이다. 비밀번호에 인코딩하지 않은 /가
+    # 있으면 그 앞에서 호스트 부분이 끝나, 비밀번호의 조각이나 사용자 이름을 호스트로 읽는다.
+    # 그 값은 설정 줄과 점검 전 확인에 찍힌다(2차 리뷰 SEC-1).
+    if parts is not None and (value.count("@") != 1 or parts.netloc.count("@") != 1):
+        raise ValueError(
+            "DATABASE_URL에서 사용자 이름과 비밀번호, 호스트를 나누지 못했다(@가 한 번이어야 "
+            "한다). 비밀번호의 /, @, ?, #는 퍼센트 인코딩한다."
+        )
+    if not host:
+        raise ValueError("DATABASE_URL에서 데이터베이스의 호스트를 읽지 못했다.")
+    return host
+
+
+def _prod_database_label(value: str) -> str:
+    """운영의 DATABASE_URL의 호스트 이름. 서버의 인증서를 확인하는 TLS를 요구하는 주소만 받는다.
+
+    질의 문자열에 `ssl`이 하나만 있고 그 값이 TLS_REQUIRED 가운데 하나이며 `sslmode`가 없어야 한다.
+    그래야 connect_read_only가 인증서와 호스트 이름을 확인하며 접속한다(ADR-036). Neon이 준 원본
+    주소(`sslmode=require`)는 암호화만 하고 상대를 확인하지 않으며, `ssl`이 없거나 `prefer`이면
+    TLS를 거절하는 상대에게 평문으로 내려가 Neon 소유자의 비밀번호를 보낸다. 이 스크립트는
+    `.env.prod`를 직접 읽고 scripts/prod_env.py의 검사를 거치지 않으므로 여기서 거절한다
+    (3차 리뷰 SEC-1). 이유에 주소의 값을 담지 않는다.
+    """
+    host = _database_host(value)
+    pairs = parse_qsl(urlsplit(value).query, keep_blank_values=True)
+    ssl_values = [mode for name, mode in pairs if name == "ssl"]
+    if (
+        len(ssl_values) != 1
+        or ssl_values[0] not in TLS_REQUIRED
+        or any(name == "sslmode" for name, _ in pairs)
+    ):
+        raise ValueError(
+            "운영 점검의 DATABASE_URL은 서버의 인증서를 확인하는 TLS를 요구해야 한다. "
+            "질의 문자열에 ssl=require(또는 verify-ca, verify-full)가 하나만 있고 sslmode가 "
+            "없어야 한다. Neon이 준 연결 문자열이면 질의 문자열을 ?ssl=require로 바꾼다"
+            "(docs/CONFIGURATION.md 3.2절)."
+        )
+    return host
+
+
+def _session_ttl(value: str | None) -> timedelta:
+    """LOGIN_SESSION_TTL_HOURS. 없으면 서버의 기본값(336시간)이다."""
+    if value is None:
+        return LOGIN_SESSION_TTL
+    if not (value.isascii() and value.isdigit()) or int(value) <= 0:
+        raise ValueError(f"LOGIN_SESSION_TTL_HOURS는 양의 정수여야 한다: {value!r}")
+    return timedelta(hours=int(value))
+
+
+# 대역 서버의 인증서를 만드는 방법. 브라우저가 https://localhost의 대역 서버를 믿어야 하므로
+# mkcert로 만든다(ADR-035).
+MKCERT_FIX = (
+    "mkcert -install로 이 컴퓨터와 브라우저가 mkcert의 CA를 믿게 한 뒤, 개인 키를 커밋하지 않도록 "
+    "레포 밖의 폴더에서 인증서와 개인 키를 만든다(mkdir -p ~/.diegesis-tls, "
+    "(cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)). 그 둘을 "
+    "--tls-cert ~/.diegesis-tls/localhost+1.pem --tls-key ~/.diegesis-tls/localhost+1-key.pem으로 "
+    "준다."
+)
+
+
+def stand_in_tls_context(cert: Path, key: Path) -> ssl.SSLContext:
+    """운영 모드의 대역 서버가 HTTPS로 받을 때 쓰는 서버 쪽 TLS 설정.
+
+    파일을 읽지 못하거나 인증서와 개인 키가 짝이 아니면 고치는 방법을 담은 ValueError를 낸다.
+    이유에는 파일의 경로와 예외의 이름만 담고, 키 파일의 내용은 담지 않는다.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        context.load_cert_chain(cert, key)
+    except OSError as error:
+        # ssl.SSLError도 OSError다. 그 reason은 OpenSSL의 이유 코드(KEY_VALUES_MISMATCH 등)다.
+        reason = getattr(error, "reason", None)
+        name = type(error).__name__ + (f"({reason})" if isinstance(reason, str) else "")
+        raise ValueError(
+            f"대역 서버의 인증서(--tls-cert {cert})와 개인 키(--tls-key {key})를 읽지 못했거나 "
+            f"둘이 짝이 아니다: {name}. {MKCERT_FIX}"
+        ) from None
+    return context
+
+
+def resolve_prod_settings(dotenv: Mapping[str, str], *, backend_url: str) -> CheckSettings:
+    """운영 모드의 설정. `--env-file`의 값(dotenv)과 `--backend-url`만 본다.
+
+    환경변수는 보지 않는다. 로컬의 셸에 남은 `FRONTEND_URL`이 운영의 값을 덮으면, 운영의 서버와 다른
+    주소에 대역 서버가 뜨기 때문이다. 값이 틀리면 키의 이름과 이유를 담은 ValueError를 낸다.
+    `DATABASE_URL`의 값은 이유에 담지 않는다. `DATABASE_URL`은 서버의 인증서를 확인하는 TLS를
+    요구하는 꼴만 받는다(_prod_database_label).
+    """
+    database_url = dotenv.get("DATABASE_URL", "")
+    return CheckSettings(
+        frontend_url=_prod_frontend_url(dotenv.get("FRONTEND_URL", "")),
+        backend_url=_prod_backend_url(backend_url),
+        database_url=database_url,
+        database_label=_prod_database_label(database_url),
+        session_ttl=_session_ttl(dotenv.get("LOGIN_SESSION_TTL_HOURS")),
+        prod=True,
+    )
+
+
+@dataclass(frozen=True)
+class ProdArgs:
+    """운영 모드(`--prod`)의 값."""
+
+    env_file: Path
+    backend_url: str
+    # 대역 서버가 HTTPS로 받을 때 쓰는 인증서와 개인 키(mkcert로 만든 localhost의 것).
+    tls_cert: Path
+    tls_key: Path
+
+
 @dataclass(frozen=True)
 class Args:
     allowed_email: str
     denied_email: str
+    # 운영 모드이면 그 두 값, 로컬 모드이면 None.
+    prod: ProdArgs | None = None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -733,11 +1108,34 @@ def _parser() -> argparse.ArgumentParser:
             "스크립트는 브라우저를 열거나 조종하지 않는다. 사람이 평소의 브라우저에서 점검마다\n"
             "새 게스트 창을 열고, 터미널의 안내대로 대역 서버의 화면에서 버튼을 누르고, Google\n"
             "화면에서 계정을 고른다. 스크립트는 시점마다 세 테이블과, 대역 서버가 본 브라우저의\n"
-            "상태를 출력하고 testcase.md의 표와 대조한다."
+            "상태를 출력하고 testcase.md의 표와 대조한다.\n\n"
+            "--prod를 주면 운영 모드다(ADR-035). 운영의 백엔드(--backend-url) 앞에 대역 서버를\n"
+            "띄우고, Neon을 읽기 전용으로 읽어 같은 표로 대조하되 두 쿠키에 Secure가 붙어야 한다.\n"
+            "대역 서버는 --tls-cert와 --tls-key의 인증서로 https://localhost:5173에서 HTTPS로\n"
+            "받고, 백엔드의 인증서를 확인하며 HTTPS로 넘긴다. 확인하지 못하면 넘기지 않는다."
         ),
         epilog=(
-            "FRONTEND_URL, API_PORT, DB_PORT는 환경변수, 레포 최상위의 .env, compose의 기본값의\n"
-            "순서로 정한다.\n\n"
+            "FRONTEND_URL, API_PORT, DB_PORT는 환경변수, 레포 최상위의 .env.local, compose의\n"
+            "기본값의 순서로 정한다. compose에도 --env-file .env.local로 같은 파일을 넘긴다.\n"
+            "운영 모드는 환경변수를 보지 않고 --env-file의 파일(기본값은 레포 최상위의 .env.prod)\n"
+            "에서 FRONTEND_URL, DATABASE_URL, LOGIN_SESSION_TTL_HOURS를 읽는다.\n\n"
+            "운영 모드에 필요한 것:\n"
+            "  - 값을 채운 .env.prod(FRONTEND_URL은 https://localhost:5173). 그 값을\n"
+            f"    {PROD_ENV_SYNC}로 운영에 반영해 두었어야 한다.\n"
+            "  - Google 콘솔의 운영 OAuth 클라이언트에 돌아올 주소로 등록한\n"
+            "    https://localhost:5173/api/auth/google/callback\n"
+            "  - mkcert의 인증서. mkcert -install로 이 컴퓨터와 브라우저가 mkcert의 CA를 믿게\n"
+            "    한 뒤, 개인 키를 커밋하지 않도록 레포 밖의 폴더에 만든다.\n"
+            "      mkdir -p ~/.diegesis-tls\n"
+            "      (cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)\n"
+            "  - 운영의 허용 목록에 user로 넣은 계정 A와, 넣지 않은 계정 B\n\n"
+            "운영 모드의 실행 예:\n"
+            "  uv run python scripts/login_check.py --prod \\\n"
+            "      --backend-url https://<서비스 주소>.run.app \\\n"
+            "      --tls-cert ~/.diegesis-tls/localhost+1.pem "
+            "--tls-key ~/.diegesis-tls/localhost+1-key.pem \\\n"
+            "      --allowed-email <운영의 허용 목록에 넣은 계정 A> "
+            "--denied-email <허용 목록에 없는 계정 B>\n\n"
             "종료 코드:\n"
             "  0  스크립트가 판정하는 칸이 모든 시점에서 표와 같다. display_name이 계정 A의\n"
             "     Google 이름인지는 사람이 출력을 보고 대조한다.\n"
@@ -760,6 +1158,38 @@ def _parser() -> argparse.ArgumentParser:
         metavar="EMAIL",
         help="허용 목록에 없는 Google 계정 B의 이메일",
     )
+    parser.add_argument(
+        "--prod",
+        action="store_true",
+        help="운영 모드. 운영의 백엔드와 Neon을 상대로 점검한다(ADR-035).",
+    )
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        metavar="PATH",
+        help="운영 모드에서 읽을 파일. 기본값은 레포 최상위의 .env.prod. --prod와 함께만 쓴다.",
+    )
+    parser.add_argument(
+        "--backend-url",
+        metavar="URL",
+        help="운영의 백엔드 주소(Cloud Run 서비스의 https 주소). --prod에서 반드시 준다.",
+    )
+    parser.add_argument(
+        "--tls-cert",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "대역 서버의 인증서. 개인 키를 커밋하지 않도록 레포 밖에서 "
+            "mkdir -p ~/.diegesis-tls, (cd ~/.diegesis-tls && mkcert localhost 127.0.0.1)로 만든 "
+            "~/.diegesis-tls/localhost+1.pem. --prod에서 반드시 준다."
+        ),
+    )
+    parser.add_argument(
+        "--tls-key",
+        type=Path,
+        metavar="PATH",
+        help="대역 서버의 개인 키(localhost+1-key.pem). --prod에서 반드시 준다.",
+    )
     return parser
 
 
@@ -773,7 +1203,28 @@ def parse_args(argv: Sequence[str] | None = None) -> Args:
         parser.error("두 계정의 이메일이 비어 있으면 안 된다.")
     if allowed == denied:
         parser.error("--allowed-email과 --denied-email은 서로 다른 계정이어야 한다.")
-    return Args(allowed_email=allowed, denied_email=denied)
+    env_file: Path | None = namespace.env_file
+    backend_url: str | None = namespace.backend_url
+    tls_cert: Path | None = namespace.tls_cert
+    tls_key: Path | None = namespace.tls_key
+    if not namespace.prod:
+        if any(value is not None for value in (env_file, backend_url, tls_cert, tls_key)):
+            parser.error("--env-file, --backend-url, --tls-cert, --tls-key는 --prod와 함께만 쓴다.")
+        return Args(allowed_email=allowed, denied_email=denied)
+    if backend_url is None:
+        parser.error("--prod에는 운영의 백엔드 주소(--backend-url)가 필요하다.")
+    if tls_cert is None or tls_key is None:
+        parser.error(
+            "--prod에는 대역 서버의 인증서(--tls-cert)와 개인 키(--tls-key)가 필요하다. "
+            + MKCERT_FIX
+        )
+    prod = ProdArgs(
+        env_file=env_file or PROD_DOTENV_PATH,
+        backend_url=backend_url,
+        tls_cert=tls_cert,
+        tls_key=tls_key,
+    )
+    return Args(allowed_email=allowed, denied_email=denied, prod=prod)
 
 
 # --- 점검을 시작하기 전의 확인 ---------------------------------------------------------------
@@ -785,40 +1236,56 @@ class PreflightProblem:
     fix: str  # 고치는 방법
 
 
-def health_problems(status: int | None, *, backend_url: str) -> list[PreflightProblem]:
+def health_problems(
+    status: int | None, *, backend_url: str, prod: bool = False
+) -> list[PreflightProblem]:
     """백엔드의 `GET /api/health`가 200인지. status가 None이면 닿지 못한 것이다."""
     if status == 200:
         return []
     seen = "닿지 못함" if status is None else f"응답: {status}"
+    if prod:
+        fix = (
+            f"--backend-url이 Cloud Run 서비스 {PROD_SERVICE}의 주소인지, 그 서비스에 지금의 "
+            "코드가 반영되었는지 확인한다(docs/INFRA.md 3.7절)."
+        )
+    else:
+        fix = (
+            f"README의 '로컬에서 서버 띄우기'대로 compose로 서버를 띄운다({COMPOSE_UP}). "
+            "API_PORT를 바꿔서 띄웠다면 같은 값을 이 스크립트에도 준다(환경변수나 .env.local)."
+        )
     return [
         PreflightProblem(
-            problem=f"백엔드({backend_url})의 GET {HEALTH_PATH}가 200이 아니다({seen}).",
-            fix=(
-                f"README의 '로컬에서 서버 띄우기'대로 compose로 서버를 띄운다({COMPOSE_UP}). "
-                "API_PORT를 바꿔서 띄웠다면 같은 값을 이 스크립트에도 준다(환경변수나 .env)."
-            ),
+            problem=f"백엔드({backend_url})의 GET {HEALTH_PATH}가 200이 아니다({seen}).", fix=fix
         )
     ]
 
 
 def login_redirect_problems(
-    status: int | None, location: str | None, *, frontend_url: str
+    status: int | None, location: str | None, *, frontend_url: str, prod: bool = False
 ) -> list[PreflightProblem]:
     """`GET /api/auth/google/login`의 Location에서 redirect_uri와 client_id를 확인한다.
 
-    서버와 이 스크립트의 `FRONTEND_URL`이 다르거나, `.env`에 Google 클라이언트의 값을 넣지 않고
-    compose를 띄웠으면 Google 화면까지 가서야 실패하므로 점검을 시작하기 전에 본다. Location의
-    나머지(state, nonce, code_challenge)는 보지도 출력하지도 않는다.
+    서버와 이 스크립트의 `FRONTEND_URL`이 다르거나, `.env.local`에 Google 클라이언트의 값을 넣지
+    않고 compose를 띄웠으면 Google 화면까지 가서야 실패하므로 점검을 시작하기 전에 본다. Location의
+    나머지(state, nonce, code_challenge)는 보지도 출력하지도 않는다. 운영 모드에서는 운영의 값을
+    고치고 반영하는 방법(.env.prod와 scripts/prod_env.py)을 안내한다.
     """
     restart = f"고친 뒤에는 서버가 새 값을 받도록 compose로 다시 띄운다({COMPOSE_UP})."
+    apply = f"고친 뒤에는 {PROD_ENV_SYNC}로 운영에 반영한다."
     if status != 302 or not location:
+        if prod:
+            fix = (
+                f"Cloud Run 서비스 {PROD_SERVICE}의 로그(Google Cloud 콘솔의 Cloud Run)를 확인한다."
+            )
+        else:
+            fix = f"서버의 로그(docker compose logs api)를 확인한다. {restart}"
         return [
             PreflightProblem(
                 problem=(
                     f"백엔드의 GET {LOGIN_PATH}가 302와 Location을 돌려주지 않았다"
                     f"(응답: {status if status is not None else '닿지 못함'})."
                 ),
-                fix=f"서버의 로그(docker compose logs api)를 확인한다. {restart}",
+                fix=fix,
             )
         ]
     query = parse_qs(urlsplit(location).query, keep_blank_values=True)
@@ -827,29 +1294,42 @@ def login_redirect_problems(
     redirect_uris = query.get("redirect_uri", [])
     if redirect_uris != [expected]:
         actual = ", ".join(redirect_uris) or "(없음)"
+        if prod:
+            fix = (
+                "이 스크립트가 읽은 .env.prod와 운영의 서버가 다른 FRONTEND_URL을 쓰고 있다. "
+                f".env.prod의 FRONTEND_URL을 {frontend_url}로 고친다. {apply}"
+            )
+        else:
+            fix = (
+                "서버와 이 스크립트의 FRONTEND_URL이 다르다. 레포 최상위의 .env.local과 "
+                "환경변수의 "
+                f"FRONTEND_URL을 {frontend_url}로 맞춘다. {restart}"
+            )
         problems.append(
             PreflightProblem(
                 problem=(
                     "서버가 Google에 보내는 redirect_uri가 다르다"
                     f"(지금: {actual}, 기대한 값: {expected})."
                 ),
-                fix=(
-                    "서버와 이 스크립트의 FRONTEND_URL이 다르다. 레포 최상위의 .env와 환경변수의 "
-                    f"FRONTEND_URL을 {frontend_url}로 맞춘다. {restart}"
-                ),
+                fix=fix,
             )
         )
     client_ids = query.get("client_id", [])
     if len(client_ids) != 1 or not client_ids[0]:
-        problems.append(
-            PreflightProblem(
-                problem="서버가 Google에 보내는 client_id가 비어 있다.",
-                fix=(
-                    "레포 최상위의 .env에 GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을 넣는다"
-                    "(cp .env.example .env). compose는 이 두 값을 .env에서 서버에 넘긴다. "
-                    f"{restart}"
-                ),
+        if prod:
+            fix = (
+                ".env.prod에 GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을 넣는다. "
+                f"운영의 서버는 Secret Manager에서 이 두 값을 받는다. {apply}"
             )
+        else:
+            fix = (
+                "레포 최상위의 .env.local에 GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을 "
+                "넣는다(cp .env.example .env.local). compose는 --env-file .env.local로 받은 "
+                "이 두 값을 서버에 넘긴다. "
+                f"{restart}"
+            )
+        problems.append(
+            PreflightProblem(problem="서버가 Google에 보내는 client_id가 비어 있다.", fix=fix)
         )
     return problems
 
@@ -867,6 +1347,26 @@ def frontend_port_problems(frontend_url: str, *, in_use: bool) -> list[Preflight
             ),
         )
     ]
+
+
+def database_problem(settings: CheckSettings, error_name: str) -> PreflightProblem:
+    """점검 전의 상태를 읽으려다 데이터베이스를 읽지 못한 것. 주소는 사람에게 보일 이름만 쓴다."""
+    if settings.prod:
+        return PreflightProblem(
+            problem=f"운영의 데이터베이스({settings.database_label})를 읽지 못했다: {error_name}",
+            fix=(
+                "이 스크립트가 읽은 .env.prod의 DATABASE_URL이 Neon 프로젝트의 직접 연결 주소인지"
+                "(호스트, 데이터베이스, 사용자와 비밀번호), Neon 프로젝트가 있고 켜져 있는지 "
+                "Neon 콘솔에서 확인한다."
+            ),
+        )
+    return PreflightProblem(
+        problem=f"개발용 데이터베이스({settings.database_label})를 읽지 못했다: {error_name}",
+        fix=(
+            f"compose로 띄웠는지 확인한다({COMPOSE_UP}). DB_PORT를 바꿔서 띄웠다면 "
+            "같은 값을 이 스크립트에도 준다(환경변수나 .env.local)."
+        ),
+    )
 
 
 def port_in_use(host: str, port: int) -> bool:
@@ -944,27 +1444,83 @@ class PrecheckProblem:
     fix_sql: str  # 그것을 맞추는 SQL. README의 SQL과 같은 꼴(이메일을 lower()로 감쌈)
 
 
+class DatabaseUrlError(Exception):
+    """asyncpg가 데이터베이스의 주소를 읽지 못했다. 주소의 조각을 담지 않는다."""
+
+
 # 데이터베이스를 읽다가 날 수 있는 예외. 닿지 못함(OSError), 서버가 거부함(PostgresError), 그리고
 # asyncpg가 서버와 말을 맞추지 못함(InterfaceError, InternalClientError)이다. 마지막 경우의 예는
 # DB_PORT의 서버가 asyncpg가 지원하지 않는 인증이나 프로토콜을 쓸 때다. 뒤의 둘은 앞의 둘의 하위
-# 클래스가 아니다(2차 리뷰 COR-1).
+# 클래스가 아니다(2차 리뷰 COR-1). 주소를 읽지 못한 경우는 connect_read_only가 DatabaseUrlError로
+# 바꾼다.
 DATABASE_ERRORS: tuple[type[Exception], ...] = (
     OSError,
     asyncpg.PostgresError,
     asyncpg.InterfaceError,
     asyncpg.exceptions.InternalClientError,
+    DatabaseUrlError,
 )
+
+
+# 주소의 `ssl`이 이 값이면 TLS를 요구하는 주소로 보고, 서버의 인증서와 호스트 이름을 확인한다.
+# 앱의 엔진(app/core/database.py)과 같은 규칙이다. 이 스크립트는 app/을 import하지 않는다.
+TLS_REQUIRED = frozenset({"require", "verify-ca", "verify-full"})
+
+
+def asyncpg_target(database_url: str) -> tuple[str, ssl.SSLContext | None]:
+    """asyncpg에 넘길 주소와 TLS 설정. SQLAlchemy 형식의 주소를 asyncpg가 알아듣는 꼴로 바꾼다.
+
+    운영의 `DATABASE_URL`은 `postgresql+asyncpg://...?ssl=require` 꼴이다(ADR-034). asyncpg는
+    주소의 `ssl`을 TLS 설정이 아니라 서버 설정으로 넘기고, `sslmode=require`는 암호화만 하고 서버의
+    인증서를 확인하지 않는다. 그러면 중간자가 자기 인증서를 내밀어도 연결되고, 서버인 척 평문
+    비밀번호를 요구하면 asyncpg가 보낸다(Epic 2 1차 리뷰 SEC-1). 그래서 TLS를 요구하는 주소이면
+    `ssl`을 주소에서 빼고, 시스템의 CA로 인증서와 호스트 이름을 확인하는 `SSLContext`를 돌려준다.
+    그 밖의 `ssl` 값은 asyncpg가 TLS 설정으로 읽는 `sslmode`로 바꾼다. 질의 문자열이 없는
+    주소(로컬)는 스킴만 바꾸고 TLS 설정은 없다.
+    """
+    dsn = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    parts = urlsplit(dsn)
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if not any(name == "ssl" for name, _ in pairs):
+        return dsn, None
+    context: ssl.SSLContext | None = None
+    kept: list[tuple[str, str]] = []
+    for name, value in pairs:
+        if name == "ssl" and value in TLS_REQUIRED:
+            context = ssl.create_default_context()
+        elif name == "ssl":
+            kept.append(("sslmode", value))
+        else:
+            kept.append((name, value))
+    return urlunsplit(parts._replace(query=urlencode(kept))), context
 
 
 async def connect_read_only(database_url: str) -> asyncpg.Connection:
     """모든 트랜잭션이 읽기 전용인 연결. 이 연결로는 어떤 행도 바꿀 수 없다.
 
     주소는 asyncpg 형식(`postgresql://`)과 SQLAlchemy 형식(`postgresql+asyncpg://`)을 모두 받는다.
+    TLS를 요구하는 주소이면 서버의 인증서를 확인하며 접속한다(asyncpg_target).
+    asyncpg는 주소를 읽지 못하면 ValueError를 내며, 그 메시지에는 주소의 조각이 들어 있다.
+    비밀번호에 인코딩하지 않은 `/`가 있으면 비밀번호의 앞부분을 포트로 읽다가 그 조각을 메시지에
+    담는다. 그래서 그 예외를 이어 붙이지 않고 DatabaseUrlError로 바꾼다.
+
+    인증서 확인의 실패(`ssl.SSLCertVerificationError`)와 asyncpg의 설정 오류
+    (`ClientConfigurationError`)도 ValueError의 하위 클래스다. 이것들은 바꾸지 않고 그대로 낸다.
+    둘 다 DATABASE_ERRORS(OSError, InterfaceError)로 잡히며, 사람은 예외의 이름으로 무엇을 고칠지
+    안다(2차 리뷰 COR-1).
     """
-    dsn = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
-    return await asyncpg.connect(
-        dsn, timeout=10, server_settings={"default_transaction_read_only": "on"}
-    )
+    dsn, tls = asyncpg_target(database_url)
+    try:
+        # ssl=None(로컬)이면 asyncpg는 주소의 sslmode를, 없으면 자기 기본값을 따른다.
+        conn = await asyncpg.connect(dsn, timeout=10, ssl=tls)
+    except asyncpg.InterfaceError, OSError:
+        raise
+    except ValueError:
+        raise DatabaseUrlError("데이터베이스의 주소를 읽지 못했다") from None
+    # 읽기 전용은 접속한 뒤의 문장으로 건다. 시작 파라미터(server_settings)로 넘기면 Neon의 프록시가
+    # 그 값을 서버에 넘기지 않아, 운영에서는 쓰기가 되는 연결이 나온다.
+    await conn.execute("SET default_transaction_read_only = on")
+    return conn
 
 
 async def read_db_state(conn: asyncpg.Connection, *, emails: Sequence[str]) -> DbState:
@@ -1204,6 +1760,19 @@ class CookieMismatch:
         )
 
 
+def _cookie_expiry(cookie: SetCookie, at: datetime) -> datetime | None:
+    """그 Set-Cookie를 at에 받은 쿠키가 만료되는 시각. Max-Age가 Expires보다 앞선다(RFC 6265)."""
+    if cookie.max_age is not None:
+        return at + timedelta(seconds=cookie.max_age)
+    return cookie.expires
+
+
+def _deletes(cookie: SetCookie, at: datetime) -> bool:
+    """at에 받은 그 Set-Cookie가 쿠키를 지우는 것인가(만료 시각이 이미 지났다)."""
+    expires_at = _cookie_expiry(cookie, at)
+    return expires_at is not None and expires_at <= at
+
+
 class CookieJar:
     """백엔드가 보낸 `Set-Cookie`를 브라우저처럼 쌓아, 브라우저에 남아 있어야 할 쿠키를 센다.
 
@@ -1230,12 +1799,9 @@ class CookieJar:
         request_path = urlsplit(exchange.target).path
         for cookie in exchange.set_cookies:
             path = cookie.path or default_cookie_path(request_path)
-            if cookie.max_age is not None:
-                expires_at = exchange.at + timedelta(seconds=cookie.max_age)
-            else:
-                expires_at = cookie.expires
+            expires_at = _cookie_expiry(cookie, exchange.at)
             key = (cookie.name, path)
-            if expires_at is not None and expires_at <= exchange.at:
+            if _deletes(cookie, exchange.at):
                 removed = self._held.pop(key, None)
                 if removed is not None:
                     self._deleted[key] = removed[0].value_sha256
@@ -1306,6 +1872,9 @@ class BrowserWatch:
         self._url = ""
         # 같은 쿠키의 같은 어긋남은 요청마다 되풀이되므로, 시점마다 처음 본 것 하나만 보고한다.
         self._problems: dict[tuple[str, str], CookieMismatch] = {}
+        # 로그인 시작의 응답이 diegesis_oauth_state를 심은 Set-Cookie. 그 쿠키는 결과 처리가 곧바로
+        # 지우므로, 로그인 후의 셈에는 남지 않는다. 그래서 심을 때의 속성을 따로 둔다.
+        self._login_state_cookie: SetCookie | None = None
 
     def belongs(self, exchange: Exchange) -> bool:
         """이 점검에서 따라갈 요청인가.
@@ -1328,6 +1897,10 @@ class BrowserWatch:
         self._jar.apply(exchange)
         if exchange.recorded is not None:
             self._history.append((exchange.recorded, self._jar.copy()))
+        if (exchange.method, exchange.target) == ("GET", LOGIN_PATH):
+            for cookie in exchange.set_cookies:
+                if cookie.name == STATE_COOKIE and not _deletes(cookie, exchange.at):
+                    self._login_state_cookie = cookie
         if exchange.navigation and not _is_api(exchange.target):
             self._url = self._frontend_url + exchange.target
 
@@ -1365,6 +1938,15 @@ class BrowserWatch:
             sent=sent,
         )
 
+    @property
+    def login_state_cookie(self) -> SetCookie | None:
+        """이 점검에서 로그인 시작의 응답이 diegesis_oauth_state를 심은 Set-Cookie.
+
+        로그인 시작을 여러 번 했으면 마지막 것이다. 브라우저는 나중에 심은 쿠키로 결과 처리에 간다.
+        지우는 Set-Cookie와 다른 응답의 Set-Cookie는 보지 않는다. 보지 못했으면 None이다.
+        """
+        return self._login_state_cookie
+
     def take_problems(self) -> list[str]:
         """지난 시점 뒤로 본 쿠키의 어긋남. 돌려준 것은 비운다."""
         problems = [mismatch.text() for mismatch in self._problems.values()]
@@ -1388,6 +1970,10 @@ def _display_url(url: str) -> str:
 
 def _time(value: datetime) -> str:
     return value.isoformat(timespec="seconds")
+
+
+def _hours(value: timedelta) -> int:
+    return int(value.total_seconds() // 3600)
 
 
 def _row_text(row: AllowedRow | UserRow | SessionRow) -> str:
@@ -1477,9 +2063,24 @@ def judge_allowed_before_login(now: Snapshot, *, email: str) -> list[str]:
 
 
 def judge_allowed_after_login(
-    now: Snapshot, *, before: Snapshot, email: str, login_at: datetime, frontend_url: str
+    now: Snapshot,
+    *,
+    before: Snapshot,
+    email: str,
+    login_at: datetime,
+    frontend_url: str,
+    prod: bool = False,
+    session_ttl: timedelta = LOGIN_SESSION_TTL,
+    state_cookie: SetCookie | None = None,
 ) -> list[str]:
-    """점검 1의 로그인 후."""
+    """점검 1의 로그인 후.
+
+    prod는 운영 모드인가이고, session_ttl은 서버의 로그인 상태의 수명이다. state_cookie는 이
+    점검에서 로그인 시작의 응답이 diegesis_oauth_state를 심은 Set-Cookie다
+    (`BrowserWatch.login_state_cookie`). 운영 모드에서는 두 쿠키에 Secure가 붙어야 하고, 로컬
+    모드에서는 붙지 않아야 한다. 서버는 FRONTEND_URL이 https일 때에만 Secure를 붙이기
+    때문이다(ADR-027, ADR-035).
+    """
     mismatches = _unchanged(
         "allowed_emails", before.db.allowed_for(email), now.db.allowed_for(email), "로그인 전"
     )
@@ -1518,10 +2119,11 @@ def judge_allowed_after_login(
             mismatches.append(
                 f"login_sessions: token_hash가 {SESSION_COOKIE} 쿠키 값의 SHA-256과 다르다."
             )
-        expected = login_at + LOGIN_SESSION_TTL
+        expected = login_at + session_ttl
         if abs(session.expires_at - expected) > TIME_TOLERANCE:
+            hours = _hours(session_ttl)
             mismatches.append(
-                "login_sessions: expires_at이 로그인한 시각에 336시간을 더한 시각"
+                f"login_sessions: expires_at이 로그인한 시각에 {hours}시간을 더한 시각"
                 f"({_time(expected)})과 1분 안이어야 한다(지금: {_time(session.expires_at)})."
             )
 
@@ -1543,13 +2145,43 @@ def judge_allowed_after_login(
             mismatches.append(
                 f"브라우저: {SESSION_COOKIE} 쿠키의 Path가 /가 아니다(지금: {cookie.path})."
             )
-        if cookie.secure:
+        if prod and not cookie.secure:
+            mismatches.append(
+                f"브라우저: {SESSION_COOKIE} 쿠키에 Secure가 없다. https의 FRONTEND_URL에서는 "
+                "붙어야 한다."
+            )
+        if not prod and cookie.secure:
             mismatches.append(
                 f"브라우저: {SESSION_COOKIE} 쿠키에 Secure가 붙었다. http의 FRONTEND_URL에서는 "
                 "붙지 않아야 한다."
             )
+    mismatches += _state_cookie_secure(state_cookie, prod=prod)
     mismatches += _no_cookie(now.browser, STATE_COOKIE)
     return mismatches
+
+
+def _state_cookie_secure(cookie: SetCookie | None, *, prod: bool) -> list[str]:
+    """로그인 시작이 diegesis_oauth_state를 심은 Set-Cookie의 Secure.
+
+    그 쿠키는 결과 처리가 지우므로 로그인 후의 브라우저에는 없다. 그래서 심을 때의 속성을 본다.
+    로컬 모드에서 그 Set-Cookie를 보지 못한 경우는 보고하지 않는다. 그때 결과 처리가 실패하면 다른
+    칸(주소와 테이블)이 표와 달라진다.
+    """
+    planted = f"로그인 시작(GET {LOGIN_PATH})이 심은 {STATE_COOKIE} 쿠키"
+    if cookie is None:
+        if not prod:
+            return []
+        return [
+            f"브라우저: 로그인 시작(GET {LOGIN_PATH})의 응답에서 {STATE_COOKIE} 쿠키를 심는 "
+            "Set-Cookie를 보지 못했다. https의 FRONTEND_URL에서는 Secure를 붙여 심어야 한다."
+        ]
+    if prod and not cookie.secure:
+        return [f"브라우저: {planted}에 Secure가 없다. https의 FRONTEND_URL에서는 붙어야 한다."]
+    if not prod and cookie.secure:
+        return [
+            f"브라우저: {planted}에 Secure가 붙었다. http의 FRONTEND_URL에서는 붙지 않아야 한다."
+        ]
+    return []
 
 
 def judge_allowed_before_logout(now: Snapshot, *, after_login: Snapshot, email: str) -> list[str]:
@@ -1767,15 +2399,27 @@ class CheckAbortedError(Exception):
         self.found = tuple(found)
 
 
-def _http_get(backend_url: str, path: str) -> tuple[int, str | None] | None:
+def _http_get(
+    backend_url: str, path: str, *, context: ssl.SSLContext | None = None
+) -> tuple[int, str | None] | None:
     """백엔드에 GET을 보내 상태 코드와 Location을 돌려준다. 닿지 못하면 None.
 
-    리디렉션을 따라가지 않는다. 응답의 Set-Cookie와 본문은 읽기만 하고 버린다.
+    https의 주소에는 HTTPS로 보내며, context(기본값은 대역 서버와 같은 `_verifying_context()`)로
+    인증서와 호스트 이름을 확인한다. 확인하지 못하면 닿지 못한 것(None)으로 본다. 리디렉션을
+    따라가지 않는다. 응답의 Set-Cookie와 본문은 읽기만 하고 버린다.
     """
     parts = urlsplit(backend_url)
-    conn = http.client.HTTPConnection(
-        parts.hostname or "localhost", parts.port or 80, timeout=PREFLIGHT_TIMEOUT_SECONDS
-    )
+    host = parts.hostname or "localhost"
+    conn: http.client.HTTPConnection
+    if parts.scheme == "https":
+        conn = http.client.HTTPSConnection(
+            host,
+            parts.port or 443,
+            timeout=PREFLIGHT_TIMEOUT_SECONDS,
+            context=context if context is not None else _verifying_context(),
+        )
+    else:
+        conn = http.client.HTTPConnection(host, parts.port or 80, timeout=PREFLIGHT_TIMEOUT_SECONDS)
     try:
         conn.request("GET", path)
         response = conn.getresponse()
@@ -1787,10 +2431,28 @@ def _http_get(backend_url: str, path: str) -> tuple[int, str | None] | None:
         conn.close()
 
 
+async def _preflight_health(settings: CheckSettings) -> tuple[int, str | None] | None:
+    """점검 전의 헬스체크. 운영 모드는 닿지 못하면 쉬었다가 다시 묻는다(PROD_HEALTH_ATTEMPTS)."""
+    attempts = PROD_HEALTH_ATTEMPTS if settings.prod else 1
+    for attempt in range(1, attempts + 1):
+        health = _http_get(settings.backend_url, HEALTH_PATH)
+        if health is not None or attempt == attempts:
+            return health
+        print(
+            f"백엔드가 응답하지 않는다. 잠든 Cloud Run이 깨어나기를 기다려 다시 묻는다"
+            f"({attempt}/{attempts - 1}).",
+            flush=True,
+        )
+        await asyncio.sleep(PROD_HEALTH_RETRY_SECONDS)
+    return None
+
+
 async def preflight(settings: CheckSettings, args: Args) -> list[PreflightProblem]:
     """점검을 시작하기 전의 네 확인. 서버가 응답하지 않으면 나머지는 보지 않는다."""
-    health = _http_get(settings.backend_url, HEALTH_PATH)
-    problems = health_problems(health[0] if health else None, backend_url=settings.backend_url)
+    health = await _preflight_health(settings)
+    problems = health_problems(
+        health[0] if health else None, backend_url=settings.backend_url, prod=settings.prod
+    )
     if problems:
         return problems
 
@@ -1799,6 +2461,7 @@ async def preflight(settings: CheckSettings, args: Args) -> list[PreflightProble
         login[0] if login else None,
         login[1] if login else None,
         frontend_url=settings.frontend_url,
+        prod=settings.prod,
     )
 
     try:
@@ -1808,25 +2471,16 @@ async def preflight(settings: CheckSettings, args: Args) -> list[PreflightProble
             denied_email=args.denied_email,
         )
     except DATABASE_ERRORS as error:
-        problems.append(
-            PreflightProblem(
-                problem=(
-                    f"개발용 데이터베이스(localhost:{settings.db_port})를 읽지 못했다: "
-                    f"{type(error).__name__}"
-                ),
-                fix=(
-                    f"compose로 띄웠는지 확인한다({COMPOSE_UP}). DB_PORT를 바꿔서 띄웠다면 "
-                    "같은 값을 이 스크립트에도 준다(환경변수나 .env)."
-                ),
-            )
-        )
+        # 예외의 메시지에는 데이터베이스의 사용자 이름 같은 것이 들어 있으므로 이름만 보여 준다.
+        problems.append(database_problem(settings, type(error).__name__))
     else:
+        connect = NEON_SQL_EDITOR if settings.prod else PSQL
         problems += [
             PreflightProblem(
                 problem=item.problem,
                 fix=(
                     "아래 SQL을 실행한다. 스크립트는 실행하지 않는다. "
-                    f"접속은 {PSQL}\n{item.fix_sql}"
+                    f"접속은 {connect}\n{item.fix_sql}"
                 ),
             )
             for item in found
@@ -1968,6 +2622,9 @@ async def _check_allowed(
                 email=email,
                 login_at=callback.at,
                 frontend_url=frontend,
+                prod=settings.prod,
+                session_ttl=settings.session_ttl,
+                state_cookie=watch.login_state_cookie,
             )
             + watch.take_problems(),
         )
@@ -2076,12 +2733,28 @@ async def run_checks(settings: CheckSettings, args: Args) -> list[str]:
         with contextlib.suppress(RuntimeError):
             loop.call_soon_threadsafe(exchanges.put_nowait, exchange)
 
-    stand_in = FrontendStandIn(
-        listen_host=settings.frontend_host,
-        listen_port=settings.frontend_port,
-        backend_url=settings.backend_url,
-        observe=observe,
-    )
+    if settings.prod:
+        # 운영 모드의 대역 서버는 HTTPS로 받고, 백엔드로 HTTPS로 넘기며 그 인증서를 확인한다
+        # (ADR-035). 백엔드의 컨텍스트는 넘기지 않는다. 대역 서버의 기본값이 인증서를 확인한다.
+        if settings.tls is None:
+            raise ValueError(
+                "운영 모드의 대역 서버에는 TLS 설정(--tls-cert, --tls-key)이 필요하다."
+            )
+        stand_in = FrontendStandIn(
+            listen_host=settings.frontend_host,
+            listen_port=settings.frontend_port,
+            backend_url=settings.backend_url,
+            observe=observe,
+            tls=settings.tls,
+            backend_https=True,
+        )
+    else:
+        stand_in = FrontendStandIn(
+            listen_host=settings.frontend_host,
+            listen_port=settings.frontend_port,
+            backend_url=settings.backend_url,
+            observe=observe,
+        )
     try:
         stand_in.start()
     except OSError as error:
@@ -2097,30 +2770,47 @@ async def run_checks(settings: CheckSettings, args: Args) -> list[str]:
     except CheckAbortedError as error:
         raise CheckAbortedError(str(error), found=found) from None
     except DATABASE_ERRORS as error:
+        which = "운영의 데이터베이스" if settings.prod else "개발용 데이터베이스"
         raise CheckAbortedError(
-            f"점검 중에 개발용 데이터베이스를 읽지 못했다: {type(error).__name__}", found=found
+            f"점검 중에 {which}를 읽지 못했다: {type(error).__name__}", found=found
         ) from None
     finally:
         stand_in.stop()
     return found
 
 
+def _settings(args: Args) -> CheckSettings:
+    """모드에 맞게 설정을 정한다. 읽지 못하면 OSError나 ValueError를 낸다."""
+    if args.prod is not None:
+        # 운영 모드는 --env-file의 파일만 보고, 환경변수와 .env.local을 보지 않는다.
+        path = args.prod.env_file
+        if not path.is_file():
+            raise ValueError(f"운영의 값이 든 파일이 없다: {path}")
+        dotenv = parse_dotenv(path.read_text(encoding="utf-8"))
+        settings = resolve_prod_settings(dotenv, backend_url=args.prod.backend_url)
+        tls = stand_in_tls_context(args.prod.tls_cert, args.prod.tls_key)
+        return replace(settings, tls=tls)
+    dotenv = parse_dotenv(DOTENV_PATH.read_text(encoding="utf-8")) if DOTENV_PATH.exists() else {}
+    return resolve_settings(os.environ, dotenv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        dotenv = (
-            parse_dotenv(DOTENV_PATH.read_text(encoding="utf-8")) if DOTENV_PATH.exists() else {}
-        )
-        settings = resolve_settings(os.environ, dotenv)
+        settings = _settings(args)
     except (OSError, ValueError) as error:
         print(f"설정을 읽지 못했다: {error}", file=sys.stderr)
         return EXIT_PREFLIGHT
 
-    print(
+    # 데이터베이스는 사람에게 보일 이름만 보여 준다. 운영의 DATABASE_URL에는 사용자 이름과
+    # 비밀번호가 들어 있다.
+    line = (
         f"FRONTEND_URL={settings.frontend_url}, 백엔드={settings.backend_url}, "
-        f"데이터베이스=localhost:{settings.db_port}",
-        flush=True,
+        f"데이터베이스={settings.database_label}"
     )
+    if settings.prod:
+        line = f"운영 모드: {line}, 로그인 상태의 수명={_hours(settings.session_ttl)}시간"
+    print(line, flush=True)
     problems = asyncio.run(preflight(settings, args))
     if problems:
         print(render_preflight(problems), file=sys.stderr)
