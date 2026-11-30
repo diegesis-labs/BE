@@ -53,7 +53,8 @@ BUNDLE_INVALID_MESSAGE = "묶음이 규격에 맞지 않습니다."
 class BundleLoadResult:
     """적재의 결과(docs/API.md 4.9절의 성공 응답).
 
-    ignored_fields와 normalized_embeddings는 검증이 돌려준 그대로이며, 없으면 빈 튜플이다.
+    ignored_fields와 normalized_embeddings는 검증이 돌려준 항목을 같은 순서로 담되, 파일 이름과 필드
+    이름의 짝이 없는 서로게이트를 응답에 담을 수 있는 글자로 바꾼 값이다. 없으면 빈 튜플이다.
     """
 
     bundle_type: str  # "book"

@@ -188,14 +188,16 @@ def _extract(archive: zipfile.ZipFile, entries: _Entries, name: str) -> bytes:
         )
     try:
         with archive.open(info) as entry:
-            # 적힌 크기보다 1바이트 더 읽어 본다. 더 풀린다면 목차가 크기를 작게 적은 것이다.
+            # zipfile은 목차에 적힌 크기에서 잘라 돌려주므로, 1바이트 더 청해도 그보다 많이 풀리지
+            # 않는다. 목차가 크기를 작게 적었으면 내용이 잘려 CRC가 맞지 않으므로 BadZipFile이 난다.
             content = entry.read(info.file_size + 1)
     except Exception:
-        # zipfile은 깨진 데이터에 BadZipFile과 zlib.error를, 암호가 걸린 항목에 RuntimeError를
-        # 낸다. 압축 방식은 위에서 이미 걸렀다.
+        # zipfile은 깨진 데이터와 맞지 않는 CRC에 BadZipFile과 zlib.error를, 암호가 걸린 항목에
+        # RuntimeError를 낸다. 압축 방식은 위에서 이미 걸렀다.
         raise _UnreadableFile(
             "zip에서 꺼낼 수 없습니다. 손상되었거나 지원하지 않는 압축 방식입니다."
         ) from None
+    # 목차가 크기를 크게 적었으면 내용이 끝나 적힌 크기보다 덜 풀린다. 그 경우를 여기서 잡는다.
     if len(content) != info.file_size:
         raise _UnreadableFile(
             f"실제로 풀린 크기가 zip의 목차에 적힌 크기({info.file_size:,}바이트)와 다릅니다."
