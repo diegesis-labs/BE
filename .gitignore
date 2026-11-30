@@ -21,6 +21,8 @@ build/
 # 로컬 데이터 (음원 파일, 산출물 묶음, 팀노션 export 파일)
 var/
 docs/notion-exports
+# 예시 묶음의 견본 본문 파일과 만든 zip (README의 "예시 묶음 만들고 올리기", D-58)
+samples/
 
 # 편집기와 운영체제
 .idea/
