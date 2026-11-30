@@ -286,6 +286,18 @@ async def test_delete_check_fails_on_wrong_readme(
         await check_delete_section(clean_db, db_session_factory, markdown)
 
 
+def test_readme_sample_book_sql_deletes_from_books_then_embedding_models_only() -> None:
+    """책을 지우는 문장은 books의 행만 지운다. 딸린 테이블은 ON DELETE CASCADE로 지워진다(ADR-047).
+
+    딸린 테이블을 하나씩 지우는 문장을 더해도 결과가 같아 위의 확인으로는 드러나지 않으므로,
+    지우는 테이블과 그 순서를 따로 본다.
+    """
+    sql = "\n".join(section_sql(read_readme(), DELETE_SECTION))
+    statements = re.findall(r"\bDELETE\s+FROM\s+(\w+)", sql, flags=re.IGNORECASE)
+
+    assert statements == ["books", "embedding_models"]
+
+
 # --- 절을 찾지 못할 때 ------------------------------------------------------------------------
 
 
