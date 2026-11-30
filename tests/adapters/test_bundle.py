@@ -7,13 +7,16 @@ normal_bundle()이고, to_zip_bytes()로 zip의 바이트로 바꾼다. 각 케�
 (testcase.md 머리). reason은 글자 그대로 견주지 않는다.
 """
 
+import builtins
 import bz2
 import io
 import json
+import os
 import struct
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -790,6 +793,44 @@ def snapshot(root: Path) -> set[Path]:
     return set(root.rglob("*"))
 
 
+# 파일이나 폴더를 만드는 함수. 묶음을 읽는 동안 이 가운데 하나라도 부르면, 만든 것을 끝나기 전에
+# 지우더라도 디스크에 푼 것이다(1차 리뷰 TST-1). 끝난 뒤의 스냅숏만 보면 그런 구현이 초록이 된다.
+FILE_CREATING_FUNCTIONS: list[tuple[Any, str]] = [
+    (builtins, "open"),
+    (io, "open"),
+    (os, "open"),
+    (os, "mkdir"),
+    (os, "makedirs"),
+    (tempfile, "mkstemp"),
+    (tempfile, "mkdtemp"),
+    (tempfile, "NamedTemporaryFile"),
+    (tempfile, "TemporaryFile"),
+    (tempfile, "SpooledTemporaryFile"),
+    (tempfile, "TemporaryDirectory"),
+]
+
+
+@contextmanager
+def files_cannot_be_created(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """블록 안에서 파일이나 폴더를 만드는 함수를 부르면 실패하게 하고, 부른 함수의 이름을 남긴다.
+
+    어댑터는 예외를 받아 그 파일의 오류로 바꾸므로, 부른 이름을 따로 남겨 확인한다.
+    """
+    calls: list[str] = []
+
+    def refusing(name: str) -> Callable[..., None]:
+        def refuse(*args: Any, **kwargs: Any) -> None:
+            calls.append(name)
+            raise AssertionError(f"묶음을 읽다가 {name}을 불렀다")
+
+        return refuse
+
+    with monkeypatch.context() as patch:
+        for module, name in FILE_CREATING_FUNCTIONS:
+            patch.setattr(module, name, refusing(f"{module.__name__}.{name}"))
+        yield calls
+
+
 def test_bundle_is_read_in_memory_and_names_are_never_used_as_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -825,8 +866,10 @@ def test_bundle_is_read_in_memory_and_names_are_never_used_as_paths(
     data = to_zip_bytes(draft, extra={name: b"evil" for name in evil_names})
     before = snapshot(tmp_path)
 
-    bundle = read(data)
+    with files_cannot_be_created(monkeypatch) as file_calls:
+        bundle = read(data)
 
+    assert file_calls == []
     assert bundle.errors == []
     assert bundle == to_read_bundle(draft)
     assert extract_calls == []
@@ -852,8 +895,10 @@ def test_manifest_naming_a_path_outside_reads_it_only_as_a_key_in_the_zip(
         draft, overrides={"../outside.jsonl": b'{"from": "zip"}\n', "../missing.jsonl": None}
     )
 
-    bundle = read(data)
+    with files_cannot_be_created(monkeypatch) as file_calls:
+        bundle = read(data)
 
+    assert file_calls == []
     assert bundle.jsonl_files["../outside.jsonl"] == [JsonLine(line_no=1, value={"from": "zip"})]
     assert error_keys(bundle) == [("../missing.jsonl", None)]
 

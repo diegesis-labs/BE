@@ -972,6 +972,18 @@ def test_every_error_is_returned_without_a_cap() -> None:
     assert all("text" in error.reason for error in result.errors)
 
 
+def test_errors_beyond_a_common_cap_are_all_returned() -> None:
+    """오류가 흔한 상한(1000)을 넘어도 자르지 않는다(1차 리뷰 TST-4).
+
+    문장 1500줄에서 text를 뺀다.
+    """
+    sentences = [{"idx": idx, "is_paragraph_start": idx % 5 == 0} for idx in range(1500)]
+
+    result = validate_draft(changed(set_lines("sentences", sentences)))
+
+    assert error_keys(result) == [(SENTENCES, n) for n in range(1, 1501)]
+
+
 # --- 저장할 수 없는 글자 (1차 리뷰 COR-1) ------------------------------------------------
 
 

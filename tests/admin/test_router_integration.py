@@ -16,9 +16,11 @@ docs/backlog/epic-3/testcase.md의 TC-3.5.1 ~ TC-3.5.4, TC-3.5.7 ~ TC-3.5.10, TC
 """
 
 import asyncio
+import io
 import json
 import math
 import uuid
+import zipfile
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -368,6 +370,63 @@ def test_music_bundle_is_bundle_invalid(clean_db: str, client: TestClient) -> No
     assert set(item) == {"file", "reason"}
     assert item["file"] == "manifest.json"
     assert row_counts(clean_db) == NO_ROWS
+
+
+def test_bundle_missing_a_named_file_is_bundle_invalid_naming_that_file(
+    clean_db: str, client: TestClient
+) -> None:
+    """manifest.json은 읽었고 적힌 장면 파일이 없다. 그 파일의 오류 하나인 422다(1차 리뷰 TST-2)."""
+    token = add_admin_login(clean_db)
+
+    response = upload(
+        client, token, to_zip_bytes(normal_bundle(), overrides={"scenes.jsonl": None})
+    )
+
+    [item] = assert_bundle_invalid(response)
+    assert set(item) == {"file", "reason"}
+    assert item["file"] == "scenes.jsonl"
+    assert row_counts(clean_db) == NO_ROWS
+
+
+MIB = 1024 * 1024
+
+
+def bundle_with_total_size(total: int) -> bytes:
+    """정상 묶음에 0으로 채운 파일을 더해, zip의 목차에 적힌 푼 크기의 합이 total바이트인 zip."""
+
+    def declared_total(data: bytes) -> int:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return sum(info.file_size for info in archive.infolist())
+
+    base = declared_total(to_zip_bytes(normal_bundle()))
+    data = to_zip_bytes(normal_bundle(), extra={"padding.bin": b"\0" * (total - base)})
+    assert declared_total(data) == total
+    return data
+
+
+def test_assembled_app_reads_bundles_within_the_uncompressed_size_of_the_setting(
+    clean_db: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """create_app()이 끼운 reader가 BUNDLE_MAX_UNCOMPRESSED_SIZE_MB를 상한으로 쓴다(1차 리뷰 TST-3).
+
+    상한이 1MB인 환경에서 푼 크기의 합이 1MiB+1인 묶음은 file이 빈 문자열인 오류 하나로 거부하고,
+    1MiB인 묶음은 적재한다(API.md 4.9절, AI_CONTRACT.md 5절).
+    """
+    monkeypatch.setenv("BUNDLE_MAX_UNCOMPRESSED_SIZE_MB", "1")
+    get_settings.cache_clear()
+    token = add_admin_login(clean_db)
+
+    over = upload(client, token, bundle_with_total_size(MIB + 1))
+
+    [item] = assert_bundle_invalid(over)
+    assert set(item) == {"file", "reason"}
+    assert item["file"] == ""
+    assert row_counts(clean_db) == NO_ROWS
+
+    at_limit = upload(client, token, bundle_with_total_size(MIB))
+
+    assert at_limit.status_code == 200, at_limit.text
+    assert at_limit.json() == success(1)
 
 
 def ascii_jsonl(values: list[Any]) -> bytes:

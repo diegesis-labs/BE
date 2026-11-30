@@ -286,6 +286,75 @@ async def test_unacceptable_kind_or_version_is_the_one_manifest_error_without_re
     assert store.saved_books == []
 
 
+def read_without_scenes_file(draft: BundleDraft) -> tuple[ReadBundle, BundleError]:
+    """manifest.json은 읽었고, 적힌 장면 파일이 묶음에 없어 읽지 못한 묶음과 그 읽기 오류."""
+    error = BundleError(file=SCENES, reason="묶음의 최상위에 scenes.jsonl이(가) 없습니다.")
+    read = to_read_bundle(draft, errors=[error])
+    return dataclasses.replace(read, jsonl_files={SENTENCES: read.jsonl_files[SENTENCES]}), error
+
+
+def read_with_broken_vectors(draft: BundleDraft) -> tuple[ReadBundle, BundleError]:
+    """manifest.json은 읽었고, 벡터 파일이 Parquet로 읽히지 않는 묶음과 그 읽기 오류."""
+    error = BundleError(file=MUQ_VECTORS, reason="Parquet 파일로 읽을 수 없습니다.")
+    return without_vector_file(to_read_bundle(draft, errors=[error]), MUQ_VECTORS), error
+
+
+@pytest.mark.parametrize(
+    "make_bundle",
+    [
+        pytest.param(read_without_scenes_file, id="named-file-missing"),
+        pytest.param(read_with_broken_vectors, id="broken-parquet"),
+    ],
+)
+async def test_read_errors_alone_after_the_manifest_was_read_are_bundle_invalid(
+    make_bundle: Any,
+) -> None:
+    """manifest.json은 읽었고 읽기의 오류만 있는 묶음도 422다(1차 리뷰 TST-2).
+
+    검증은 읽지 못한 파일 때문에 따라 나오는 오류를 만들지 않으므로 검증의 오류가 없다. 그래서
+    검증의 오류만 보고 거부하는 service는 저장할 책이 없어 500이 된다(AI_CONTRACT.md 5절,
+    API.md 4.9절). 텍스트팀은 어느 파일이 빠졌는지 알 수 없게 된다.
+    """
+    bundle, read_error = make_bundle(normal_bundle())
+    store = FakeBookStore()
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), store))
+
+    assert validate(bundle).errors == ()
+    assert detail == [detail_item(read_error)]
+    assert store.saved_books == []
+
+
+async def test_more_errors_than_a_common_cap_from_reader_and_validation_are_all_reported() -> None:
+    """읽기와 검증을 거친 오류가 흔한 상한(1000)을 넘어도 모두 이 순서로 담는다(1차 리뷰 TST-4).
+
+    문장 1200줄의 is_paragraph_start가 문자열이라 검증의 오류가 1200개이고, 그 뒤의 1100줄을
+    어댑터가 읽지 못해 읽기의 오류가 1100개다. 읽지 못한 줄은 마지막 줄 뒤에 있으므로 따라 나오는
+    오류가 없다.
+    """
+    draft = normal_bundle()
+    draft.sentences.extend(
+        {"idx": idx, "is_paragraph_start": "no", "text": f"문장 {idx}"} for idx in range(10, 1210)
+    )
+    read_errors = [
+        BundleError(file=SENTENCES, reason="이 줄을 JSON으로 읽을 수 없습니다.", line_no=line_no)
+        for line_no in range(1211, 2311)
+    ]
+    bundle = to_read_bundle(draft, errors=read_errors)
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), FakeBookStore()))
+
+    validation_errors = validate(bundle).errors
+    assert [(error.file, error.line_no) for error in validation_errors] == [
+        (SENTENCES, line_no) for line_no in range(11, 1211)
+    ]
+    assert detail == [
+        *(detail_item(error) for error in read_errors),
+        *(detail_item(error) for error in validation_errors),
+    ]
+    assert len(detail) == 2300
+
+
 async def test_errors_are_not_truncated_and_keep_the_order_of_the_reader() -> None:
     errors = [BundleError(file=MANIFEST, reason=f"읽기 오류 {n:03d}") for n in range(150)]
 
