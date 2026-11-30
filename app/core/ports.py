@@ -166,11 +166,12 @@ class VectorRow:
     """벡터 파일의 한 행. 읽은 값을 검사하지 않고 그대로 담는다.
 
     id는 id 열의 값이며 문자열이 아닐 수도 있다. embedding은 embedding 열의 값이며 실수가 아닌 것이
-    섞였을 수도 있다. 값의 수, NaN, 길이를 보는 것은 검증 로직의 일이다.
+    섞였을 수도 있고, 그 행의 값이 null이면 None이다. 값의 수, NaN, 길이를 보는 것은 검증 로직의
+    일이다.
     """
 
     id: object
-    embedding: Sequence[object]
+    embedding: Sequence[object] | None
 
 
 @dataclass(frozen=True)

@@ -12,6 +12,9 @@
 - 푼 크기는 zip의 목차(central directory)에 적힌 값의 합으로 먼저 확인하고, 그 전에는 어떤 항목도
   열지 않는다. 항목을 읽을 때에도 목차에 적힌 크기보다 많이 풀지 않는다. 작게 압축된 큰 파일로
   메모리를 바닥내는 공격을 막기 위해서다(ADR-045).
+- 그래서 압축하지 않았거나(STORED) deflate로 압축한(DEFLATED) 항목만 연다. zipfile은 이 두
+  방식에서만 풀 양을 정해 두고 풀며, bzip2, LZMA, Zstandard 같은 다른 방식은 읽은 압축 덩어리를
+  끝까지 푼 뒤에 자른다. 그런 항목은 열지 않고 그 파일의 오류로 둔다.
 - reason에는 무엇을 읽지 못했는지만 적는다. 묶음의 본문(문장, 캡션)은 넣지 않는다.
 - app/ 안에서 pyarrow를 import하는 파일은 이것뿐이다(ADR-046). pandas와 numpy는 쓰지 않는다.
 """
@@ -20,6 +23,7 @@ import io
 import json
 import zipfile
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import NoReturn, Self
 
 import pyarrow as pa
@@ -36,6 +40,8 @@ JSONL_FILE_KEYS = ("sentences", "scenes")
 # 벡터 파일에서 읽는 열. 다른 열은 읽지 않는다(docs/AI_CONTRACT.md 3.4절, 4.4절).
 ID_COLUMN = "id"
 EMBEDDING_COLUMN = "embedding"
+# 목차에 적힌 크기보다 많이 풀지 않고 읽을 수 있는 압축 방식(위의 모듈 설명).
+BOUNDED_COMPRESS_TYPES = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 
 
 class _UnreadableFile(Exception):
@@ -87,7 +93,13 @@ class ZipBundleReader:
                 )
             )
         # 이름은 zip 안에서 항목을 찾는 열쇠로만 쓴다. 같은 이름이 둘이면 zipfile처럼 뒤의 것이다.
-        entries = {info.filename: info for info in infos if not info.is_dir()}
+        by_name = {info.filename: info for info in infos if not info.is_dir()}
+        entries = _Entries(
+            by_name=by_name,
+            names_in_folders=frozenset(
+                entry.rsplit("/", 1)[-1] for entry in by_name if "/" in entry
+            ),
+        )
 
         try:
             manifest = _parse_json_file(_extract(archive, entries, MANIFEST_FILE))
@@ -145,26 +157,42 @@ def _named_files(manifest: object) -> tuple[list[str], list[str]]:
 
 
 def _unique_names(values: Iterable[object]) -> list[str]:
-    """문자열인 값만 처음 나온 순서대로, 겹치지 않게 모은다. 같은 파일을 두 번 읽지 않는다."""
-    names: list[str] = []
-    for value in values:
-        if isinstance(value, str) and value not in names:
-            names.append(value)
-    return names
+    """문자열인 값만 처음 나온 순서대로, 겹치지 않게 모은다. 같은 파일을 두 번 읽지 않는다.
+
+    이름의 수에 비례하는 시간에 끝낸다. 목록에서 겹침을 찾으면 이름의 수의 제곱만큼 견주게 된다.
+    """
+    return list(dict.fromkeys(value for value in values if isinstance(value, str)))
 
 
-def _extract(archive: zipfile.ZipFile, entries: Mapping[str, zipfile.ZipInfo], name: str) -> bytes:
+@dataclass(frozen=True)
+class _Entries:
+    """zip의 항목을 이름으로 찾는 표.
+
+    by_name은 폴더 항목을 뺀 이름에서 항목으로 간다. names_in_folders는 폴더 안에 든 항목의 파일
+    이름이다. 한 번만 모아 두어, 없는 파일마다 모든 항목을 훑지 않는다.
+    """
+
+    by_name: Mapping[str, zipfile.ZipInfo]
+    names_in_folders: frozenset[str]
+
+
+def _extract(archive: zipfile.ZipFile, entries: _Entries, name: str) -> bytes:
     """zip의 최상위에서 name 항목을 메모리로 꺼낸다. 목차에 적힌 크기보다 많이 풀지 않는다."""
-    info = entries.get(name)
+    info = entries.by_name.get(name)
     if info is None:
         raise _UnreadableFile(_missing_reason(name, entries))
+    if info.compress_type not in BOUNDED_COMPRESS_TYPES:
+        # 열기 전에 거른다. 열고 읽기 시작하면 zipfile이 압축 덩어리를 끝까지 푼다.
+        raise _UnreadableFile(
+            "지원하지 않는 압축 방식입니다. 압축하지 않거나 deflate로 압축해야 합니다."
+        )
     try:
         with archive.open(info) as entry:
             # 적힌 크기보다 1바이트 더 읽어 본다. 더 풀린다면 목차가 크기를 작게 적은 것이다.
             content = entry.read(info.file_size + 1)
     except Exception:
-        # zipfile은 깨진 데이터에 BadZipFile과 zlib.error를, 암호가 걸린 항목에 RuntimeError를,
-        # 모르는 압축 방식에 NotImplementedError를 낸다.
+        # zipfile은 깨진 데이터에 BadZipFile과 zlib.error를, 암호가 걸린 항목에 RuntimeError를
+        # 낸다. 압축 방식은 위에서 이미 걸렀다.
         raise _UnreadableFile(
             "zip에서 꺼낼 수 없습니다. 손상되었거나 지원하지 않는 압축 방식입니다."
         ) from None
@@ -175,9 +203,9 @@ def _extract(archive: zipfile.ZipFile, entries: Mapping[str, zipfile.ZipInfo], n
     return content
 
 
-def _missing_reason(name: str, entries: Mapping[str, zipfile.ZipInfo]) -> str:
+def _missing_reason(name: str, entries: _Entries) -> str:
     """파일이 묶음의 최상위에 없다는 reason. 폴더 안에 같은 이름이 있으면 그것을 함께 알린다."""
-    if any(entry.rsplit("/", 1)[-1] == name for entry in entries if "/" in entry):
+    if name in entries.names_in_folders:
         return f"{name}이(가) 폴더 안에 있습니다. 파일은 zip의 최상위에 두어야 합니다."
     return f"묶음의 최상위에 {name}이(가) 없습니다."
 
@@ -239,7 +267,8 @@ def _parse_vectors(content: bytes) -> list[VectorRow]:
 
     embedding 열은 32비트 실수의 목록이든 64비트 실수의 목록이든 Python의 실수 목록이 된다. 32비트
     실수는 값이 바뀌지 않고 Python의 실수로 옮겨진다. 행마다 값의 목록이어야 벡터로 읽을 수 있으며,
-    목록 안의 값이 실수인지, 몇 개인지는 검증 로직이 본다.
+    목록 안의 값이 실수인지, 몇 개인지는 검증 로직이 본다. 값이 null인 행은 embedding이 None인
+    행으로 넘긴다. 그 벡터를 장면의 ID와 함께 오류로 올리는 것도 검증 로직의 일이다.
     """
     try:
         # 메모리의 바이트를 그대로 읽는다. 파일시스템을 거치지 않는다.
@@ -259,7 +288,7 @@ def _parse_vectors(content: bytes) -> list[VectorRow]:
 
     rows: list[VectorRow] = []
     for row_no, (row_id, embedding) in enumerate(zip(ids, embeddings, strict=True), start=1):
-        if not isinstance(embedding, list):
+        if embedding is not None and not isinstance(embedding, list):
             raise _UnreadableFile(f"embedding 열의 {row_no}번째 행이 값의 목록이 아닙니다.")
         rows.append(VectorRow(id=row_id, embedding=embedding))
     return rows

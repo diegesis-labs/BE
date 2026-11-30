@@ -8,8 +8,9 @@
   매개변수에 UploadFile이나 Form이 있으면 의존성(관문)을 풀기 전에 본문을 읽으므로, file을
   매개변수로 선언하지 않는다. 관리자 관문은 경로의 dependencies로 걸어 다른 의존성보다 먼저 풀고,
   본문은 경로 함수 안에서 Request로 읽는다. 출처 확인은 앱 전체의 미들웨어가 관문보다 먼저
-  건다(API.md 2.4절). 본문을 매개변수로 받지 않으므로 OpenAPI 문서의 요청 본문은 openapi_extra로
-  직접 적는다. 프론트엔드가 이 문서에서 타입을 만든다(API.md 1절).
+  건다(API.md 2.4절). 본문을 매개변수로 받지 않으므로 OpenAPI 문서의 요청 본문은 openapi_extra로,
+  file 필드가 없을 때의 400은 responses로 직접 적는다. 본문을 매개변수로 받았다면 FastAPI가 실었을
+  것들이다. 프론트엔드가 이 문서에서 타입을 만든다(API.md 1절).
 - 크기의 판정 기준은 file 필드에 담긴 파일의 실제 바이트 수다. Content-Length는 보지 않으므로, 그
   헤더가 없거나(chunked) 실제보다 작게 적혀 있어도 판정이 같다. 상한과 같은 크기는 받는다. 그리고
   본문은 상한에 multipart의 경계와 헤더만큼의 여유(MULTIPART_OVERHEAD_BYTES)를 더한 만큼까지만 받고,
@@ -47,7 +48,7 @@ from app.admin.schemas import BundleLoadResponse
 from app.admin.service import BundleLoadResult, BundleService
 from app.books.repository import BooksRepository, get_books_repository
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, validation_error_openapi_response
 from app.core.gate import require_admin
 from app.core.ports import BundleReader
 
@@ -142,6 +143,7 @@ _REQUEST_BODY: dict[str, Any] = {
     "/bundles",
     dependencies=[Depends(require_admin)],
     openapi_extra={"requestBody": _REQUEST_BODY},
+    responses={400: validation_error_openapi_response()},
 )
 async def load_bundle(request: Request, service: BundleServiceDependency) -> BundleLoadResponse:
     """관리자가 올린 묶음을 검증하고 적재한다. 결과는 검증과 저장을 모두 마친 뒤에 응답한다.

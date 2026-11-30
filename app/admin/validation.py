@@ -28,6 +28,9 @@ docs/API.md 4.6절의 paragraphs 모양으로 조립한다(ADR-016).
 - reason에는 어긋난 필드의 이름과 받은 값을 적는다. 문장의 본문과 캡션은 적지 않으며, 받은 값의
   문자열은 앞부분만 적는다. 벡터 파일의 오류에는 문제가 된 장면의 ID를 적는다.
 - 규격에 없는 필드는 오류가 아니다. 그 이름만 모으고 값은 결과의 책에 담지 않는다(ADR-044).
+- 저장하는 문자열에 U+0000이나 짝이 없는 서로게이트가 있으면 그 자리의 오류로 낸다. 데이터베이스가
+  저장하지 못하는 글자라서, 통과시키면 저장하다가 위치 없는 500이 되기 때문이다. 짝이 없는
+  서로게이트는 UTF-8로 나타낼 수도 없다(docs/AI_CONTRACT.md 2절).
 - 벡터의 길이는 표준 라이브러리의 math로 계산하고, 받은 값의 정밀도를 그대로 둔다. 32비트 실수로
   반올림하는 것은 저장할 때 데이터베이스의 일이다(ADR-045, ADR-046).
 """
@@ -99,6 +102,10 @@ _SCENE_FIELDS = frozenset(
 )
 _TRACK_FIELDS = frozenset({"title", "artist"})
 
+# 데이터베이스가 저장하지 못하는 글자. U+0000은 text와 JSONB에 담기지 않고, 짝이 없는 서로게이트는
+# UTF-8로 인코딩되지 않는다. JSON의 \u0000이나 \ud800 같은 이스케이프로 묶음에 들어올 수 있다.
+_UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
+
 # reason에 받은 값을 적을 때 문자열은 이 글자 수까지, 목록의 값은 이 개수까지만 적는다.
 _SHOWN_CHARS = 40
 _SHOWN_ITEMS = 5
@@ -136,12 +143,15 @@ class BookValidation:
     - normalized_embeddings는 정규화한 벡터가 있는 벡터 파일과 그 수다. 수가 0인 파일은 담지 않는다.
     - ignored_fields와 normalized_embeddings는 오류가 있어도 찾은 만큼 담는다. 오류가 있는 벡터는
       정규화한 수에 세지 않는다. 순서는 같은 입력에 언제나 같다.
+    - stopped는 종류나 버전을 받을 수 없어 1번에서 끝났는지다. 참이면 errors는 manifest.json의 오류
+      하나이고 나머지 파일은 검사하지 않았다. 그 파일의 읽기 오류도 응답하지 않는다(E3 S3.3).
     """
 
     book: BookToStore | None
     errors: tuple[BundleError, ...]
     ignored_fields: tuple[IgnoredField, ...]
     normalized_embeddings: tuple[NormalizedEmbeddings, ...]
+    stopped: bool = False
 
 
 def validate_book_bundle(
@@ -158,7 +168,7 @@ def validate_book_bundle(
     stop = _kind_or_version_error(bundle.manifest, accepted_schema_version_no)
     if stop is not None:
         return BookValidation(
-            book=None, errors=(stop,), ignored_fields=(), normalized_embeddings=()
+            book=None, errors=(stop,), ignored_fields=(), normalized_embeddings=(), stopped=True
         )
     checker = _BookChecker(bundle, registered_models)
     book = checker.check(cast("Mapping[str, object]", bundle.manifest))
@@ -463,12 +473,14 @@ class _BookChecker:
         book_id = _required_str(book, "id", "book.id", report)
         if book_id is not None:
             _check_book_id(book_id, report)
-        title = _required_str(book, "title", "book.title", report)
+        title = _required_text(book, "title", "book.title", report)
         author = book.get("author")
         if author is not None and not isinstance(author, str):
             report(_type_mismatch("book.author", "문자열 또는 null", author))
             author = None
-        language = _required_str(book, "language", "book.language", report)
+        elif author is not None:
+            author = _storable(author, "book.author", report)
+        language = _required_text(book, "language", "book.language", report)
         chapters = _required_list(book, "chapters", "book.chapters", report)
         if chapters is not None and not chapters:
             report("book.chapters가 빈 목록입니다. 챕터를 하나 이상 적어야 합니다.")
@@ -619,7 +631,7 @@ class _BookChecker:
         self._note_ignored(name, sentence, _SENTENCE_FIELDS, "")
         idx = _required_int(sentence, "idx", "idx", report)
         starts = _required(sentence, "is_paragraph_start", "is_paragraph_start", _BOOLEAN, report)
-        text = _required_str(sentence, "text", "text", report)
+        text = _required_text(sentence, "text", "text", report)
         if len(self.errors) > errors_before or not isinstance(starts, bool) or text is None:
             return idx, None
         return idx, _Sentence(starts_paragraph=starts, text=text)
@@ -646,7 +658,7 @@ class _BookChecker:
             if chapter is None:
                 continue
             chapter_no = _required_int(chapter, "chapter_no", f"{path}.chapter_no", report)
-            title = _required_str(chapter, "title", f"{path}.title", report)
+            title = _required_text(chapter, "title", f"{path}.title", report)
             first = _required_int(
                 chapter, "first_sentence_idx", f"{path}.first_sentence_idx", report
             )
@@ -753,7 +765,7 @@ class _BookChecker:
                         "mentioned_tracks.",
                     )
 
-        scene_id = _required_str(scene, "id", "id", report)
+        scene_id = _required_text(scene, "id", "id", report)
         if scene_id is not None:
             if scene_id in first_line_of:
                 report(
@@ -778,7 +790,7 @@ class _BookChecker:
             else:
                 ranges.append(_Range(start=start, end=end, line_no=line.line_no, scene_id=scene_id))
 
-        caption = _required_str(scene, "caption", "caption", report)
+        caption = _required_text(scene, "caption", "caption", report)
         valence = _optional_unit_interval(scene, "valence", report)
         arousal = _optional_unit_interval(scene, "arousal", report)
         tags = _optional_tags(scene, report)
@@ -1135,6 +1147,30 @@ def _required_str(
     return value if isinstance(value, str) else None
 
 
+def _required_text(
+    container: Mapping[str, object], key: str, path: str, report: Report
+) -> str | None:
+    """저장하는 필수 문자열. 없거나 문자열이 아니거나 저장할 수 없는 글자가 있으면 None이다."""
+    value = _required_str(container, key, path, report)
+    return None if value is None else _storable(value, path, report)
+
+
+def _storable(value: str, path: str, report: Report) -> str | None:
+    """value에 저장할 수 없는 글자가 있으면 오류를 내고 None을, 없으면 value를 돌려준다.
+
+    reason에는 받은 값 대신 그 글자의 위치와 코드 포인트를 적는다. 문장의 본문과 캡션을 reason에
+    적지 않으면서도 긴 문장에서 고칠 곳을 찾을 수 있게 하기 위해서다.
+    """
+    found = _UNSTORABLE_CHARACTER.search(value)
+    if found is None:
+        return value
+    report(
+        f"{path}의 {found.start() + 1}번째 글자(U+{ord(found.group()):04X})는 저장할 수 없습니다. "
+        "U+0000과 짝이 없는 서로게이트는 쓸 수 없습니다."
+    )
+    return None
+
+
 def _required_int(
     container: Mapping[str, object], key: str, path: str, report: Report
 ) -> int | None:
@@ -1200,7 +1236,11 @@ def _optional_tags(scene: Mapping[str, object], report: Report) -> tuple[str, ..
     if wrong:
         report(f"tags에 문자열이 아닌 값({_show_many(wrong)})이 있습니다.")
         return None
-    return tuple(cast("list[str]", items))
+    tags = cast("list[str]", items)
+    stored = [_storable(tag, f"tags.{position}", report) for position, tag in enumerate(tags)]
+    if None in stored:
+        return None
+    return tuple(tags)
 
 
 def _optional_gems(scene: Mapping[str, object], report: Report) -> tuple[str, ...] | None:
@@ -1257,13 +1297,15 @@ def _mentioned_tracks(
         track = _as_object(item, path, report)
         if track is None:
             continue
-        title = _required_str(track, "title", f"{path}.title", report)
+        title = _required_text(track, "title", f"{path}.title", report)
         if title == "":
             report(f"{path}.title이 빈 문자열입니다. 곡의 제목을 적어야 합니다.")
             title = None
         artist = track.get("artist")
         if artist is not None and not isinstance(artist, str):
             report(_type_mismatch(f"{path}.artist", "문자열 또는 null", artist))
+            continue
+        if artist is not None and _storable(artist, f"{path}.artist", report) is None:
             continue
         if title is not None:
             tracks.append(MentionedTrack(title=title, artist=artist))

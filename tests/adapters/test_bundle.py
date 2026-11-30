@@ -91,6 +91,7 @@ def test_normal_bundle_is_read_without_errors_as_put_in() -> None:
     rows = bundle.vector_files[VECTORS]
     assert [row.id for row in rows] == ["s1", "s2", "s3"]
     for row, (_, values) in zip(rows, draft.vectors[VECTORS], strict=True):
+        assert row.embedding is not None
         assert len(row.embedding) == 512
         assert all(type(value) is float for value in row.embedding)
         assert list(row.embedding) == values
@@ -158,6 +159,8 @@ def test_does_not_check_the_spec() -> None:
     assert bundle.jsonl_files[SENTENCES][1] == JsonLine(line_no=2, value=[1, 2, 3])
     rows = bundle.vector_files[VECTORS]
     assert [row.id for row in rows] == ["no-such-scene", "s1"]
+    assert rows[0].embedding is not None
+    assert rows[1].embedding is not None
     assert list(rows[0].embedding) == [0.0, 0.0]
     assert len(rows[1].embedding) == 4
 
@@ -652,6 +655,7 @@ def test_embedding_column_of_32_or_64_bit_floats_is_read_as_python_floats(
     assert bundle.errors == []
     assert bundle.vector_files == to_read_bundle(draft).vector_files
     for row in bundle.vector_files[VECTORS]:
+        assert row.embedding is not None
         assert all(type(value) is float for value in row.embedding)
 
 
@@ -669,7 +673,7 @@ def test_64_bit_values_are_returned_without_rounding_to_32_bits() -> None:
     bundle = read(to_zip_bytes(normal_bundle(), overrides={VECTORS: vector_file}))
 
     assert bundle.errors == []
-    assert [list(row.embedding) for row in bundle.vector_files[VECTORS]] == values
+    assert [row.embedding for row in bundle.vector_files[VECTORS]] == values
 
 
 def test_other_columns_of_a_vector_file_are_ignored() -> None:

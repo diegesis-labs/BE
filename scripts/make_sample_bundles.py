@@ -36,7 +36,8 @@
   겹치지 않는다. 챕터의 첫 문단은 어느 장면에도 속하지 않는다. 이후 Epic이 "장면이 없는 위치"를
   이 책으로 확인하기 위해서다.
 - 장면의 종류는 책 안의 순서대로 돌아가며 정한다. 직접 언급된 곡이 있는 장면, 평가 라벨이 있는
-  장면, 둘 다 없는 장면이다. 그래서 장면이 세 개보다 적게 나오는 책은 만들지 않는다.
+  장면, 둘 다 없는 장면이다. 그래서 장면이 세 개보다 적게 나오는 짧은 책은 묶는 문단의 수를 하나씩
+  줄여 다시 나누고, 문단 하나씩 묶어도 세 개보다 적으면 만들지 않는다.
 - 캡션, 평가 라벨, 직접 언급된 곡은 AI_CONTRACT.md의 규칙을 지키는 고정된 자리 채움이다. 캡션은
   영어 문장이며 본문을 담지 않는다.
 - 벡터는 `test-random` 모델의 512차원이다. 실제 모델의 이름(`muq-mulan`)을 쓰지 않는다. 가짜
@@ -120,7 +121,7 @@ ZIP_COMPRESS_LEVEL = 9
 ZIP_FILE_MODE = 0o100644  # 일반 파일, rw-r--r--
 ZIP_CREATE_SYSTEM_UNIX = 3
 
-# 장면 하나로 묶는 문단의 수. 챕터의 첫 문단은 장면에 넣지 않는다.
+# 장면 하나로 묶는 문단의 수. 챕터의 첫 문단은 장면에 넣지 않는다. 짧은 책은 이보다 적게 묶는다.
 SCENE_PARAGRAPHS = 3
 
 # 장면의 종류. 책 안의 장면 순서대로 돌아가며 붙인다.
@@ -308,7 +309,22 @@ class SceneRange:
 
 
 def plan_scenes(book: SourceBook) -> list[SceneRange]:
-    """챕터마다 첫 문단을 빼고 나머지 문단을 SCENE_PARAGRAPHS개씩 묶어 장면으로 한다."""
+    """챕터마다 첫 문단을 빼고 나머지 문단을 SCENE_PARAGRAPHS개씩 묶어 장면으로 한다.
+
+    그러면 장면이 KIND_COUNT개에 못 미치는 짧은 책은, 묶는 문단의 수를 하나씩 줄여 다시 나눈다.
+    장면의 세 종류를 모두 담기 위해서다. 문단 하나씩 묶어도 모자라면 그 장면들을 돌려주며, 거부하는
+    것은 부르는 쪽이다.
+    """
+    scenes: list[SceneRange] = []
+    for paragraphs_per_scene in range(SCENE_PARAGRAPHS, 0, -1):
+        scenes = _group_paragraphs(book, paragraphs_per_scene)
+        if len(scenes) >= KIND_COUNT:
+            break
+    return scenes
+
+
+def _group_paragraphs(book: SourceBook, paragraphs_per_scene: int) -> list[SceneRange]:
+    """챕터마다 첫 문단을 빼고 나머지 문단을 paragraphs_per_scene개씩 묶어 장면으로 한다."""
     scenes: list[SceneRange] = []
     idx = 0
     for chapter in book.chapters:
@@ -318,8 +334,8 @@ def plan_scenes(book: SourceBook) -> list[SceneRange]:
             idx += len(paragraph)
         # 챕터의 첫 문단은 장면이 없는 위치로 남긴다.
         rest = ranges[1:]
-        for offset in range(0, len(rest), SCENE_PARAGRAPHS):
-            group = rest[offset : offset + SCENE_PARAGRAPHS]
+        for offset in range(0, len(rest), paragraphs_per_scene):
+            group = rest[offset : offset + paragraphs_per_scene]
             scenes.append(SceneRange(start=group[0][0], end=group[-1][1]))
     return scenes
 
@@ -524,8 +540,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if len(scenes) < KIND_COUNT:
             problems.append(
                 f"{book.id}: 장면을 {KIND_COUNT}개 이상 나눌 만큼 문단이 없다. 챕터마다 첫 "
-                f"문단을 빼고 문단 {SCENE_PARAGRAPHS}개씩을 장면 하나로 묶는데, 장면이 "
-                f"{len(scenes)}개뿐이다."
+                f"문단을 빼고 문단 하나씩을 장면 하나로 묶어도 장면이 {len(scenes)}개뿐이다."
             )
         plans.append((book, scenes))
     if problems:

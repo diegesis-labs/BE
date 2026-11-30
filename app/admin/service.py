@@ -4,7 +4,9 @@
    오류만으로 BUNDLE_INVALID를 올린다. 검증하지 않고 저장소도 부르지 않는다.
 2. 등록된 임베딩 모델을 저장소에서 읽는다. 적재할 때마다 읽고 담아 두지 않는다(ADR-043).
 3. 읽은 묶음을 검증한다(validate_book_bundle). 읽기의 오류가 있어도 읽은 부분은 검증한다. 한 번
-   올려서 고칠 곳을 모두 알 수 있어야 하기 때문이다(ADR-044).
+   올려서 고칠 곳을 모두 알 수 있어야 하기 때문이다(ADR-044). 다만 검증이 종류나 버전을 받을 수 없어
+   멈췄으면 그 오류 하나로 BUNDLE_INVALID를 올린다. 나머지 파일은 검사하지 않는 파일이므로 그 읽기
+   오류도 응답하지 않는다(E3 S3.3, docs/API.md 4.9절).
 4. 읽기의 오류와 검증의 오류를 이 순서로 합친다. 하나라도 있으면 BUNDLE_INVALID를 올리고 저장하지
    않는다. 묶음의 일부만 저장하는 경로는 없다(ADR-019). 오류의 수는 자르지 않는다.
 5. 오류가 없으면 저장소에 새 버전으로 저장하고 결과를 돌려준다.
@@ -21,6 +23,9 @@
   되돌려진다. 커밋하지 않는다. 트랜잭션의 경계는 요청의 데이터베이스 세션이 정한다.
 - 로그에는 책의 ID, 버전 번호, 수만 남긴다. 문장의 본문, 캡션, 오류의 reason은 남기지 않는다.
   reason에는 묶음의 값이 들어 있을 수 있다.
+- 응답에 담는 파일 이름, 필드 이름, reason은 UTF-8로 나타낼 수 있게 바꾼다. manifest.json의 이름과
+  JSONL의 키에는 JSON의 이스케이프로 짝이 없는 서로게이트가 들어올 수 있으며, 그대로 담으면 응답을
+  만들지 못해 500이 된다. 그 글자는 \\ud800 같은 글자로 적는다.
 """
 
 import asyncio
@@ -83,6 +88,8 @@ class BundleService:
             registered_models=registered_models,
             accepted_schema_version_no=self._book_schema_version_no,
         )
+        if validation.stopped:
+            raise _rejected(read_errors=(), validation_errors=validation.errors)
         if bundle.errors or validation.errors:
             raise _rejected(read_errors=bundle.errors, validation_errors=validation.errors)
         book = validation.book
@@ -104,8 +111,14 @@ class BundleService:
             bundle_type=BOOK_BUNDLE_TYPE,
             book_id=book.id,
             version_no=version_no,
-            ignored_fields=validation.ignored_fields,
-            normalized_embeddings=validation.normalized_embeddings,
+            ignored_fields=tuple(
+                IgnoredField(file=_displayable(item.file), field=_displayable(item.field))
+                for item in validation.ignored_fields
+            ),
+            normalized_embeddings=tuple(
+                NormalizedEmbeddings(file=_displayable(item.file), count=item.count)
+                for item in validation.normalized_embeddings
+            ),
         )
 
 
@@ -130,7 +143,15 @@ def _rejected(
 
 def _detail_item(error: BundleError) -> dict[str, object]:
     """docs/API.md 4.9절의 오류 항목. line_no는 있을 때만 넣고 null을 넣지 않는다."""
-    item: dict[str, object] = {"file": error.file, "reason": error.reason}
+    item: dict[str, object] = {
+        "file": _displayable(error.file),
+        "reason": _displayable(error.reason),
+    }
     if error.line_no is not None:
         item["line_no"] = error.line_no
     return item
+
+
+def _displayable(text: str) -> str:
+    """응답에 담을 수 있는 글자. 짝이 없는 서로게이트만 \\ud800 같은 글자로 바꾸고 나머지는 둔다."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")

@@ -99,12 +99,28 @@ def register_error_handlers(app: FastAPI) -> None:
     app.openapi = _openapi_with_error_format(app.openapi)
 
 
+def validation_error_openapi_response() -> dict[str, Any]:
+    """OpenAPI 문서에 싣는 검증 실패(400)의 응답. 실제 응답과 같은 공통 에러 형식이다.
+
+    FastAPI가 검증하지 않는 본문을 경로 함수에서 직접 읽고 RequestValidationError를 던지는 경로는,
+    이것을 그 경로의 responses에 400으로 싣는다. 스키마는 아래의 문서 고치기가 components에 넣는다.
+    """
+    return {
+        "description": _VALIDATION_ERROR_MESSAGE,
+        "content": {
+            "application/json": {"schema": {"$ref": _SCHEMA_REF + _VALIDATION_ERROR_SCHEMA}}
+        },
+    }
+
+
 def _openapi_with_error_format(
     generate: Callable[[], dict[str, Any]],
 ) -> Callable[[], dict[str, Any]]:
     """FastAPI가 만든 OpenAPI 문서에서 검증 실패의 422를 공통 에러 형식의 400으로 바꾼다.
 
-    FastAPI는 문서를 한 번 만들어 두고 같은 객체를 돌려주므로, 여러 번 고쳐도 결과가 같게 쓴다.
+    그 400이 가리키는 스키마는, 바꾼 경로나 400을 직접 실은 경로가 하나라도 있으면 components에
+    넣는다. FastAPI는 문서를 한 번 만들어 두고 같은 객체를 돌려주므로, 여러 번 고쳐도 결과가 같게
+    쓴다.
     """
 
     def openapi() -> dict[str, Any]:
@@ -113,21 +129,11 @@ def _openapi_with_error_format(
         for operations in document.get("paths", {}).values():
             for operation in operations.values():
                 responses = operation.get("responses", {})
-                if "422" not in responses:
-                    continue
-                del responses["422"]
-                responses.setdefault(
-                    "400",
-                    {
-                        "description": _VALIDATION_ERROR_MESSAGE,
-                        "content": {
-                            "application/json": {
-                                "schema": {"$ref": _SCHEMA_REF + _VALIDATION_ERROR_SCHEMA}
-                            }
-                        },
-                    },
-                )
-                replaced = True
+                if "422" in responses:
+                    del responses["422"]
+                    responses.setdefault("400", validation_error_openapi_response())
+                if _is_validation_error_response(responses.get("400")):
+                    replaced = True
         if replaced:
             schemas = document.setdefault("components", {}).setdefault("schemas", {})
             for name in _FASTAPI_VALIDATION_SCHEMAS:
@@ -136,6 +142,14 @@ def _openapi_with_error_format(
         return document
 
     return openapi
+
+
+def _is_validation_error_response(response: object) -> bool:
+    if not isinstance(response, dict):
+        return False
+    content = cast(dict[str, Any], response).get("content", {})
+    schema = content.get("application/json", {}).get("schema", {})
+    return schema.get("$ref") == _SCHEMA_REF + _VALIDATION_ERROR_SCHEMA
 
 
 def error_response(
