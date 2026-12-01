@@ -52,6 +52,7 @@ from tests.support.auth_fakes import (
     StoreWrite,
     fake_authorization_url,
 )
+from tests.support.openapi import conforms_to_documented_error
 from tests.support.settings import (
     TEST_FRONTEND_URL,
     TEST_GOOGLE_CLIENT_ID,
@@ -869,6 +870,36 @@ def test_me_returns_the_user_and_role_from_allowlist(
         "role": "admin",
     }
     assert store.writes == []
+
+
+@pytest.mark.parametrize(("case", "status"), [("no-cookie", 401), ("not-allowed", 403)])
+def test_me_error_responses_match_the_documented_schema(
+    client: TestClient, store: FakeAuthStore, case: str, status: int
+) -> None:
+    """TC-3.5.14. 관문이 실제로 낸 오류의 본문이 문서가 그 상태에 적은 스키마에 맞는다(ADR-052)."""
+    document = client.get("/api/openapi.json").json()
+    cookie: dict[str, str] = {}
+    if case == "not-allowed":
+        user = store.put_user("outsider@example.com", "sub-outsider")
+        store.put_login_session(security.hash_token(OLD_SESSION_TOKEN), user.id, far_future())
+        cookie = {"Cookie": f"{SESSION_COOKIE}={OLD_SESSION_TOKEN}"}
+
+    client.cookies.clear()
+    response = client.get(ME_PATH, headers=cookie)
+
+    assert response.status_code == status, response.text
+    assert conforms_to_documented_error(document, "GET", ME_PATH, status, response.json()) == []
+
+
+def test_logout_from_another_origin_matches_the_documented_schema(client: TestClient) -> None:
+    """TC-3.5.14. 출처 확인이 낸 403의 본문이 로그아웃의 문서가 적은 스키마에 맞는다(ADR-052)."""
+    document = client.get("/api/openapi.json").json()
+
+    response = client.post(LOGOUT_PATH, headers={"Origin": "https://evil.example"})
+
+    assert response.status_code == 403, response.text
+    body = response.json()
+    assert conforms_to_documented_error(document, "POST", LOGOUT_PATH, 403, body) == []
 
 
 # --- TC-1.5.3: OpenAPI 문서 -----------------------------------------------------

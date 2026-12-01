@@ -34,7 +34,7 @@ from app.books.repository import get_books_repository
 from app.core import security
 from app.core.config import get_settings
 from app.core.gate import get_login_lookup
-from app.core.ports import BundleError
+from app.core.ports import BundleError, ReadBundle
 from app.main import create_app
 from tests.support.auth_fakes import FakeAuthStore
 from tests.support.bundles import (
@@ -45,6 +45,7 @@ from tests.support.bundles import (
     to_zip_bytes,
     vector_file_name,
 )
+from tests.support.openapi import conforms_to_documented_error
 from tests.support.settings import TEST_FRONTEND_URL
 
 pytestmark = pytest.mark.usefixtures("app_env")
@@ -551,6 +552,79 @@ def test_openapi_documents_the_missing_file_as_400_in_error_format(client: TestC
     )
     assert set(error["properties"]) == set(actual) == {"code", "message", "detail"}
     assert error["properties"]["code"]["const"] == actual["code"] == "VALIDATION_ERROR"
+
+
+def test_openapi_documents_bundle_invalid_with_the_shape_of_its_detail(client: TestClient) -> None:
+    """TC-3.5.14. 관리자 화면이 오류 목록의 타입을 문서에서 만든다(1차 리뷰 ARC-2, ADR-052).
+
+    detail의 항목은 file과 reason이 필수이고, line_no는 JSONL의 줄에서 난 오류에만 있는 정수다.
+    """
+    document = client.get(OPENAPI_PATH).json()
+
+    operation = document["paths"][BUNDLES_PATH]["post"]
+    error = resolve(
+        document, operation["responses"]["422"]["content"]["application/json"]["schema"]
+    )
+    assert error["properties"]["code"]["const"] == "BUNDLE_INVALID"
+    assert set(error["required"]) == {"code", "message", "detail"}
+    detail = error["properties"]["detail"]
+    assert detail["type"] == "array"
+    item = resolve(document, detail["items"])
+    assert set(item["properties"]) == {"file", "line_no", "reason"}
+    assert set(item["required"]) == {"file", "reason"}
+    assert item["properties"]["line_no"]["type"] == "integer"
+
+
+def bundle_with_two_errors() -> ReadBundle:
+    """오류가 둘인 묶음. manifest.json의 오류에는 line_no가 없고 scenes.jsonl의 오류에는 있다."""
+    draft = normal_bundle()
+    draft.manifest["book"]["id"] = "Sample"
+    draft.scenes[0]["gems"] = ["fear"]
+    return to_read_bundle(draft)
+
+
+@pytest.mark.parametrize(
+    ("case", "status"),
+    [
+        ("no-cookie", 401),
+        ("user", 403),
+        ("other-origin", 403),
+        ("too-large", 413),
+        ("bundle-invalid", 422),
+        ("save-fails", 500),
+    ],
+)
+def test_actual_error_responses_match_the_documented_schema(
+    app: FastAPI,
+    reader: FakeBundleReader,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    status: int,
+) -> None:
+    """TC-3.5.14. 경로가 실제로 낸 오류의 본문이 문서가 그 상태에 적은 스키마에 맞는다."""
+    if case == "save-fails":
+        failing = FakeBookStore(save_error=RuntimeError("저장 중에 끊겼다"))
+        app.dependency_overrides[get_books_repository] = lambda: failing
+    with TestClient(app, raise_server_exceptions=False) as client:
+        document = client.get(OPENAPI_PATH).json()
+        set_max_size_mb(monkeypatch, 1)
+        if case == "bundle-invalid":
+            reader.result = bundle_with_two_errors()
+        data = ONE_MIB_PLUS_ONE if case == "too-large" else b"zip"
+        token = {"no-cookie": None, "user": USER_TOKEN}.get(case, ADMIN_TOKEN)
+        origin = "https://evil.example" if case == "other-origin" else TEST_FRONTEND_URL
+        response = client.post(
+            BUNDLES_PATH,
+            files={"file": ("sample-novel.zip", data, "application/zip")},
+            headers={**headers(token), "Origin": origin},
+        )
+
+    assert response.status_code == status, response.text
+    body = response.json()
+    if case == "bundle-invalid":
+        # line_no가 있는 항목과 없는 항목을 둘 다 대조한다.
+        assert sorted("line_no" in item for item in body["detail"]) == [False, True]
+    assert conforms_to_documented_error(document, "POST", BUNDLES_PATH, status, body) == []
 
 
 # --- 인코딩할 수 없는 이름 (1차 리뷰 COR-2) ------------------------------------------

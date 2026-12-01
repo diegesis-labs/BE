@@ -21,10 +21,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.books.models import ChapterModel
 from app.books.repository import BooksRepository
 from app.core.ports import BookToStore, EmbeddingModelInfo, MentionedTrack, SceneToStore
 from tests.support.bundles import normal_book_to_store, unit_vector
@@ -317,6 +318,28 @@ async def test_save_book_version_stores_the_book_as_version_1(
     vectors = await stored_vectors(db_engine, version_id)
     assert vectors == expected_vectors(book)
     assert len({tuple(values) for values in vectors.values()}) == len(book.scenes) == 5
+
+
+async def test_chapter_model_reads_content_as_an_object_holding_paragraphs(
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """1차 리뷰 ARC-1. content는 `{"paragraphs": [...]}`인 객체다(docs/ARCHITECTURE.md 6절).
+
+    챕터를 조회하는 경로는 모델(ChapterModel)로 읽은 content에서 paragraphs를 꺼낸다. 그래서 모델의
+    타입이 그 모양을 가리켜야 한다. 값은 처음부터 객체였으므로 실행은 언제나 통과하고, 모델의 타입이
+    배열이면 pyright가 아래의 `content["paragraphs"]`를 거부한다.
+    """
+    book = normal_book_to_store()
+    await save_and_commit(db_session_factory, book)
+
+    async with db_session_factory() as session:
+        chapters = await session.scalars(select(ChapterModel).order_by(ChapterModel.chapter_no))
+        contents = [chapter.content for chapter in chapters]
+
+    assert [set(content) for content in contents] == [{"paragraphs"}] * len(book.chapters)
+    assert [content["paragraphs"] for content in contents] == [
+        chapter.content["paragraphs"] for chapter in book.chapters
+    ]
 
 
 async def test_saving_more_scenes_does_not_send_more_statements(

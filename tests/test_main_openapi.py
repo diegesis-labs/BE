@@ -1,0 +1,125 @@
+"""앱의 모든 경로가 OpenAPI 문서에 자신이 낼 수 있는 오류를 싣는지 확인한다(TC-3.5.14, ADR-052).
+
+경로는 손으로 나열하지 않고 create_app()이 만든 문서에서 뽑는다. 그래서 이후 Epic이 경로를 더하면
+이 테스트가 그 경로를 저절로 검사한다. 지금 있는 경로마다 무엇이 실려야 하는지는
+EXPECTED_ERRORS에 적고, 관문을 건 경로를 더했을 때 그 오류가 저절로 실리는지는
+tests/support/gated_app.py의 앱으로 본다.
+
+실제 응답이 문서의 스키마에 맞는지는 그 경로의 테스트가 본다(tests/admin/test_router.py,
+tests/auth/test_router.py).
+"""
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from tests.support.gated_app import ADMIN_ROUTE, USER_ROUTE, create_gated_app
+from tests.support.openapi import documented_errors, operations, resolve, response_schema
+
+pytestmark = pytest.mark.usefixtures("app_env")
+
+# 출처를 확인하지 않는 메서드(docs/API.md 2.4절). 이 메서드의 경로에는 ORIGIN_MISMATCH가 없다.
+READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+INTERNAL_ERROR = {500: {"INTERNAL_ERROR"}}
+# 지금 있는 경로마다 문서에 실려야 하는 오류. 상태 코드마다 그 code의 집합이다.
+EXPECTED_ERRORS: dict[tuple[str, str], dict[int, set[str]]] = {
+    ("GET", "/api/health"): INTERNAL_ERROR,
+    ("GET", "/api/auth/google/login"): INTERNAL_ERROR,
+    ("GET", "/api/auth/google/callback"): INTERNAL_ERROR,
+    ("POST", "/api/auth/logout"): {403: {"ORIGIN_MISMATCH"}, **INTERNAL_ERROR},
+    ("GET", "/api/me"): {401: {"NOT_AUTHENTICATED"}, 403: {"NOT_ALLOWED"}, **INTERNAL_ERROR},
+    ("POST", "/api/admin/bundles"): {
+        400: {"VALIDATION_ERROR"},
+        401: {"NOT_AUTHENTICATED"},
+        403: {"NOT_ALLOWED", "ADMIN_ONLY", "ORIGIN_MISMATCH"},
+        413: {"CONTENT_TOO_LARGE"},
+        422: {"BUNDLE_INVALID"},
+        **INTERNAL_ERROR,
+    },
+}
+
+
+def openapi_document(client: TestClient) -> dict[str, Any]:
+    return client.get("/api/openapi.json").json()
+
+
+@pytest.fixture
+def document() -> dict[str, Any]:
+    with TestClient(create_app()) as client:
+        return openapi_document(client)
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(EXPECTED_ERRORS))
+def test_each_route_documents_exactly_the_errors_it_can_return(
+    document: dict[str, Any], method: str, path: str
+) -> None:
+    assert documented_errors(document, method, path) == EXPECTED_ERRORS[(method, path)]
+
+
+def test_every_operation_documents_internal_error(document: dict[str, Any]) -> None:
+    found = operations(document)
+
+    assert {(method, path) for method, path, _ in found} >= set(EXPECTED_ERRORS)
+    for method, path, _ in found:
+        assert documented_errors(document, method, path).get(500) == {"INTERNAL_ERROR"}, path
+
+
+def test_only_state_changing_operations_document_origin_mismatch(
+    document: dict[str, Any],
+) -> None:
+    for method, path, _ in operations(document):
+        codes = documented_errors(document, method, path).get(403, set())
+        if method in READ_ONLY_METHODS:
+            assert "ORIGIN_MISMATCH" not in codes, f"{method} {path}"
+        else:
+            assert "ORIGIN_MISMATCH" in codes, f"{method} {path}"
+
+
+def test_routes_added_behind_a_gate_document_the_gate_errors() -> None:
+    """관문을 건 경로를 더하면, 경로에 따로 적지 않아도 그 관문의 오류가 실린다."""
+    with TestClient(create_gated_app()) as client:
+        document = openapi_document(client)
+
+    assert documented_errors(document, "GET", USER_ROUTE) == {
+        401: {"NOT_AUTHENTICATED"},
+        403: {"NOT_ALLOWED"},
+        **INTERNAL_ERROR,
+    }
+    assert documented_errors(document, "GET", ADMIN_ROUTE) == {
+        401: {"NOT_AUTHENTICATED"},
+        403: {"NOT_ALLOWED", "ADMIN_ONLY"},
+        **INTERNAL_ERROR,
+    }
+
+
+def test_each_error_schema_is_the_common_format_with_a_fixed_code(
+    document: dict[str, Any],
+) -> None:
+    """code마다 스키마가 하나이며, code와 message가 필수인 문자열이다(API.md 2.3절).
+
+    응답의 설명에는 code마다 언제 나가는지가 있다.
+    """
+    for method, path, found in operations(document):
+        errors = documented_errors(document, method, path)
+        for status, codes in errors.items():
+            response = found["responses"][str(status)]
+            schema = resolve(document, response_schema(document, response))
+            for branch in schema.get("anyOf", [schema]):
+                error = resolve(document, branch)
+                assert {"code", "message"} <= set(error["required"]), (path, status)
+                assert error["properties"]["code"]["type"] == "string", (path, status)
+                assert error["properties"]["message"]["type"] == "string", (path, status)
+            for code in codes:
+                assert code in response["description"], (path, status, code)
+
+
+def test_fastapi_default_validation_schemas_are_not_in_the_document(
+    document: dict[str, Any],
+) -> None:
+    schemas = document["components"]["schemas"]
+
+    assert "HTTPValidationError" not in schemas
+    assert "ValidationError" not in schemas
