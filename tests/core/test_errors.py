@@ -702,6 +702,101 @@ def test_error_schema_named_like_another_schema_is_an_error() -> None:
         app.openapi()
 
 
+def conflict_item(name: str, key_type: str) -> DetailItems:
+    return DetailItems(
+        name,
+        {
+            "title": name,
+            "type": "object",
+            "properties": {"key": {"title": "Key", "type": key_type}},
+            "required": ["key"],
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("other_items", "clashing_schema"),
+    [
+        pytest.param(
+            conflict_item("TestConflictItem", "integer"), "TestConflictItem", id="same-items-name"
+        ),
+        pytest.param(
+            conflict_item("OtherConflictItem", "string"),
+            "TestConflictResponse",
+            id="other-items-name",
+        ),
+    ],
+)
+def test_same_code_with_other_detail_on_another_route_is_an_error(
+    other_items: DetailItems, clashing_schema: str
+) -> None:
+    """다른 경로가 같은 code를 다른 detail로 정의하면 덮지 않고 실패한다(4차 처분이 새로 발견한 것).
+
+    스키마의 이름은 code와 DetailItems의 이름에서 나오므로, 문서 전체에서 이름 하나에 스키마가
+    하나다. 뒤의 것으로 덮으면 앞 경로의 문서가 그 경로가 실제로 내지 않는 detail을 가리킨다.
+    """
+    app = FastAPI()
+    register_error_handlers(app)
+    other = ErrorKind(409, "TEST_CONFLICT", "겹칩니다.", when="겹칠 때", detail_items=other_items)
+
+    @app.get("/test/first")
+    @raises(CONFLICT)
+    def first() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    @app.get("/test/second")
+    @raises(other)
+    def second() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    with pytest.raises(RuntimeError, match=clashing_schema):
+        app.openapi()
+
+
+def test_two_codes_sharing_detail_items_name_with_other_schemas_is_an_error() -> None:
+    """code가 달라도 DetailItems의 이름이 같은데 모양이 다르면 실패한다. 한 경로 안에서도 같다."""
+    app = FastAPI()
+    register_error_handlers(app)
+    other = ErrorKind(
+        422,
+        "TEST_OTHER",
+        "다릅니다.",
+        when="다를 때",
+        detail_items=conflict_item("TestConflictItem", "integer"),
+    )
+
+    @app.get("/test/both")
+    @raises(CONFLICT, other)
+    def both() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    with pytest.raises(RuntimeError, match="TestConflictItem"):
+        app.openapi()
+
+
+def test_same_error_kind_on_two_routes_is_documented_once() -> None:
+    """같은 ErrorKind를 여러 경로에 적는 것은 겹침이 아니다. 관문이 그렇게 쓰인다."""
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/test/first")
+    @raises(CONFLICT)
+    def first() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    @app.get("/test/second")
+    @raises(CONFLICT)
+    def second() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    document = app.openapi()
+
+    assert documented_errors(document, "GET", "/test/first")[409] == {"TEST_CONFLICT"}
+    assert documented_errors(document, "GET", "/test/second")[409] == {"TEST_CONFLICT"}
+    assert CONFLICT.detail_items is not None
+    assert document["components"]["schemas"]["TestConflictItem"] == CONFLICT.detail_items.schema
+
+
 def test_error_kind_builds_the_error_and_response_from_the_same_values() -> None:
     error = CONFLICT.error(detail=[{"key": "a"}])
 
