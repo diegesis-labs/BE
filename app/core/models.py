@@ -33,7 +33,8 @@ class EmbeddingModelModel(Base):
     """
 
     __tablename__ = "embedding_models"
-    __table_args__ = (CheckConstraint("dim > 0", name="dim_positive"),)
+    # pgvector의 vector는 16000차원까지 담는다(ADR-050). 그보다 큰 차원의 모델은 등록하지 않는다.
+    __table_args__ = (CheckConstraint("dim BETWEEN 1 AND 16000", name="dim_range"),)
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
     name: Mapped[str] = mapped_column(Text, unique=True)

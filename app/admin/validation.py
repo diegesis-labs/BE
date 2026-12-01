@@ -60,6 +60,9 @@ BOOK_BUNDLE_TYPE = "book"
 # fullmatch로 쓴다. `$`는 끝의 줄바꿈 하나를 받아 주기 때문이다.
 BOOK_ID_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BOOK_ID_MAX_LENGTH = 64
+# 장면의 ID는 UTF-8로 이 바이트 수 이하다(docs/AI_CONTRACT.md 4.3절, ADR-050). scenes의 유니크
+# 인덱스가 받는 키의 한계(압축 뒤 약 2.7KB)보다 충분히 작다.
+SCENE_ID_MAX_BYTES = 200
 # gems에 쓸 수 있는 아홉 값(docs/AI_CONTRACT.md 2절). 안내 문구에는 이 순서로 적는다.
 GEMS_DIMENSIONS = (
     "wonder",
@@ -774,6 +777,12 @@ class _BookChecker:
                     )
 
         scene_id = _required_text(scene, "id", "id", report)
+        if scene_id is not None and not _fits_scene_id_limit(scene_id):
+            report(
+                f"id가 UTF-8로 {len(scene_id.encode()):,}바이트입니다. "
+                f"장면의 id는 {SCENE_ID_MAX_BYTES}바이트 이하여야 합니다."
+            )
+            scene_id = None
         if scene_id is not None:
             if scene_id in first_line_of:
                 report(
@@ -1023,9 +1032,10 @@ class _BookChecker:
 def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneIds:
     """장면 파일의 줄에서 장면의 ID를 읽는다. 줄의 다른 필드에 오류가 있어도 id만 본다.
 
-    저장할 수 없는 글자가 든 ID는 읽지 못한 ID로 친다(known에 넣지 않는다). 벡터 파일은 그 장면을
-    다른 ID로 가리킬 수 있으므로(Parquet의 문자열은 짝이 없는 서로게이트를 담지 못한다), 견주면 그
-    ID의 오류에서 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"가 따라 나온다.
+    저장할 수 없는 글자가 든 ID와 SCENE_ID_MAX_BYTES를 넘는 ID는 읽지 못한 ID로 친다(known에 넣지
+    않는다). 벡터 파일은 그 장면을 다른 ID로 가리킬 수 있으므로(Parquet의 문자열은 짝이 없는
+    서로게이트를 담지 못한다), 견주면 그 ID의 오류에서 "없는 장면을 가리킨다"와 "장면에 벡터가
+    없다"가 따라 나온다.
     """
     known: dict[str, None] = {}
     repeated: dict[str, None] = {}
@@ -1035,13 +1045,22 @@ def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneId
         scene_id = (
             cast("Mapping[str, object]", value).get("id") if isinstance(value, dict) else None
         )
-        if not isinstance(scene_id, str) or _UNSTORABLE_CHARACTER.search(scene_id):
+        if (
+            not isinstance(scene_id, str)
+            or _UNSTORABLE_CHARACTER.search(scene_id)
+            or not _fits_scene_id_limit(scene_id)
+        ):
             complete = False
         elif scene_id in known:
             repeated[scene_id] = None
         else:
             known[scene_id] = None
     return _SceneIds(known=tuple(known), complete=complete, repeated=frozenset(repeated))
+
+
+def _fits_scene_id_limit(scene_id: str) -> bool:
+    """장면의 ID가 UTF-8로 SCENE_ID_MAX_BYTES 이하인가. 저장할 수 있는 글자만 든 ID에 쓴다."""
+    return len(scene_id.encode()) <= SCENE_ID_MAX_BYTES
 
 
 def _chapter_content(sentences: Sequence[_Sentence], first: int, last: int) -> dict[str, object]:

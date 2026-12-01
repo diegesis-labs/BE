@@ -41,7 +41,8 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.CheckConstraint("dim > 0", name=op.f("ck_embedding_models_dim_positive")),
+        # pgvector의 vector는 16000차원까지 담는다(ADR-050).
+        sa.CheckConstraint("dim BETWEEN 1 AND 16000", name=op.f("ck_embedding_models_dim_range")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_embedding_models")),
         sa.UniqueConstraint("name", name=op.f("uq_embedding_models_name")),
     )

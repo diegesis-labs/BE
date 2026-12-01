@@ -105,10 +105,13 @@ def test_normal_bundle_is_read_without_errors_as_put_in() -> None:
 
 
 def test_reads_files_under_the_names_written_in_manifest() -> None:
-    """파일의 이름은 정해져 있지 않다. manifest.json의 files에 적힌 이름 그대로 찾고 키로 쓴다."""
+    """파일의 이름은 정해져 있지 않다. manifest.json의 files에 적힌 이름 그대로 찾고 키로 쓴다.
+
+    폴더를 포함한 이름만은 받지 않는다(TC-3.2.13).
+    """
     draft = normal_bundle()
     draft.manifest["files"] = {
-        "sentences": "text/lines.jsonl",
+        "sentences": "lines.jsonl",
         "scenes": "장면.jsonl",
         "embeddings": {"muq-mulan": "vectors.bin"},
     }
@@ -117,7 +120,7 @@ def test_reads_files_under_the_names_written_in_manifest() -> None:
     bundle = read(to_zip_bytes(draft))
 
     assert bundle == to_read_bundle(draft)
-    assert set(bundle.jsonl_files) == {"text/lines.jsonl", "장면.jsonl"}
+    assert set(bundle.jsonl_files) == {"lines.jsonl", "장면.jsonl"}
     assert set(bundle.vector_files) == {"vectors.bin"}
 
 

@@ -178,7 +178,16 @@ class _Entries:
 
 
 def _extract(archive: zipfile.ZipFile, entries: _Entries, name: str) -> bytes:
-    """zip의 최상위에서 name 항목을 메모리로 꺼낸다. 목차에 적힌 크기보다 많이 풀지 않는다."""
+    """zip의 최상위에서 name 항목을 메모리로 꺼낸다. 목차에 적힌 크기보다 많이 풀지 않는다.
+
+    `/`가 든 이름은 zip에 그 항목이 있어도 꺼내지 않는다. 파일은 zip의 최상위에 두고
+    manifest.json에는 파일 이름만 적는다(docs/AI_CONTRACT.md 2절, ADR-050).
+    """
+    if "/" in name:
+        raise _UnreadableFile(
+            f"{name}처럼 폴더를 포함한 이름은 읽지 않습니다. 파일은 zip의 최상위에 두고 "
+            "manifest.json에는 파일 이름만 적어야 합니다."
+        )
     info = entries.by_name.get(name)
     if info is None:
         raise _UnreadableFile(_missing_reason(name, entries))
