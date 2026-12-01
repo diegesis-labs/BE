@@ -1,7 +1,7 @@
 # 3-book-bundle 리뷰 처분 — 3차
 
 > `review-3.md`의 결함 11건(critical 0 · major 0 · minor 11)에 대한 처분. 2026-12-01.
-> 고친 것 6건, 기각 0건, 사람 판단 필요 5건.
+> 고친 것 6건, 기각 0건, 사람 판단 필요 5건. 사람 판단 5건은 2026-12-01에 사람이 정했다. COR-1·COR-3·BEH-3은 A안이라 대화형 세션이 고쳐 "고쳤다"로 옮겼다. SEC-1·SEC-2는 C안(받아들인 위험, ADR-051)이라 고치지 않았으므로 "기각했다"로 옮겼으며, 리포트의 진술은 맞다(아래 "사람이 정한 것"). 그래서 지금은 고친 것 9건, 기각 2건, 사람 판단 필요 0건이다.
 
 ## 고쳤다
 
@@ -13,6 +13,9 @@
 | TST-1 | minor | 세 계산량 테스트의 세는 이름이 해시·글자 꺼내기·`str()`·`__class__`를 포함한 모든 속성 접근까지 세고, 4배 입력에서 다룬 횟수가 6배 미만인지 단언한다(`tests/admin/test_validation.py`, `tests/adapters/test_bundle.py`) | `223d142` |
 | TST-2 | minor | `test_labels_are_stored_as_32_bit_reals_even_when_they_round_to_zero`에 float32 경계(2^-150) 양쪽 값 ±7.0e-46 → 0, ±7.1e-46 → ±2^-149를 더했다 | `223d142` |
 | ARC-2 | minor | ARCHITECTURE.md 6절 임베딩 영역의 이름표를 `**임베딩 모델의 허용 목록:**`으로 바꿨다 | `0a4be6b` |
+| COR-1 | minor | (사람이 정한 뒤) 장면 ID는 UTF-8로 200바이트 이하다(AI_CONTRACT 4.3절·5절, ADR-050). 넘으면 그 줄의 오류이고, `_scene_ids`가 그 ID를 읽지 못한 ID로 쳐 벡터 파일의 오류가 따라 나오지 않는다. 재현: `tests/admin/test_validation.py`의 `test_scene_id_longer_than_200_bytes_is_one_error_on_that_line`(영문 201자, 한글 67자), `test_scene_id_of_200_bytes_is_accepted` | `485a896` `1b38632` `23c68af` |
+| COR-3 | minor | (사람이 정한 뒤) 아직 main에 없는 리비전 `e4251c1bcbc8`과 모델의 CHECK를 `dim BETWEEN 1 AND 16000`(`ck_embedding_models_dim_range`)으로 바꾸고 ARCHITECTURE 6절에 적었다(ADR-050). 재현: `tests/books/test_models.py`의 `test_embedding_models_rejects_dim_that_pgvector_cannot_store`(16001 거부, 16000 등록, pgvector가 16000차원은 만들고 16001차원은 만들지 못함) | `485a896` `1b38632` `23c68af` |
+| BEH-3 | minor | (사람이 정한 뒤) 어댑터가 manifest.json에 `/`가 든 파일 이름을 읽지 않고 그 파일의 오류로 둔다(AI_CONTRACT 2절·5절, ADR-050, TC-3.2.13). 재현: `tests/adapters/test_bundle.py`의 `test_file_name_with_a_folder_in_manifest_is_not_read`(`data/`, `./`, `/`) | `485a896` `1b38632` `23c68af` |
 
 ### COR-2 상세
 
@@ -38,9 +41,26 @@
 
 ## 기각했다
 
-없음
+| ID | 심각도 | 근거 |
+|---|---|---|
+| SEC-1 | minor | 리포트의 진술은 맞다. 사람이 C안(받아들인 위험으로 두고 실제로 문제가 생기면 고친다)으로 정해 고치지 않았다. ADR-051에 기록했다(`485a896`) |
+| SEC-2 | minor | 리포트의 진술은 맞다. 사람이 C안으로 정해 고치지 않았다. ADR-051에 기록했다(`485a896`) |
 
 ## 사람 판단 필요
+
+없음. 처분 세션이 넘긴 5건은 사람이 정해 COR-1·COR-3·BEH-3은 "고쳤다"로, SEC-1·SEC-2는 "기각했다"로 옮겼다.
+
+## 사람이 정한 것
+
+| ID | 정한 것 | 기록 |
+|---|---|---|
+| COR-1 | A: 장면 ID에 UTF-8 200바이트의 상한을 두고 그 줄의 오류로 낸다. 계약에는 짧게 한 줄만 적는다 | ADR-050 |
+| COR-3 | A: 지금의 리비전에서 CHECK를 `dim BETWEEN 1 AND 16000`으로 고친다. 검증은 이미 manifest의 차원과 벡터의 값의 수를 등록된 차원과 견준다 | ADR-050 |
+| SEC-1 | C: 받아들인 위험으로 두고, 운영에서 실제로 문제가 생기면 그때 고친다 | ADR-051 |
+| SEC-2 | C: SEC-1과 같다 | ADR-051 |
+| BEH-3 | A: `/`가 든 이름을 그 파일의 읽기 오류로 두고 5절에 더한다 | ADR-050 |
+
+아래는 처분 세션이 사람에게 넘길 때 쓴 표와 상세다.
 
 | ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
 |---|---|---|---|
@@ -65,6 +85,8 @@
 ## 커밋
 
 `4abc929` RED(COR-2 · COR-4 · SEC-3) · `f925d69` 코드(같은 3건) · `223d142` 테스트 보강(TST-1 · TST-2) · `0a4be6b` 문서와 주석(ARC-2 · SEC-1의 주석)
+
+사람이 정한 뒤(대화형 세션): `485a896` 문서(COR-1 · COR-3 · BEH-3 · SEC-1 · SEC-2, ADR-050 · ADR-051) · `1b38632` RED(COR-1 · COR-3 · BEH-3) · `23c68af` 코드(같은 3건)
 
 ## 검증
 
@@ -99,4 +121,19 @@
 
 - 없음
 
-<!-- disposition: fixed=6 rejected=0 needs-human=5 -->
+## 사람이 정한 뒤의 검증
+
+| 명령 | 결과 |
+|---|---|
+| `ruff check` | exit 0 |
+| `ruff format --check` | exit 0 |
+| `pyright` | exit 0 |
+| `pytest` | 2079개 통과 (고치기 전 2071개). 통합 테스트(testcontainers)도 돌았다 |
+
+- RED 확인: 새 테스트 가운데 실패해야 할 것이 모두 기대한 이유로 실패했다. 폴더 이름(`data/`, `./`, `/`)의 파일이 오류 없이 읽혔고, 201바이트 장면 ID가 오류 없이 통과했으며, 16001차원 모델이 등록됐고 0차원의 위반 이름이 `ck_embedding_models_dim_positive`였다. 200바이트를 받는 테스트 2개는 지나치게 거부하지 않는지 지키는 것이라 처음부터 초록이다.
+- 바뀐 기존 테스트 둘:
+  - `test_manifest_naming_a_path_outside_reads_it_only_as_a_key_in_the_zip` → `test_manifest_naming_a_path_outside_never_reads_it`. `../outside.jsonl`을 zip 안에서 읽는다는 단언이 사람이 금지한 동작(BEH-3)이라, 두 이름이 모두 그 파일의 오류이고 읽은 값이 없다는 단언으로 바꿨다. 디스크의 파일을 열지 않는다는 단언(`file_calls == []`)은 그대로다.
+  - `test_reads_files_under_the_names_written_in_manifest`가 자유로운 이름의 예로 `text/lines.jsonl`을 썼다. 예시만 `lines.jsonl`로 바꿨다. 이름이 정해져 있지 않다는 단언은 그대로다.
+- 로컬에서 리비전 `e4251c1bcbc8`을 이미 적용한 개발 데이터베이스는 CHECK가 옛것으로 남는다. 다시 만들거나(`alembic downgrade 8bb879ed9e41` 뒤 `upgrade head`) 그대로 두어도 된다. 운영에는 아직 이 리비전이 없다.
+
+<!-- disposition: fixed=9 rejected=2 needs-human=0 -->

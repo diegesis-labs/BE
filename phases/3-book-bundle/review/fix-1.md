@@ -1,7 +1,7 @@
 # 3-book-bundle 리뷰 처분 — 1차
 
 > `review-1.md`의 결함 16건(critical 0 · major 4 · minor 12)에 대한 처분. 2026-12-01.
-> 고친 것 13건, 기각 0건, 사람 판단 필요 3건.
+> 고친 것 13건, 기각 0건, 사람 판단 필요 3건. 사람 판단 3건 가운데 SEC-2는 2026-12-01에 사람이 C안(받아들인 위험, ADR-051)으로 정했다. 고치지 않았으므로 "기각했다"로 옮겼으며, 리포트의 진술은 맞다(아래 "사람이 정한 것"). ARC-1과 ARC-2는 아직 사람의 판단을 기다린다. 그래서 지금은 고친 것 13건, 기각 1건, 사람 판단 필요 2건이다.
 
 ## 고쳤다
 
@@ -39,7 +39,9 @@ null 행만 넘긴다. embedding 열 자체가 목록 타입이 아닌 파일(�
 
 ## 기각했다
 
-없음
+| ID | 심각도 | 근거 |
+|---|---|---|
+| SEC-2 | minor | 리포트의 진술은 맞다. 사람이 C안(받아들인 위험으로 두고 실제로 문제가 생기면 고친다)으로 정해 고치지 않았다. ADR-051에 기록했다(`485a896`) |
 
 ## 사람 판단 필요
 
@@ -47,7 +49,6 @@ null 행만 넘긴다. embedding 열 자체가 목록 타입이 아닌 파일(�
 |---|---|---|---|
 | ARC-1 | minor | `chapters.content`의 최상위 모양. 저장하는 값은 `{"paragraphs": [...]}`인데 `ChapterModel.content`는 `list[...]`이고, ARCHITECTURE §6은 배열로 읽힌다 | A: 객체로 확정 — 모델 타입과 §6의 문구를 고친다 / B: 배열로 확정 — 검증의 `_chapter_content`, 포트의 docstring, 테스트를 고친다 |
 | ARC-2 | minor | BUNDLE_INVALID 422를 OpenAPI에 실을지. 400은 고쳤다(`4a66ad3`) | A: 422만 싣는다 — 훅과 `tests/core/test_errors.py:400`의 단언을 좁힌다 / B: 싣지 않는다 — API.md 4.9절이 형식의 기준 / C: 손으로 던지는 오류(401·403·413·422)를 모든 경로에 따로 싣는다 |
-| SEC-2 | minor | Parquet 안쪽의 압축·사전 인코딩으로 풀린 크기를 어떤 상한으로 막을지. 지금의 상한(`BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`)은 zip 목차의 크기만 센다 | A: 그 상한에 Parquet에서 풀린 크기를 넣어 센다 / B: 벡터 파일의 열 타입과 인코딩을 규격으로 좁힌다 / C: 값의 수 상한을 새 설정값으로 둔다 |
 
 ### ARC-1 상세
 
@@ -58,6 +59,14 @@ null 행만 넘긴다. embedding 열 자체가 목록 타입이 아닌 파일(�
 - **400**: file 필드가 없을 때의 400을 경로의 `responses`에 싣고(`validation_error_openapi_response()`), 그 400이 가리키는 `ValidationErrorResponse`를 훅이 components에 넣도록 넓혔다. 재현: `test_openapi_documents_the_missing_file_as_400_in_error_format`. 리포트는 "다른 입력 경로에는 있는 400"이라고 했지만, `create_app()`의 실제 문서에는 400이 있는 경로가 하나도 없었다(400은 `tests/core/test_errors.py`의 시험용 경로에만 있다). 그래도 이 경로의 400은 FastAPI의 본문 검증과 같은 `RequestValidationError`라서, 본문을 매개변수로 받았다면 훅이 실었을 응답이다. 그래서 고쳤다.
 - **422를 넘기는 이유**: `app/core/errors.py`의 훅은 문서의 모든 422를 지우고, `tests/core/test_errors.py:400`은 "어느 경로에도 422가 없다"고 단언한다. 422를 실으려면 그 단언을 "FastAPI의 검증 실패 422가 없다"로 좁혀야 한다. 무인 처분은 기존 단언을 약하게 바꾸지 않는다. 그리고 401·403도 문서에 없는 지금의 관례를 바꾸는 일이다.
 
+## 사람이 정한 것
+
+| ID | 정한 것 | 기록 |
+|---|---|---|
+| SEC-2 | C: 받아들인 위험으로 두고, 운영에서 실제로 문제가 생기면 그때 고친다. 2차 SEC-2, 3차 SEC-1·SEC-2와 함께 정했다 | ADR-051 |
+
+아래 상세는 처분 세션이 사람에게 넘길 때 쓴 것이다.
+
 ### SEC-2 상세
 
 - **넘기는 이유**: CONFIGURATION.md 3.6절과 ADR-045의 상한은 "zip의 목차에 적힌 파일 크기의 합"이다. Parquet 안쪽에서 풀린 크기를 어디에 셀지는 정해진 것이 없다. 어느 선택지든 CONFIGURATION·ADR·AI_CONTRACT 가운데 하나의 규격이 바뀐다.
@@ -67,6 +76,8 @@ null 행만 넘긴다. embedding 열 자체가 목록 타입이 아닌 파일(�
 ## 커밋
 
 `59c4981` RED(SEC-1 · COR-1 · COR-2 · COR-3 · BEH-1 · SEC-4 · ARC-2 · BEH-4) · `4a66ad3` 코드(같은 8건, ARC-2는 400만) · `e2e56f5` 테스트 보강(TST-1 · TST-2 · TST-3 · TST-4) · `80ffa90` 문서(ARC-3 · ARC-4)
+
+사람이 정한 뒤(대화형 세션): `485a896` 문서(SEC-2, ADR-051)
 
 ## 검증
 
@@ -91,5 +102,6 @@ null 행만 넘긴다. embedding 열 자체가 목록 타입이 아닌 파일(�
 ## 새로 발견한 것
 
 - AI_CONTRACT.md에 이번 처분으로 생긴 거부 조건 두 가지가 적혀 있지 않다. 하나는 2절에 zip 항목의 압축 방식(압축하지 않거나 deflate만 받음, SEC-1)이고, 다른 하나는 5절에 저장하는 문자열의 U+0000과 짝 없는 서로게이트(COR-1)다. 텍스트팀은 계약 문서로 이것을 알 수 없다. 계약 문서라서 고치지 않았다. 사람이 더할지 정한다.
+  - (사람이 정한 뒤) 2차 BEH-1로 정해 AI_CONTRACT 2절·5절과 ADR-050에 적었다(`485a896`).
 
-<!-- disposition: fixed=13 rejected=0 needs-human=3 -->
+<!-- disposition: fixed=13 rejected=1 needs-human=2 -->
