@@ -539,7 +539,13 @@ BE/
 
 다만 헬스체크(`health/`)처럼 규칙도 저장할 데이터도 없는 기능 폴더에는 `router.py`와 `schemas.py`만 둡니다.
 
-정해진 오류를 직접 내는 코드는 그 오류를 `app/core/errors.py`의 `ErrorKind`로 두고 그것으로 예외를 던집니다. 그리고 그 오류를 내는 경로 함수나 의존성 함수에 `raises`로 적습니다. `service`가 내는 오류는 그 `service`를 부르는 경로 함수에 적습니다. OpenAPI 문서는 경로마다 그 경로가 거치는 함수에 적힌 오류를 모아 싣습니다([ADR-052](ADR.md#adr-052-openapi-문서에-경로가-내는-오류-응답을-모두-싣는다)).
+정해진 오류는 `app/core/errors.py`의 장치로 내고 OpenAPI 문서에 싣습니다. 오류가 나는 곳에 따라 세 갈래로 적습니다([ADR-052](ADR.md#adr-052-openapi-문서에-경로가-내는-오류-응답을-모두-싣는다)).
+
+- **기능 코드가 직접 내는 오류:** 그 오류를 내는 모듈에 `ErrorKind`로 두고, 그것으로 예외를 던집니다. 그리고 그 오류를 내는 경로 함수나 의존성 함수에 `raises`로 적습니다. `service`가 내는 오류는 그 `service`를 부르는 경로 함수에 적습니다. 오류의 `detail`이 담는 항목의 모양(`DetailItems`)은 `schemas.py`가 아니라 그 `ErrorKind` 옆에 둡니다. 같은 `code`는 앱 전체에서 `ErrorKind` 하나로 정의하고, 여러 곳에서 내면 그 하나를 가져다 씁니다.
+- **요청 검증의 실패(`400 VALIDATION_ERROR`):** FastAPI가 검증하는 요청은 따로 적지 않아도 문서에 실립니다. 경로 함수가 본문을 직접 읽고 `RequestValidationError`를 던지는 경로는, 그 경로의 `responses`에 `validation_error_openapi_response()`를 `400`으로 싣습니다. 이 오류는 `raises`로 적지 않습니다.
+- **앱 전체에 걸리는 오류:** 예외 처리기나 미들웨어처럼 경로 밖에서 내는 오류(`500 INTERNAL_ERROR`, `403 ORIGIN_MISMATCH`)는 앱을 조립할 때 `document_app_errors`로 등록합니다. 일부 메서드에만 걸리면 `applies_to`로 그 메서드를 고릅니다.
+
+OpenAPI 문서는 경로마다 그 경로가 거치는 함수에 적힌 오류와, 그 경로에 걸리는 앱 전체의 오류를 모아 싣습니다.
 
 ## 9. 기술스택
 
