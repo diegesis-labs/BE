@@ -131,9 +131,10 @@
 | `pytest` | 2079개 통과 (고치기 전 2071개). 통합 테스트(testcontainers)도 돌았다 |
 
 - RED 확인: 새 테스트 가운데 실패해야 할 것이 모두 기대한 이유로 실패했다. 폴더 이름(`data/`, `./`, `/`)의 파일이 오류 없이 읽혔고, 201바이트 장면 ID가 오류 없이 통과했으며, 16001차원 모델이 등록됐고 0차원의 위반 이름이 `ck_embedding_models_dim_positive`였다. 200바이트를 받는 테스트 2개는 지나치게 거부하지 않는지 지키는 것이라 처음부터 초록이다.
-- 바뀐 기존 테스트 둘:
+- 바뀐 기존 테스트 셋(셋째는 4차 리뷰 BEH-4가 찾은 누락이라 뒤에 더했다):
   - `test_manifest_naming_a_path_outside_reads_it_only_as_a_key_in_the_zip` → `test_manifest_naming_a_path_outside_never_reads_it`. `../outside.jsonl`을 zip 안에서 읽는다는 단언이 사람이 금지한 동작(BEH-3)이라, 두 이름이 모두 그 파일의 오류이고 읽은 값이 없다는 단언으로 바꿨다. 디스크의 파일을 열지 않는다는 단언(`file_calls == []`)은 그대로다.
   - `test_reads_files_under_the_names_written_in_manifest`가 자유로운 이름의 예로 `text/lines.jsonl`을 썼다. 예시만 `lines.jsonl`로 바꿨다. 이름이 정해져 있지 않다는 단언은 그대로다.
+  - `tests/books/test_models.py`의 `test_embedding_models_rejects_zero_dim`: 0차원을 거부하는 제약의 이름을 `ck_embedding_models_dim_positive`에서 `ck_embedding_models_dim_range`로 바꿨다. 사람이 정한 CHECK(`dim BETWEEN 1 AND 16000`, COR-3)의 이름이다. 0차원을 거부하고 1차원을 받는다는 단언은 그대로다.
 - 로컬에서 리비전 `e4251c1bcbc8`을 이미 적용한 개발 데이터베이스는 CHECK가 옛것으로 남는다. 다시 만들거나(`alembic downgrade 8bb879ed9e41` 뒤 `upgrade head`) 그대로 두어도 된다. 운영에는 아직 이 리비전이 없다.
 
 <!-- disposition: fixed=9 rejected=2 needs-human=0 -->

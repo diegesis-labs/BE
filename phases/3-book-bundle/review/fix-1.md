@@ -126,11 +126,13 @@ ADR-012가 정한 저장 방식("챕터마다 JSON 하나") 안의 세부 모양
 - RED 확인(`704e9a4`):
   - ARC-1: 실행은 통과하고(값은 처음부터 객체), pyright가 `content["paragraphs"]`를 `reportCallIssue`와 `reportArgumentType`으로 거부했다.
   - ARC-2: 문서를 보는 새 테스트가 모두 오류가 문서에 없어서 실패했다(`{} == {500: {'INTERNAL_ERROR'}}`, `KeyError: '422'`, "문서에 401가 없다" 등). 실제 응답의 상태는 모두 기대와 같았다. FastAPI의 기본 422 스키마가 없다는 테스트와 대조 도우미의 테스트 13개는 처음부터 초록이다.
-- 바뀐 기존 테스트 셋: 이전 관례(직접 내는 오류를 싣지 않음)를 박아 둔 단언이라 사람이 정한 관례로 바꿨다.
+- 바뀐 기존 테스트 넷: 앞의 셋은 이전 관례(직접 내는 오류를 싣지 않음)를 박아 둔 단언이라 사람이 정한 관례로 바꿨다. 넷째는 4차 리뷰 BEH-4가 찾은 누락이라 뒤에 더했다.
   - `tests/core/test_errors.py`의 `test_openapi_documents_validation_failure_as_400_in_error_format`: "어느 경로에도 422가 없다"를 "422가 있으면 `BUNDLE_INVALID`뿐이다"로 바꿨다. FastAPI의 422가 실리면 여전히 실패한다.
   - 같은 파일의 `test_openapi_does_not_add_400_to_operations_without_input`: 헬스체크의 응답이 `{"200"}`에서 `{"200", "500"}`이다. 400이 없다는 뜻은 그대로다.
   - `tests/auth/test_router.py`의 `test_openapi_documents_callback_as_redirect_only`: 로그인 두 경로의 응답이 `{"302"}`에서 `{"302", "500"}`이다. 400이 없다는 뜻은 그대로다.
+  - `tests/books/test_models.py`의 `insert_book_with_contents`: 표의 제약 테스트가 넣던 챕터의 본문을 배열(`[{"paragraph_idx": 0, "sentences": []}]`)에서 객체(`CHAPTER_CONTENT`, `{"paragraphs": [...]}`)로 바꿨다. 사람이 정한 본문의 모양(ARC-1)에 맞춘 것이다. 그 테스트들은 본문의 안을 보지 않으므로 단언은 약해지지 않았다.
 - 장치의 단위 테스트(`tests/core/test_errors.py`, 8개)는 고치는 커밋에 함께 넣었다. 새 이름(`ErrorKind`, `raises`)을 import하므로 RED에 넣으면 그 파일 전체가 수집되지 않는다. 대신 돌연변이로 확인했다.
+  - (4차 리뷰 TST-5) 이것은 DEVELOPMENT.md 4.1의 예외가 아니다. 커밋은 되돌리지 않는다. 앞으로 새 이름을 쓰는 테스트는 기존 파일의 수집을 막지 않도록 별도 파일로 RED 커밋에 넣는다. 그 이름을 모듈의 속성으로 찾으면(`getattr(errors, "이름", None)`) import 오류가 아니라 단언으로 빨개진다.
 - 돌연변이 반증(`app/core/errors.py`에 넣고 되돌렸다):
   - 422를 지우는 처리를 FastAPI의 것으로 좁히지 않으면 1개가 실패했다.
   - 의존성의 의존성을 보지 않으면(관문 `require_admin` → `require_user`) 3개가 실패했다.
