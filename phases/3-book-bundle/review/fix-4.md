@@ -1,7 +1,7 @@
 # 3-book-bundle 리뷰 처분 — 4차
 
 > `review-4.md`의 결함 16건(critical 0 · major 0 · minor 16)에 대한 처분. 2026-12-01.
-> 고친 것 14건, 기각 0건, 사람 판단 필요 2건.
+> 고친 것 14건, 기각 0건, 사람 판단 필요 2건. 사람 판단 2건은 2026-12-01에 사람이 ARC-2는 B안(8절에 세 갈래를 적고 detail의 모양은 ErrorKind 옆에 둔다), BEH-1은 A안(AI_CONTRACT 2절을 5절의 범위로 좁힌다)으로 정해 고쳤다. 그래서 지금은 고친 것 16건, 기각 0건, 사람 판단 필요 0건이다. 아래 "새로 발견한 것" 두 가지도 사람이 정해 함께 고쳤다.
 
 ## 고쳤다
 
@@ -21,6 +21,8 @@
 | ARC-6 | minor | GLOSSARY의 "표기와 관련된 용어"에 "짝이 없는 서로게이트"를 정의하고, AI_CONTRACT 2절에서 한 문장으로 풀어 쓰며 GLOSSARY를 가리켰다 | `2cfc7fb` |
 | BEH-4 | minor | fix-1.md의 "바뀐 기존 테스트"에 `insert_book_with_contents`의 본문 픽스처를, fix-3.md에 `test_embedding_models_rejects_zero_dim`의 제약 이름을 더했다 | `2cfc7fb` |
 | TST-5 | minor | 되돌리지 않았다. fix-1.md의 그 줄 아래에 4.1의 예외가 아니었다는 것과, 새 이름을 쓰는 테스트는 별도 파일로 RED에 넣는다는 것을 적었다 | `2cfc7fb` |
+| ARC-2 | minor | (사람이 정한 뒤, B안) ARCHITECTURE 8절에 오류를 적는 세 갈래(`raises`, 본문을 직접 검증하는 경로의 `responses` 400, `document_app_errors`)와 "detail의 모양은 `schemas.py`가 아니라 ErrorKind 옆", "같은 code는 ErrorKind 하나"를 적었다. 그 이유를 ADR-052에 더하고, 겹친 응답의 안내문(`app/core/errors.py`)을 400의 관례에 맞췄다 | `ffa0e0a` `a767af6` |
+| BEH-1 | minor | (사람이 정한 뒤, A안) AI_CONTRACT 2절의 위치·압축 규칙을 "`manifest.json`과 거기에 적힌 파일"로, 글자 규칙을 "백엔드가 저장하는 문자열 값"으로 좁혔다. 검사하는 필드를 나열하고, 적히지 않은 파일과 저장하지 않는 값은 검사하지 않는다는 것과 크기 상한에는 모든 파일이 들어간다는 것을 적었다. 동작은 그대로다 | `a767af6` |
 
 ### COR-1 상세
 
@@ -56,6 +58,29 @@
 
 ## 사람 판단 필요
 
+없음
+
+## 사람이 정한 것
+
+| ID | 정한 것 | 기록 |
+|---|---|---|
+| ARC-2 | B: 8절에 세 갈래를 적고, detail의 모양은 지금처럼 ErrorKind 옆(service.py)에 둔다 | ADR-052의 결정과 근거에 한 줄씩 |
+| BEH-1 | A: 2절의 세 줄을 5절의 범위로 좁힌다. 동작은 바꾸지 않는다 | 기록하지 않았다(아래 "BEH-1을 기록하지 않은 이유") |
+| 새로 발견한 것 둘 | 함께 고친다. 경로 사이에서 덮이는 오류 스키마는 RED → fix로, TC-3.3.4의 표는 문서로 | 기록하지 않았다(ADR-052가 이미 "조용히 덮지 않는다"를 정했다) |
+
+### ARC-2를 고친 방법
+
+- A안이 아니라 B안을 고른 이유: A안처럼 detail의 모양을 `app/admin/schemas.py`의 모델로 옮기면, 오류를 내는 `service`가 `schemas`를 가져다 쓰게 된다. 8절은 `service`가 포트에만 기댄다고 적고 있어 새 충돌이 생긴다. C안은 FastAPI의 요청 검증까지 장치에 넣는 일이라 범위가 크다.
+- 8절의 세 갈래는 지금의 코드가 하는 그대로다. `ORIGIN_MISMATCH`의 `applies_to`도 함께 적었다.
+- "같은 code는 앱 전체에서 ErrorKind 하나"는 아래 "새로 발견한 것"을 고친 장치가 강제한다. 다르게 정의하면 문서를 만들 때 RuntimeError가 난다.
+- 리포트와 fix-4가 가리킨 `errors.py:287`은 4차 처분 뒤에 줄이 밀려 :292의 RuntimeError 안내문이다.
+
+### BEH-1을 기록하지 않은 이유
+
+5절과 ADR-050이 정한 범위는 처음부터 "저장하는 문자열 값", "manifest.json과 거기에 적힌 파일"이었고 코드도 그대로다. 사람이 정한 것은 2절의 문구를 그 범위에 맞추는 것이라 결정이 바뀌지 않았다. 그래서 AI_CONTRACT 2절만 고쳤다(CLAUDE.md "사소한 변경은 기록하지 않는다"). 계약을 좁힌 것이 아니라 읽히는 범위를 동작에 맞춘 것이므로, 텍스트팀이 바꿀 것은 없다.
+
+아래 표는 처분 세션이 사람에게 넘길 때 쓴 것이다.
+
 | ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
 |---|---|---|---|
 | ARC-2 | minor | ARCHITECTURE 8절의 ErrorKind·raises 규칙이 덮지 못하는 것이 셋이다. 경로가 직접 던지는 400(`RequestValidationError`와 `responses={400: validation_error_openapi_response()}`), 앱 전체 오류의 `document_app_errors`, detail 스키마(`DetailItems`)를 둘 곳이다. 셋째는 파일 역할 표(형식은 `schemas.py`)와 새 규칙(ErrorKind는 오류를 내는 곳)이 부딪힌다. `errors.py:287`의 문구는 400의 관례와 반대로 안내한다 | A: 8절에 세 갈래를 적고, `BundleInvalidDetail`을 `app/admin/schemas.py`의 모델로 옮겨 그 JSON Schema를 쓰며, :287 문구를 맞춘다 — ARCHITECTURE 8절, service.py, schemas.py, errors.py가 바뀐다 / B: A와 같되 detail 스키마는 ErrorKind 옆(지금처럼 service.py)에 둔다고 8절에 적는다 — ARCHITECTURE 8절과 errors.py의 문구만 바뀐다 / C: 400도 ErrorKind와 raises로 옮기고, `_add_documented_errors`가 `responses`의 400과 겹치지 않게 한다 — errors.py의 장치와 적재 경로가 바뀐다 |
@@ -70,6 +95,8 @@
 ## 커밋
 
 `f88aa08` RED(COR-1 · TST-2 · ARC-1 · TST-6) · `aac91e9` 코드(COR-1 · ARC-1 · TST-6) · `8cf8e70` 테스트 보강(TST-1 · TST-2 · TST-3 · TST-4 · TST-6 · TST-7 · TST-8) · `2cfc7fb` 문서와 처분 기록(ARC-3 · ARC-5 · ARC-6 · BEH-4 · TST-5)
+
+사람이 정한 뒤(대화형 세션): `31d3d7a` RED(새로 발견한 것: 덮이는 오류 스키마) · `ffa0e0a` 코드(같은 것, ARC-2의 안내문) · `a767af6` 문서(ARC-2 · BEH-1 · TC-3.3.4)
 
 ## 검증
 
@@ -112,12 +139,26 @@
   - 문서를 바꾼 뒤 문서를 읽는 테스트(`tests/infra`, 통합 테스트를 뺀 765개)가 통과했다.
   - 아래 "새로 발견한 것"을 레포 밖 스크립트로 확인했다.
 
+## 사람이 정한 뒤의 검증
+
+| 명령 | 결과 |
+|---|---|
+| `ruff check` | exit 0 |
+| `ruff format --check` | exit 0 |
+| `pyright` | exit 0 |
+| `pytest` | 2143개 통과 (고치기 전 2139개). 통합 테스트(testcontainers)도 돌았다. 늘어난 4개는 새 테스트의 수와 같다 |
+
+- **RED 확인**(`31d3d7a`): 새 테스트 4개 가운데 3개가 기대한 이유(`DID NOT RAISE RuntimeError`)로 실패했다. 같은 code를 다른 detail로 정의한 두 경로(DetailItems의 이름이 같을 때와 다를 때), 그리고 다른 code가 같은 이름의 DetailItems를 다른 모양으로 정의한 경로다. 나머지 1개(같은 ErrorKind를 두 경로에 적으면 한 번 실린다)는 지나치게 거부하지 않는지 지키는 테스트라 처음부터 초록이다.
+- **돌연변이 반증**: `_merge_schemas`가 같은 이름이 다시 오기만 해도 실패하게 하자(모양을 견주지 않음) 11개가 실패하고 10개가 오류였다(`test_same_error_kind_on_two_routes_is_documented_once`, 관문을 건 경로의 문서 테스트 등). 넣은 가짜는 되돌렸다(`git diff --stat app/` 비어 있음).
+- **실행으로 확인한 것**: AI_CONTRACT 2절에 나열한 필드가 코드와 같은지 `app/admin/validation.py`에서 `_required_text`·`_storable`을 부르는 곳(책의 제목·저자·언어, 챕터의 제목, 문장의 `text`, 장면의 `id`·`caption`·`tags`, 곡의 `title`·`artist`)과 대조했다. 크기 상한이 zip의 모든 항목을 센다는 것은 `app/adapters/bundle.py:85`(`sum(info.file_size for info in infos)`)로 확인했다.
+
 ## 새로 발견한 것
 
+- (사람이 정한 뒤) 아래 두 가지는 사람이 정해 고쳤다. 첫째는 경로마다 모으는 오류 스키마도 `_merge_schemas`를 거쳐, 같은 이름의 다른 스키마가 오면 RuntimeError를 낸다(`31d3d7a` `ffa0e0a`). 둘째는 TC-3.3.4의 표에 세 행을 더했다(`a767af6`).
 - 서로 다른 경로가 같은 `code`의 오류를 다른 `detail_items`로 정의하면, 문서를 만들 때 오류 없이 뒤의 것으로 덮인다. `_by_status`는 한 경로 안의 같은 code만 견준다. 그리고 `_add_documented_errors`가 모으는 `schemas`는 `update`로 덮어쓰며, components의 충돌 검사는 FastAPI가 이미 넣은 스키마하고만 견준다.
   - 실측: `/one`과 `/two`에 code `TEST_SAME`을 `FirstItem`·`SecondItem`으로 실었다. RuntimeError가 나지 않았고, `/one`의 409도 `SecondItem`의 detail을 가리켰다.
   - 지금의 앱에는 같은 code를 두 번 정의한 곳이 없다. ADR-052의 "겹침을 조용히 덮지 않는다"에 어긋나므로 다음 리뷰나 사람이 볼 것으로 남긴다. 고치지 않았다.
 - `testcase.md` TC-3.3.4의 표에는 이번에 정한 기대 세 가지가 없다. 긴 ID와 ghost 행, 같은 긴 ID 두 줄, 벡터 파일이 원래 ID를 쓰는 경우다. 테스트로는 고정했다(COR-1, TST-2). 표에 더할지는 사람이 정한다.
 - 전례: 이번 라운드는 minor뿐이라 `.claude/skills/phase-review/references/dimensions.md`에 더하지 않았다.
 
-<!-- disposition: fixed=14 rejected=0 needs-human=2 -->
+<!-- disposition: fixed=16 rejected=0 needs-human=0 -->
