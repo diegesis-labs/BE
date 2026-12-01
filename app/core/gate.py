@@ -20,6 +20,8 @@
 - 쿠키 값을 로그에 남기지 않는다.
 - 기능 폴더를 import하지 않는다. 로그인 상태는 LoginLookup 포트(app/core/ports.py)로 찾고, 그
   구현체(AuthRepository)는 create_app()이 set_login_lookup_factory로 넣는다(ADR-029).
+- 두 관문이 내는 오류는 관문 함수에 raises로 적는다. 그래서 관문을 건 모든 경로의 OpenAPI 문서에
+  그 오류가 실린다(ADR-052).
 """
 
 from collections.abc import Callable
@@ -32,11 +34,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import DbSession
-from app.core.errors import AppError
+from app.core.errors import NOT_AUTHENTICATED, ErrorKind, raises
 from app.core.ports import ActiveLogin, LoginLookup
 from app.core.security import hash_token
 
 ADMIN_ROLE = "admin"
+
+NOT_ALLOWED = ErrorKind(
+    403, "NOT_ALLOWED", "허용 목록에 없는 계정입니다.", when="허용 목록에 없는 계정일 때"
+)
+ADMIN_ONLY = ErrorKind(
+    403,
+    "ADMIN_ONLY",
+    "관리자만 쓸 수 있는 경로입니다.",
+    when="관리자만 쓸 수 있는 경로를 일반 사용자가 불렀을 때",
+)
 
 LoginLookupFactory = Callable[[AsyncSession], LoginLookup]
 _LOGIN_LOOKUP_FACTORY = "login_lookup_factory"
@@ -77,19 +89,15 @@ class CurrentUser:
     role: str  # "user" 또는 "admin". 이번 요청에서 허용 목록에서 읽은 값이다.
 
 
-def _not_authenticated() -> AppError:
-    return AppError(401, "NOT_AUTHENTICATED", "로그인이 필요합니다.")
-
-
 def authorize(login: ActiveLogin | None) -> CurrentUser:
     """찾은 로그인 상태로 사용자 관문의 2~4번을 판정한다. 통과하지 못하면 AppError를 던진다."""
     if login is None:
-        raise _not_authenticated()
+        raise NOT_AUTHENTICATED.error()
     if login.allowed is None:
-        raise AppError(403, "NOT_ALLOWED", "허용 목록에 없는 계정입니다.")
+        raise NOT_ALLOWED.error()
     # 같은 시각이면 통과다. 두 시각은 모두 데이터베이스의 now()에서 나온다(app/auth/models.py).
     if login.session_created_at < login.allowed.created_at:
-        raise _not_authenticated()
+        raise NOT_AUTHENTICATED.error()
     return CurrentUser(
         id=login.user.id,
         email=login.user.email,
@@ -98,6 +106,7 @@ def authorize(login: ActiveLogin | None) -> CurrentUser:
     )
 
 
+@raises(NOT_AUTHENTICATED, NOT_ALLOWED)
 async def require_user(
     request: Request, lookup: Annotated[LoginLookup, Depends(get_login_lookup)]
 ) -> CurrentUser:
@@ -108,12 +117,13 @@ async def require_user(
     """
     token = request.cookies.get(get_settings().login_cookie_name)
     if not token:
-        raise _not_authenticated()
+        raise NOT_AUTHENTICATED.error()
     return authorize(await lookup.find_active_login(hash_token(token)))
 
 
+@raises(ADMIN_ONLY)
 async def require_admin(user: Annotated[CurrentUser, Depends(require_user)]) -> CurrentUser:
     """관리자를 요구하는 관문. 사용자 관문을 먼저 거친다."""
     if user.role != ADMIN_ROLE:
-        raise AppError(403, "ADMIN_ONLY", "관리자만 쓸 수 있는 경로입니다.")
+        raise ADMIN_ONLY.error()
     return user

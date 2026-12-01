@@ -40,3 +40,9 @@ def is_ignored(path: str) -> bool:
 )
 def test_mkcert가_만드는_인증서와_개인_키는_커밋되지_않는다(path: str) -> None:
     assert is_ignored(path)
+
+
+@pytest.mark.parametrize("path", ["samples/books.json", "samples/unsu-joeun-nal.zip"])
+def test_견본의_본문_파일과_만든_예시_묶음은_커밋되지_않는다(path: str) -> None:
+    """견본의 본문과 그것으로 만든 zip은 레포에 두지 않는다(E3의 "범위 밖", D-58)."""
+    assert is_ignored(path)

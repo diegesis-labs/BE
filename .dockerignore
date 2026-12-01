@@ -24,6 +24,7 @@ docs
 tests
 scripts
 var
+samples
 README.md
 CLAUDE.md
 compose.yaml

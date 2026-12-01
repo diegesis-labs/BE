@@ -9,7 +9,9 @@ dependencies = [
     "fastapi>=0.165.0",
     "httpx>=0.28.1",
     "pgvector>=0.5.1",
+    "pyarrow>=26.0.1",
     "pydantic-settings>=2.16.3",
+    "python-multipart>=0.0.34",
     "sqlalchemy[asyncio]>=2.1.9",
     "uvicorn>=0.54.0",
 ]

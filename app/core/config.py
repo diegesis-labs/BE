@@ -40,6 +40,14 @@ class Settings(BaseSettings):
     login_session_ttl_hours: int = Field(default=336, gt=0)
     login_cookie_name: str = "diegesis_session"
 
+    # 묶음 적재(docs/CONFIGURATION.md 3.6절). 크기의 단위는 MB(1024×1024바이트)이며, 바이트로 바꾸는
+    # 계산은 값을 쓰는 곳이 한다. 0 이하이면 어떤 묶음도 받지 못하므로 서버가 뜨지 않아야 한다.
+    bundle_max_size_mb: int = Field(default=30, ge=1)
+    bundle_max_uncompressed_size_mb: int = Field(default=100, ge=1)
+    # 받는 책 묶음의 규격 버전 번호(ADR-049).
+    # 음악 묶음의 번호는 음악 묶음을 적재하는 Epic에서 더한다.
+    book_bundle_schema_version_no: int = Field(default=1, ge=1)
+
     @field_validator("frontend_url")
     @classmethod
     def check_frontend_url(cls, value: str) -> str:

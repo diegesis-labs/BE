@@ -1,8 +1,12 @@
 """포트의 자리 (docs/ARCHITECTURE.md 8절, ADR-029).
 
 핵심 로직이 바깥 세계나 저장소에 기대하는 약속(Protocol)은 모두 app/core/ports.py에 둔다.
-기능 폴더의 service가 저장소에 기대하는 AuthStore도 여기에 있다. 포트가 여러 파일에 흩어지면
-무엇이 갈아 끼울 수 있는 자리인지 한눈에 보이지 않기 때문이다.
+기능 폴더의 service가 저장소에 기대하는 AuthStore와 BookStore도 여기에 있다. 포트가 여러 파일에
+흩어지면 무엇이 갈아 끼울 수 있는 자리인지 한눈에 보이지 않기 때문이다.
+
+포트는 특정 기술의 이름을 알지 못한다. 그래서 ports.py는 표준 라이브러리 가운데 선언에 쓰는
+모듈만 import한다(묶음을 여는 zipfile, 벡터 파일을 읽는 pyarrow, 데이터베이스의 SQLAlchemy는
+어댑터와 repository의 일이다).
 """
 
 import ast
@@ -12,8 +16,10 @@ from typing import cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.bundle import ZipBundleReader
 from app.auth.repository import AuthRepository
-from app.core.ports import AuthStore, LoginLookup
+from app.books.repository import BooksRepository, get_books_repository
+from app.core.ports import AuthStore, BookStore, BundleReader, LoginLookup
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -55,9 +61,47 @@ def test_protocol_class_detector(source: str, expected: list[str]) -> None:
 
 def test_ports_module_declares_store_ports() -> None:
     # 전제: 검출기가 ports.py의 포트를 실제로 찾는다.
-    assert {"AuthStore", "LoginLookup", "IdentityProvider"} <= set(
+    assert {"AuthStore", "LoginLookup", "IdentityProvider", "BundleReader", "BookStore"} <= set(
         protocol_classes(PORTS_PATH.read_text(encoding="utf-8"))
     )
+
+
+def imported_top_modules(source: str) -> set[str]:
+    """소스가 import하는 모듈의 맨 앞 이름. 함수 안의 import도 센다. 상대 import는 "."으로 센다."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.add("." if node.level else (node.module or "").split(".")[0])
+    return found
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import zipfile", {"zipfile"}),
+        ("import pyarrow.parquet as pq", {"pyarrow"}),
+        ("from sqlalchemy.ext.asyncio import AsyncSession", {"sqlalchemy"}),
+        ("def f():\n    import pyarrow\n    return pyarrow", {"pyarrow"}),
+        ("from ..books import repository", {"."}),
+        ("from collections.abc import Mapping\nimport uuid", {"collections", "uuid"}),
+    ],
+)
+def test_imported_top_modules_detector(source: str, expected: set[str]) -> None:
+    # 아래 검사가 import를 놓치면 ports.py가 기술을 import해도 초록이 된다.
+    assert imported_top_modules(source) == expected
+
+
+# ports.py가 import해도 되는 모듈. 선언에 쓰는 표준 라이브러리만 둔다. 포트에 새 타입이 필요해서
+# 표준 라이브러리의 모듈을 더할 때에는 그것이 특정 기술의 이름이 아닌지 보고 여기에 더한다.
+PORTS_ALLOWED_IMPORTS = {"collections", "dataclasses", "datetime", "typing", "uuid"}
+
+
+def test_ports_module_imports_only_declaration_modules() -> None:
+    imported = imported_top_modules(PORTS_PATH.read_text(encoding="utf-8"))
+
+    assert imported - PORTS_ALLOWED_IMPORTS == set()
 
 
 def test_protocols_are_declared_only_in_ports_module() -> None:
@@ -79,3 +123,26 @@ def test_auth_repository_satisfies_both_store_ports() -> None:
     lookup: LoginLookup = repository
 
     assert store is lookup
+
+
+def test_books_repository_satisfies_book_store_port() -> None:
+    """BooksRepository는 묶음 적재 service의 BookStore를 만족하고, 의존성 함수가 그것을 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름이나 시그니처가 어긋나면 검사가 실패한다.
+    """
+    session = cast(AsyncSession, object())
+    store: BookStore = BooksRepository(session)
+    from_dependency: BookStore = get_books_repository(session)
+
+    assert isinstance(store, BooksRepository)
+    assert isinstance(from_dependency, BooksRepository)
+
+
+def test_zip_bundle_reader_satisfies_bundle_reader_port() -> None:
+    """ZipBundleReader는 묶음 적재 service의 BundleReader를 만족한다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름이나 시그니처가 어긋나면 검사가 실패한다.
+    """
+    reader: BundleReader = ZipBundleReader(max_uncompressed_bytes=1)
+
+    assert isinstance(reader, ZipBundleReader)

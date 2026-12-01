@@ -13,6 +13,7 @@ from alembic import context
 from sqlalchemy.engine import Connection
 
 from app.auth import models as auth_models
+from app.books import models as book_models
 from app.core.config import get_settings
 from app.core.database import create_engine
 from app.core.models import Base
@@ -26,7 +27,7 @@ if config.config_file_name is not None:
 
 # 모델 모듈을 import해야 그 테이블이 Base.metadata에 실린다. 기능의 모델을 더하면 여기에 더한다.
 # 빠뜨리면 `alembic revision --autogenerate`가 그 테이블을 지우는 리비전을 만든다.
-MODEL_MODULES = (auth_models,)
+MODEL_MODULES = (auth_models, book_models)
 target_metadata = Base.metadata
 
 

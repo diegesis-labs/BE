@@ -57,7 +57,18 @@ def test_env_files_are_excluded_from_build_context(path: str) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    [".venv", ".git", "phases", "docs", "tests", "var", ".pytest_cache", ".ruff_cache"],
+    [
+        ".venv",
+        ".git",
+        "phases",
+        "docs",
+        "tests",
+        "var",
+        # 예시 묶음의 견본 본문(저작권이 있음)과 만든 zip이 놓인다(E3 S3.6, 3차 리뷰 SEC-3).
+        "samples",
+        ".pytest_cache",
+        ".ruff_cache",
+    ],
 )
 def test_local_only_folders_are_excluded_from_build_context(path: str) -> None:
     assert excluded(path), f"{path}가 빌드 맥락에 들어간다"

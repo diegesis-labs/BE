@@ -123,6 +123,12 @@ sequenceDiagram
 
 위 표에 없는 상태 코드로 응답할 때에는 그 HTTP 상태의 영문 이름을 대문자와 밑줄로 쓴 값을 `code`로 씁니다. 예를 들어 409이면 `CONFLICT`입니다.
 
+OpenAPI 문서(`/api/openapi.json`, `/api/docs`)에는 엔드포인트마다 그 엔드포인트가 낼 수 있는 오류가 상태 코드별로 모두 실려 있습니다([ADR-052](ADR.md#adr-052-openapi-문서에-경로가-내는-오류-응답을-모두-싣는다)).
+
+- `code`마다 스키마가 하나이고, 그 스키마의 `code`는 값 하나로 고정되어 있습니다. 같은 상태 코드에 `code`가 여럿이면 `anyOf`로 묶여 있습니다.
+- `500 INTERNAL_ERROR`는 모든 엔드포인트에, `403 ORIGIN_MISMATCH`는 `GET`, `HEAD`, `OPTIONS`가 아닌 모든 엔드포인트에 실립니다.
+- 없는 경로의 `404`와 경로에 없는 메서드의 `405`는 어느 엔드포인트의 응답도 아니므로 실리지 않습니다.
+
 ### 2.4 상태를 바꾸는 요청의 출처 확인
 
 백엔드는 `GET`, `HEAD`, `OPTIONS`를 뺀 모든 요청에서, 그 요청이 프론트엔드의 화면에서 왔는지 확인합니다. 다른 사이트의 화면이 사용자의 쿠키를 실어 상태를 바꾸는 요청을 보내는 것(CSRF)을 막기 위해서입니다([ADR-027](ADR.md#adr-027-로그인-흐름과-로그인-상태의-보안-보강)). 확인하는 순서는 다음과 같습니다.
@@ -174,7 +180,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 - `Cookie` 헤더의 `diegesis_session`은 로그인 상태를 담은 쿠키이며, 예시에 적힌 값은 형태를 보여 주기 위한 것입니다. 이 헤더는 프론트엔드가 `credentials: 'include'`로 요청하면 브라우저가 자동으로 붙이므로, 프론트엔드 코드가 직접 다루지 않습니다.
 - `Content-Type: application/json` 헤더는 요청에 JSON 본문이 있을 때에만 붙입니다.
 - `GET`과 `HEAD`가 아닌 요청에는 브라우저가 `Origin` 헤더를 자동으로 붙이며, 백엔드는 이 값을 확인합니다(2.4절). 예시에서는 로그아웃에만 적고 나머지에서는 생략합니다.
-- 요청이 실패했을 때의 응답은 모든 엔드포인트가 2.3절의 형식을 따르므로, 이 절에서는 성공했을 때의 응답만 적습니다.
+- 요청이 실패했을 때의 응답은 모든 엔드포인트가 2.3절의 형식을 따르므로, 이 절에서는 성공했을 때의 응답만 적습니다. 엔드포인트마다 어떤 상태와 `code`로 실패할 수 있는지는 OpenAPI 문서에 있습니다(2.3절).
 
 ### 4.1 헬스체크
 
@@ -751,7 +757,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **설명**
     - 에러의 형식은 2.3절과 같고, `BUNDLE_INVALID`의 `detail`은 `{ "file", "line_no", "reason" }`의 목록입니다. `file`은 문제가 있는 파일의 이름이며, 특정 파일을 가리킬 수 없으면 빈 문자열 `""`입니다. `line_no`는 그 파일에서 문제가 있는 줄의 번호이며 1부터 셉니다. `manifest.json`이나 Parquet 파일처럼 줄을 가리킬 수 없는 오류에는 `line_no`가 없습니다.
-    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, 묶음을 푼 크기가 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 클 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
+    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, 묶음을 푼 크기가 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 클 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 받는 `schema_version_no`는 설정값 `BOOK_BUNDLE_SCHEMA_VERSION_NO`입니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
     - 규격에 없는 필드는 오류가 아닙니다. 백엔드는 그 필드를 무시하고 적재한 뒤, 성공 응답의 `ignored_fields`로 알립니다. 관리자 화면은 이 목록을 보여 주어, 필드 이름을 잘못 적은 것을 알아챌 수 있게 합니다.
     - 벡터의 길이가 1이 아니어도 오류가 아닙니다. 백엔드는 그 벡터를 정규화해서 저장하고, 성공 응답의 `normalized_embeddings`로 알립니다. 다만 값에 NaN이나 무한대가 있는 벡터와 길이가 0인 벡터는 `BUNDLE_INVALID`로 거부합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)).
     - 같은 책을 다시 올리면 기존 내용을 지우지 않고 새 버전으로 쌓으며, 독자에게는 가장 최신 버전만 보입니다([ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)).
@@ -789,19 +795,19 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       else 요청을 받음
         R->>S: 묶음 적재 (파일)
 
-        S->>B: 묶음 열기
+        S->>B: 묶음 읽기
         B->>B: zip 목차 읽기, 푼 크기의 합 확인
         B->>B: manifest.json 읽기
-        B-->>S: 목차와 manifest.json
-        Note over S,B: zip으로 읽을 수 없거나, 푼 크기가 상한을 넘거나,<br/>manifest.json이 없거나, bundle_type이나 schema_version_no를<br/>받을 수 없으면 여기에서 422 BUNDLE_INVALID로 끝납니다.
+        B->>B: sentences.jsonl, scenes.jsonl, 벡터 파일 읽기
+        B-->>S: manifest.json, 문장, 장면, 장면 벡터, 읽지 못한 곳의 오류
+        Note over S,B: zip으로 읽을 수 없거나, 푼 크기가 상한을 넘거나,<br/>manifest.json이 없으면 여기에서 422 BUNDLE_INVALID로 끝납니다.
 
         S->>P: 등록된 임베딩 모델 조회
         P->>DB: SELECT embedding_models
         DB-->>P: 모델의 이름과 차원
         P-->>S: 모델의 이름과 차원
 
-        S->>B: sentences.jsonl, scenes.jsonl, 벡터 파일 읽기
-        B-->>S: 문장, 장면, 장면 벡터
+        Note over S: bundle_type이나 schema_version_no를 받을 수 없으면<br/>나머지를 검사하지 않고 422 BUNDLE_INVALID로 끝납니다.
         S->>S: 묶음 전체 검증 (AI_CONTRACT.md 5절)
         S->>S: 규격에 없는 필드 모으기
         S->>S: 길이가 1이 아닌 벡터를 정규화하고 수 세기

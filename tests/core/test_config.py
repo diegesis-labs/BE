@@ -1,4 +1,6 @@
-"""설정 클래스의 테스트 (TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, 그리고 로그인 설정값).
+"""설정 클래스의 테스트.
+
+TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, TC-3.2.10, TC-3.5.12, 그리고 로그인 설정값.
 
 설정 클래스는 작업 경로의 `.env.local`을 읽는다. 테스트는 작업 경로를 임시 폴더로 옮겨서
 그 안의 `.env.local`만 보이게 하고, 관련 환경변수를 지운 상태에서 확인한다.
@@ -32,6 +34,9 @@ SETTING_FIELDS = {
     "google_client_secret",
     "login_session_ttl_hours",
     "login_cookie_name",
+    "bundle_max_size_mb",
+    "bundle_max_uncompressed_size_mb",
+    "book_bundle_schema_version_no",
 }
 
 # DATABASE_URL 말고 기본값이 없는 값. `.env.local`에 이 줄들을 함께 적으면 DATABASE_URL 하나만
@@ -473,3 +478,66 @@ def test_cookie_secure_ignores_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings.frontend_url == TEST_FRONTEND_URL
     assert settings.cookie_secure is False
+
+
+# --- TC-3.2.10, TC-3.5.12: 묶음 적재의 설정값 (docs/CONFIGURATION.md 3.6절, ADR-049) ---
+#
+# MUSIC_BUNDLE_SCHEMA_VERSION_NO는 음악 묶음을 적재하는 Epic(E5)에서 설정 클래스에 더한다(ADR-049).
+# `.env.example`에 그 줄이 있어도 클래스에 생기지 않았다는 것은 위의 SETTING_FIELDS 비교가 본다.
+
+BUNDLE_SETTINGS = [
+    ("BUNDLE_MAX_SIZE_MB", "bundle_max_size_mb"),
+    ("BUNDLE_MAX_UNCOMPRESSED_SIZE_MB", "bundle_max_uncompressed_size_mb"),
+    ("BOOK_BUNDLE_SCHEMA_VERSION_NO", "book_bundle_schema_version_no"),
+]
+
+
+def test_bundle_values_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """세 값을 주지 않으면 30, 100, 1이다."""
+    set_required_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert settings.bundle_max_size_mb == 30
+    assert settings.bundle_max_uncompressed_size_mb == 100
+    assert settings.book_bundle_schema_version_no == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "field", "value", "expected"),
+    [
+        ("BUNDLE_MAX_SIZE_MB", "bundle_max_size_mb", "20", 20),
+        ("BUNDLE_MAX_UNCOMPRESSED_SIZE_MB", "bundle_max_uncompressed_size_mb", "200", 200),
+        ("BOOK_BUNDLE_SCHEMA_VERSION_NO", "book_bundle_schema_version_no", "2", 2),
+        # 1은 받는 가장 작은 값이다. 하한을 1보다 크게 잡은 구현을 걸러 낸다.
+        ("BUNDLE_MAX_SIZE_MB", "bundle_max_size_mb", "1", 1),
+        ("BUNDLE_MAX_UNCOMPRESSED_SIZE_MB", "bundle_max_uncompressed_size_mb", "1", 1),
+        ("BOOK_BUNDLE_SCHEMA_VERSION_NO", "book_bundle_schema_version_no", "1", 1),
+    ],
+)
+def test_bundle_values_are_read(
+    monkeypatch: pytest.MonkeyPatch, name: str, field: str, value: str, expected: int
+) -> None:
+    set_required_env(monkeypatch)
+    monkeypatch.setenv(name, value)
+
+    assert getattr(get_settings(), field) == expected
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "thirty"])
+@pytest.mark.parametrize(("name", "field"), BUNDLE_SETTINGS)
+def test_bundle_values_must_be_positive_integers(
+    monkeypatch: pytest.MonkeyPatch, name: str, field: str, value: str
+) -> None:
+    """0이나 음수는 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    크기의 상한이 0이면 어떤 묶음도 받지 못하고, 받는 규격 버전 번호가 0이면 어떤 묶음의 번호와도
+    맞지 않는다. 값이 잘못됐으면 묶음을 올리는 순간이 아니라 서버가 시작하는 순간에 알아야 한다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [(field,)]

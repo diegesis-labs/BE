@@ -29,7 +29,9 @@ pytestmark = pytest.mark.integration
 INSERT_ALLOWED_EMAIL = "INSERT INTO allowed_emails (email, role) VALUES (:email, :role)"
 INSERT_USER = "INSERT INTO users (email, google_sub) VALUES (:email, :google_sub)"
 
-# 이 Epic의 마이그레이션 바로 앞의 리비전(vector 확장을 켜는 리비전).
+# 이 Epic의 마이그레이션과 그 바로 앞의 리비전(vector 확장을 켜는 리비전). head가 아니라 이름으로
+# 가리킨다. 뒤의 Epic이 리비전을 더해도 이 Epic의 리비전만 되돌렸다가 올리기 위해서다.
+AUTH_REVISION = "8bb879ed9e41"
 VECTOR_REVISION = "d98e11845e03"
 AUTH_TABLES = frozenset({"allowed_emails", "users", "login_sessions"})
 
@@ -258,11 +260,11 @@ def test_downgrade_removes_auth_tables_keeping_vector_and_upgrade_restores_them(
 
     asyncio.run(execute_autocommit(admin_url, create_database))
     try:
-        command.upgrade(config, "head")
+        command.upgrade(config, AUTH_REVISION)
         after_first_upgrade = asyncio.run(schema_state(url))
         command.downgrade(config, VECTOR_REVISION)
         after_downgrade = asyncio.run(schema_state(url))
-        command.upgrade(config, "head")
+        command.upgrade(config, AUTH_REVISION)
         after_upgrade = asyncio.run(schema_state(url))
     finally:
         asyncio.run(execute_autocommit(admin_url, remove_database))

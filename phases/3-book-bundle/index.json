@@ -1,0 +1,96 @@
+{
+  "project": "Diegesis BE",
+  "phase": "3-book-bundle",
+  "steps": [
+    {
+      "step": 0,
+      "name": "settings-and-deps",
+      "status": "completed",
+      "started_at": "2026-11-30T21:53:01+0900",
+      "summary": "설정 클래스에 BUNDLE_MAX_SIZE_MB(30)·BUNDLE_MAX_UNCOMPRESSED_SIZE_MB(100)·BOOK_BUNDLE_SCHEMA_VERSION_NO(1)를 1 이상 검증과 함께 더하고, pyarrow·python-multipart를 운영 의존성에 넣었으며, pyarrow의 import 위치(app/adapters/bundle.py만)와 pandas·numpy 부재를 AST 검출기와 그 자체 테스트로 확인한다",
+      "completed_at": "2026-11-30T22:00:38+0900"
+    },
+    {
+      "step": 1,
+      "name": "book-models",
+      "status": "completed",
+      "started_at": "2026-11-30T22:01:52+0900",
+      "summary": "리비전 e4251c1bcbc8(down 8bb879ed9e41)이 embedding_models·books·book_versions·chapters·scenes·scene_embeddings를 만들고 (muq-mulan, 512)·(test-random, 512)를 넣으며, 모델은 app/core/models.py의 EmbeddingModelModel과 app/books/models.py의 BookModel·BookVersionModel·ChapterModel·SceneModel·SceneEmbeddingModel이고, clean_db(truncate_tables)는 모든 테이블을 RESTART IDENTITY CASCADE로 비운 뒤 tests/support/embedding_models.py의 SEEDED_EMBEDDING_MODELS를 insert_seeded_embedding_models로 다시 넣는다",
+      "completed_at": "2026-11-30T22:14:57+0900"
+    },
+    {
+      "step": 2,
+      "name": "bundle-ports",
+      "status": "completed",
+      "started_at": "2026-11-30T22:16:11+0900",
+      "summary": "app/core/ports.py에 묶음 읽기의 BundleError(file, reason, line_no=None)·JsonLine·VectorRow·ReadBundle과 BundleReader.read(data: bytes) -> ReadBundle, 책 저장의 EmbeddingModelInfo·MentionedTrack·ChapterToStore·SceneToStore·BookToStore와 BookStore(list_embedding_models() -> list[EmbeddingModelInfo], save_book_version(book: BookToStore) -> int)를 지시한 모양 그대로 선언했고(필드 추가 없음), tests/support/bundles.py에 BundleDraft(manifest, sentences, scenes, vectors; 파일 이름 속성 sentences_file·scenes_file은 manifest의 files가 문자열이면 그 값, 아니면 sentences.jsonl·scenes.jsonl), normal_bundle(models=((\"muq-mulan\", 512),)) -> BundleDraft, to_read_bundle(draft, *, errors=()) -> ReadBundle(깊은 복사 스냅숏), unit_vector(dim, seed) -> list[float](32비트 실수로 반올림, 값은 SHA-256으로 정해 random에 기대지 않음 — ruff S311과 TC-3.3.12의 난수 가짜 때문), vector_file_name(model_name), FakeBundleReader(result=None; received·thread_ids·call_count), FakeBookStore(models=SEEDED_MODELS, *, version_no=1, save_error=None; models는 바꾸면 다음 호출부터 반영, calls·saved_books 기록)를 두었으며, tests/core/test_ports.py에 두 포트의 선언과 ports.py가 collections·dataclasses·datetime·typing·uuid만 import한다는 단언을 더했다",
+      "completed_at": "2026-11-30T22:29:04+0900"
+    },
+    {
+      "step": 3,
+      "name": "books-repository",
+      "status": "completed",
+      "started_at": "2026-11-30T22:30:20+0900",
+      "summary": "app/books/repository.py에 BookStore를 구조적으로 만족하는 BooksRepository(list_embedding_models: 부를 때마다 이름순 SELECT, save_book_version: books를 INSERT ... ON CONFLICT (id) DO UPDATE로 넣거나 제목·저자·언어·updated_at을 덮어써 잠근 뒤 max(version_no)+1, 옛 is_current 내림, 새 버전 넣기, 챕터·장면(RETURNING id, external_id)·벡터를 파라미터 목록으로 한 번에 넣기, 커밋하지 않음; tags·gems가 없으면 JSONB(none_as_null=True)로 SQL NULL, 모델은 이름의 스칼라 서브쿼리로 찾아 미등록이면 NOT NULL 위반 IntegrityError를 그대로 올림)와 의존성 함수 get_books_repository(session: DbSession)를 두었고(app/main.py에는 아직 잇지 않음), tests/support/bundles.py에 normal_book_to_store(models=((\"muq-mulan\", 512),)) -> BookToStore(챕터 (1, 제1장, 0~5)·(2, 제2장, 6~9), content는 {\"paragraphs\": [...]}로 문단 0·3·6·8에서 나뉨, 장면 s1·s2·s3은 라벨·언급 곡 없음, 벡터는 같은 models의 normal_bundle()과 같은 값)와 그 테스트를 더했으며, tests/books/test_repository.py가 TC-3.1.8~3.1.12(3.1.10은 새 책과 이미 있는 책 둘 다)와 미등록 모델의 IntegrityError, 장면 3개와 60개의 저장이 같은 수의 문장을 보낸다는 것을 SQL로 확인한다",
+      "completed_at": "2026-11-30T22:46:31+0900"
+    },
+    {
+      "step": 4,
+      "name": "bundle-adapter",
+      "status": "completed",
+      "started_at": "2026-11-30T22:47:47+0900",
+      "summary": "app/adapters/bundle.py에 BundleReader를 구조적으로 만족하는 ZipBundleReader(max_uncompressed_bytes=...)와 from_settings(settings)(BUNDLE_MAX_UNCOMPRESSED_SIZE_MB × 1024 × 1024)를 두었다(app/main.py에는 아직 잇지 않음). read는 예외를 던지지 않고 zip을 메모리에서 열어(못 열면 file \"\"), 목차의 file_size 합이 상한을 넘으면 어떤 항목도 열지 않고 file \"\" 오류, 최상위 manifest.json을 읽고(없음·JSON 아님·UTF-8 아님은 manifest.json 오류, 폴더 안의 같은 이름은 최상위가 아님), files.sentences·files.scenes(JSONL)와 files.embeddings의 값(Parquet)을 문자열인 것만 겹치지 않게 꺼내 파일마다 읽는다. 항목은 file_size+1바이트까지만 읽고 풀린 양이 다르면 그 파일의 오류, JSONL은 `\\n`으로만 나눠 1부터(빈 줄 포함) 세고 공백뿐인 줄은 건너뛰며 JSON이 아닌 줄(NaN·Infinity·RecursionError 포함)은 그 line_no의 오류, 벡터 파일은 pyarrow로 id·embedding 열만 읽어 VectorRow(embedding은 Python 실수 목록, 목록이 아닌 행은 그 파일의 오류)로 준다. 읽지 못한 파일은 키를 넣지 않고 같은 오류는 한 번만 담는다. tests/support/bundles.py에 to_zip_bytes(draft, *, float_type: Literal[\"float32\", \"float64\"] = \"float32\", overrides: Mapping[str, bytes | None] | None = None, extra: Mapping[str, bytes] | None = None) -> bytes(최상위에 deflate로 manifest.json·JSONL·Parquet(id 문자열, embedding float_type의 목록); overrides는 있는 항목을 바꾸거나 None이면 빼고 없는 이름이면 KeyError, extra는 이름 그대로 더하고 있는 이름이면 ValueError, JSON에 NaN이 있으면 ValueError)를 더했고, tests/adapters/test_bundle.py가 TC-3.2.1~3.2.9를, tests/core/test_ports.py가 BundleReader 만족을, tests/infra/test_dependencies.py의 TC-3.2.11이 pyarrow importer == {app/adapters/bundle.py}를 확인한다",
+      "completed_at": "2026-11-30T23:06:41+0900"
+    },
+    {
+      "step": 5,
+      "name": "validation-structure",
+      "status": "completed",
+      "started_at": "2026-11-30T23:07:59+0900",
+      "summary": "app/admin/validation.py에 IgnoredField(file, field)·NormalizedEmbeddings(file, count)·BookValidation(book, errors, ignored_fields, normalized_embeddings)과 순수 함수 validate_book_bundle(bundle, *, registered_models, accepted_schema_version_no)를 두었다(app/에서는 app.core.ports만, 그 밖에는 json·re·collections.abc·dataclasses·typing만 import). manifest가 객체가 아니거나 bundle_type이 book이 아니거나 schema_version_no가 인자와 다르면 manifest.json의 오류 하나로 끝내고, 아니면 _BookChecker가 manifest(created_at, book의 필드, book.id 형식과 64자, embedding_models의 등록·차원·중복, files와 files.embeddings의 짝. 등록되지 않은 모델은 짝 검사에서 빼고, embedding_models를 다 읽지 못하면 짝을 보지 않음) → sentences(idx 연속. idx를 읽지 못한 줄과 어댑터가 읽지 못한 줄은 기대한 인덱스로 치고, 이어지지 않은 줄 다음은 두 해석을 모두 받으며, 마지막 문장 인덱스를 돌려줌) → 챕터(chapter_no는 목록의 위치로, first_sentence_idx는 첫 챕터 0, 앞의 맞는 챕터보다 큼, 마지막 문장 인덱스 이하) → scenes(id 중복은 뒤의 줄, 범위, 범위가 맞는 장면끼리만 겹침 검사, 평가 라벨, mentioned_tracks)의 순서로 오류를 모두 모은다. 어댑터가 읽지 못한 파일은 그 파일에 기대는 검사를 건너뛰고, 오류 없이 빠진 파일은 그 파일의 오류를 낸다. book은 이 로직의 오류나 bundle.errors가 하나라도 있으면 None이다. 다음 step이 채울 자리: _BookChecker._check_chapters의 content={\"paragraphs\": []}, _BookChecker._embeddings_as_read(검사 없이 같은 id의 첫 행 값을 모델별로 모으고 check()가 장면마다 담음), validate_book_bundle의 ignored_fields=()와 normalized_embeddings=(). tests/admin/test_validation.py가 TC-3.3.1~3.3.4(하위 표의 모든 행, 모델 이름을 두 곳에서 함께 바꾼 경우 더함), TC-3.3.6의 뒤의 경우, TC-3.3.11~3.3.13, 따라 나오는 오류의 경우들, 해시 시드를 바꾼 두 프로세스의 오류 순서, validation.py의 import(AST)를 확인한다",
+      "completed_at": "2026-11-30T23:36:37+0900"
+    },
+    {
+      "step": 6,
+      "name": "validation-vectors",
+      "status": "completed",
+      "started_at": "2026-11-30T23:37:57+0900",
+      "summary": "app/admin/validation.py의 validate_book_bundle에 벡터 파일의 검사(모델마다: id가 문자열인가, 없는 장면을 가리키지 않는가, 한 장면에 행이 하나인가, 모든 장면에 벡터가 있는가, 값이 모두 실수(bool·문자열 아님, 정수는 받음)이고 그 수가 manifest의 차원과 같은가, NaN·무한대·길이 0이 없는가; 오류는 file이 그 벡터 파일이고 line_no 없이 reason에 장면 ID, 벡터 하나에 오류 하나), math.hypot으로 잰 길이가 1에서 NORM_TOLERANCE(0.001)를 넘게 벗어난 벡터만 가장 큰 값으로 먼저 나눈 뒤 길이로 나누는 정규화(이하는 받은 값 그대로, 32비트 반올림 없음, 언제나 새 목록)와 파일별 수(0인 파일은 담지 않고 오류가 있어도 센 만큼 담음), 규격에 없는 필드를 파일별로 점으로 이은 이름(목록 항목은 인덱스 없이, 같은 필드는 한 번)으로 모으는 ignored_fields, 챕터 본문을 {\"paragraphs\": [{paragraph_idx, sentences: [{idx, text}]}]}로 조립(챕터의 첫 문장은 언제나 문단의 시작, paragraph_idx는 챕터마다 0부터)을 더했다. 따라 나오는 오류를 막으려고 장면 파일을 못 읽었거나 줄을 못 읽었거나 id를 못 읽은 줄이 있거나 장면이 없으면 없는 장면·벡터 없는 장면 검사를 건너뛰고, 장면 id가 겹치면 없는 장면 검사와 그 id의 행 중복 검사를 건너뛰며, id가 문자열이 아닌 행이 있는 파일은 벡터 없는 장면 검사를 건너뛰고, manifest 오류가 난 모델(미등록·차원 다름·차원 못 읽음)은 차원만 견주지 않고(_ModelFile.dim=None), 어댑터가 오류와 함께 못 읽은 벡터 파일은 검사하지 않되 오류 없이 빠진 파일은 그 파일의 오류를 낸다. tests/admin/test_validation_vectors.py가 TC-3.3.1(결과 == normal_book_to_store()), TC-3.3.5(표의 모든 행), TC-3.3.6 앞의 경우, TC-3.3.7~3.3.10, 1.001(float)은 두고 그 다음 실수는 나누는 경계, 넘치거나 작은 값의 정규화, 따라 나오는 오류의 경우들, 정규화가 있는 묶음의 TC-3.3.12와 해시 시드를 확인하고, tests/admin/test_validation.py의 벡터 오류를 세지 않던 단언은 벡터 오류가 없음을 단언하도록 바꿨다",
+      "completed_at": "2026-11-30T23:58:59+0900"
+    },
+    {
+      "step": 7,
+      "name": "admin-service",
+      "status": "completed",
+      "started_at": "2026-12-01T00:00:19+0900",
+      "summary": "app/admin/service.py에 BundleLoadResult(bundle_type, book_id, version_no, ignored_fields, normalized_embeddings)와 BundleService(*, reader: BundleReader, store: BookStore, book_schema_version_no: int)를 두었다(app/에서는 app.core.errors·app.core.ports·app.admin.validation만, 그 밖에는 asyncio·logging·collections.abc·dataclasses만 import, 설정은 읽지 않음). load(data)는 reader.read를 asyncio.to_thread로 돌리고, manifest_read가 거짓이면 읽기의 오류만으로 BUNDLE_INVALID를 올리며(검증·저장소 호출 없음), 아니면 store.list_embedding_models()를 부를 때마다 읽어 validate_book_bundle(생성자가 받은 번호를 그대로 넘김)을 스레드에서 돌리고, 읽기의 오류를 먼저·검증의 오류를 다음에 자르지 않고 합쳐 하나라도 있으면 AppError(422, \"BUNDLE_INVALID\", \"묶음이 규격에 맞지 않습니다.\", detail=[{file, reason, line_no(있을 때만)}])를 올리고 저장하지 않는다. 오류가 없는데 book이 None이면 RuntimeError, 오류가 없으면 이벤트 루프에서 save_book_version을 불러(예외는 잡지 않고 그대로, 커밋 없음) 결과를 돌려준다. 로그는 INFO로 성공 때 책 ID·버전·장면 수·무시한 필드 수·정규화한 벡터 수, 거부 때 오류 수(읽기·검증별)만 남기고 본문·캡션·reason은 남기지 않는다. tests/admin/test_service.py가 TC-3.4.1~3.4.8, 결과의 ignored_fields·normalized_embeddings 전달, 생성자의 규격 버전 번호(2), line_no 키의 유무, 오류 150개를 자르지 않음, 검증 약속 위반의 RuntimeError, 검증·저장소가 도는 스레드, import(AST)를 확인한다",
+      "completed_at": "2026-12-01T00:12:21+0900"
+    },
+    {
+      "step": 8,
+      "name": "admin-router",
+      "status": "completed",
+      "started_at": "2026-12-01T00:13:41+0900",
+      "summary": "app/admin/router.py에 POST /api/admin/bundles를 두었다(관리자 관문은 경로의 dependencies=[Depends(require_admin)]로 다른 의존성보다 먼저 풀고, file을 경로 함수의 매개변수로 받지 않고 관문을 통과한 뒤 Request로 form을 읽으며, OpenAPI 요청 본문은 openapi_extra로 multipart/form-data의 file(type string, format binary, contentMediaType)을 적음). 의존성은 set_bundle_reader_factory(app, factory)로 넣어 둔 함수를 get_bundle_reader(request)가 요청 때 읽은 설정으로 부르고(조립되지 않은 앱이면 RuntimeError), get_bundle_service(reader, store)가 get_books_repository의 BooksRepository와 요청 때 읽은 BOOK_BUNDLE_SCHEMA_VERSION_NO로 BundleService를 만든다. 본문은 BUNDLE_MAX_SIZE_MB×1024×1024 + MULTIPART_OVERHEAD_BYTES(64KiB)까지만 넘겨주는 receive로 읽어 넘으면 다 읽기 전에 413, file 필드 파일의 실제 바이트 수가 상한보다 크면 413 CONTENT_TOO_LARGE(묶음이 너무 큽니다.; 같으면 받고 Content-Length는 보지 않음), file에 파일이 없으면(다른 이름의 필드, JSON, urlencoded, 깨진 multipart, 글자 값, 빈 본문) loc (body, file)의 RequestValidationError를 올려 app/core/errors.py가 400 VALIDATION_ERROR(detail의 field file)로 바꾸고, 결과는 app/admin/schemas.py의 BundleLoadResponse(bundle_type Literal[book], book{id, version_no}, ignored_fields, normalized_embeddings; 빈 목록도 뺌 없이)로 응답하며 커밋하지 않는다. app/main.py가 admin 라우터를 등록하고 set_bundle_reader_factory(app, ZipBundleReader.from_settings)를 넣는다. tests/admin/test_router.py(unit)가 TC-3.5.5, TC-3.5.6(chunked 포함), TC-3.5.11, 본문 상한 초과의 413, 상한을 요청 때 읽음, 관문이 본문보다 먼저(401·403과 ASGI receive를 부르지 않음), filename·Content-Type 무시, 응답 변환, app/admin의 import 방향을, tests/admin/test_router_integration.py(integration)가 TC-3.5.1~3.5.4, TC-3.5.7~3.5.10, TC-3.5.13을 확인한다. 통합 테스트에서 관리자의 쿠키는 같은 파일의 add_admin_login(url) -> str이 만든다(add_login(url, email, *, role)이 allowed_emails·users·login_sessions에 문장마다 트랜잭션 하나로 넣고 쿠키 값을 돌려줌; 업로드는 같은 파일의 upload(client, token, data, *, origin, filename, content_type)). tests/test_main_routes.py는 PUBLIC_ROUTES를 고치지 않고 EXPECTED_ROUTES에 새 경로를 더했고, 상태를 바꾸는 경로를 손으로 나열하던 출처 확인 감지기의 자체 테스트에 새 경로(출처 확인이 없으면 관문에서 401)를 더했다",
+      "completed_at": "2026-12-01T00:31:42+0900"
+    },
+    {
+      "step": 9,
+      "name": "sample-bundles",
+      "status": "completed",
+      "started_at": "2026-12-01T00:33:02+0900",
+      "summary": "scripts/make_sample_bundles.py를 두었다. `uv run python -m scripts.make_sample_bundles [--input PATH] [--output-dir DIR]`(기본값은 레포 최상위의 samples/books.json과 samples/, main(argv) -> int)로 돌며, 견본의 본문 파일(책의 목록; id·title·author(없거나 null 가능)·language·chapters[{title, paragraphs: [[문장]]}], 그 밖의 필드는 읽지 않음)을 읽어 책마다 <출력 폴더>/<책 ID>.zip(manifest.json·sentences.jsonl·scenes.jsonl·scene_embeddings.test-random.parquet, 규격 1)을 만든다. 본문은 입력 그대로(idx는 책 전체 0부터, is_paragraph_start는 입력의 문단 시작에서만, first_sentence_idx는 입력의 챕터 경계), 장면은 챕터마다 첫 문단을 빼고(장면이 없는 위치) 나머지 문단을 3개씩 묶어 scene_0001부터 붙이며, 종류는 순서대로 돌아가며 언급 곡 있음·평가 라벨 있음·둘 다 없음(장면이 3개 미만인 책은 입력 오류), 캡션·라벨·언급 곡은 고정된 자리 채움, 벡터는 test-random(512)으로 길이 1로 정규화한 32비트 실수다. 지시와 다른 점: 난수는 random.Random 대신 책 ID를 시드로 한 hashlib.shake_256으로 만든다(ruff S311이 random 모듈을 막고(ADR-027) noqa와 설정 완화는 금지라서). created_at(2026-12-01T00:00:00Z)·zip의 파일 시각·순서·deflate 수준 9·속성·JSON의 키 순서와 구분자를 고정하고 Parquet는 압축 없이 써서 같은 입력에 바이트까지 같은 zip이 나온다. app/·설정·네트워크·데이터베이스에 닿지 않고(pyarrow만 씀, pandas·numpy 없음), 입력 파일이 없으면 README의 \"예시 묶음 만들고 올리기\" 절을 알리고, 입력이 JSON이 아니거나 모양이 틀리면 틀린 곳(books[i].chapters[j].paragraphs[k] 꼴)을 모두 알리며, 두 경우 모두 2로 끝나고 어떤 파일도 만들지 않는다(모든 책을 메모리에서 만든 뒤에 씀). .gitignore에 samples/를 넣고 tests/infra/test_gitignore.py에 samples/books.json·samples/unsu-joeun-nal.zip의 단언을 더했으며, tests/infra/test_make_sample_bundles.py가 TC-3.6.1(소켓 가짜, ZipBundleReader와 validate_book_bundle로 오류·무시한 필드·정규화 없음), TC-3.6.2(서로 다른 PYTHONHASHSEED와 가짜 시각(time·datetime·zipfile에 닿는지 자체 테스트)의 두 하위 프로세스, 책마다 벡터가 다름), TC-3.6.3(입력에서 계산한 문단·챕터 경계와 대조), TC-3.6.4, 틀린 입력의 경우들, import(AST), TC-3.6.5(integration, tests/admin/test_router_integration.py의 add_admin_login·upload)를 확인한다",
+      "completed_at": "2026-12-01T00:47:53+0900"
+    },
+    {
+      "step": 10,
+      "name": "readme-ops",
+      "status": "completed",
+      "started_at": "2026-12-01T00:49:16+0900",
+      "summary": "README의 \"허용 목록에 사람 넣고 빼기\" 다음에 ### 절 셋을 더했다: \"임베딩 모델 넣고 빼기\"(example-model 768을 넣는 블록·빼는 블록·목록 블록을 나눔, 이름의 대소문자, 벡터가 남은 모델은 못 뺀다는 것, ADR-043 링크), \"예시 묶음 만들고 올리기\"(gh api로 samples/books.json 받기, uv run python -m scripts.make_sample_bundles와 --input·--output-dir, 관리자 화면이나 curl -w '%{time_total}'·Origin·<diegesis_session 쿠키 값> 자리 표시·file=@samples/<책 ID>.zip으로 로컬 주소에 올리기, 운영은 <백엔드 주소>와 운영 FRONTEND_URL, 응답의 version_no와 다시 올리면 1 커짐, 운영의 걸린 시간은 INFRA.md 3.1절의 \"요청 시간 제한\"에 적음), \"예시 책 지우기\"(BEGIN; DELETE FROM books WHERE id IN (세 권); DELETE FROM embedding_models WHERE name = 'test-random'; COMMIT;, D-58·ADR-047). test_readme_allowlist.py의 section_lines·code_blocks·plain_dsn·fetch·run_blocks를 tests/support/readme.py로 옮기고(section_sql(markdown, title)이 절이 없거나 sql 블록이 없으면 ValueError, read_readme()) 그 테스트를 tests/support/test_readme.py로 옮겼으며, tests/infra/test_readme_bundle_sql.py가 TC-3.7.1(블록마다 embedding_models를 보고 넣기 전후의 차이로 예로 든 모델을 알아내며 seed 두 모델은 번호·차원·만든 시각까지 그대로), TC-3.7.2(BooksRepository로 test-random 예시 책 세 권(한 권은 두 버전)과 muq-mulan의 keep-me를 저장·커밋한 뒤 다섯 테이블을 책별로 보고 keep-me 행은 그대로, 전체 행 수, test-random만 사라짐), README를 틀리게 바꾼 문서(테이블 이름, muq-mulan 차원 변경, test-random 삭제, 빼는 문장 없음, 모델을 책보다 먼저, 조건 없는 DELETE, books 행이 남음)로 확인이 실패함, DELETE의 대상이 books·embedding_models 순서뿐, 바뀐 제목은 ValueError, 예시 묶음 절의 스크립트 명령(parse_args로 인자 확인, 기본 입력 경로)과 README_SECTION 일치, curl 예시의 file·Origin·쿠키 자리 표시, README 전체에 실제 같은 쿠키와 curl 안의 run.app이 없음(검출기 자체 테스트 포함)을 확인한다. 다른 문서와 어긋나는 것은 찾지 못했다",
+      "completed_at": "2026-12-01T01:02:31+0900"
+    }
+  ],
+  "created_at": "2026-11-30T21:53:01+0900",
+  "completed_at": "2026-12-01T01:03:56+0900"
+}

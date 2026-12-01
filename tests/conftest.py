@@ -23,9 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
 from app.auth import models as auth_models
+from app.books import models as book_models
 from app.core.config import get_settings
 from app.core.database import create_engine, create_session_factory
 from app.core.models import Base
+from tests.support.embedding_models import insert_seeded_embedding_models
 from tests.support.postgres import alembic_config, start_database
 from tests.support.settings import (
     SETTING_ENV_NAMES,
@@ -41,7 +43,7 @@ pytest_plugins = ["pytester"]
 
 # 모델 모듈을 import해야 그 테이블이 Base.metadata에 실리고, clean_db가 그 테이블을 비운다.
 # migrations/env.py의 MODEL_MODULES와 같은 모듈을 둔다.
-MODEL_MODULES = (auth_models,)
+MODEL_MODULES = (auth_models, book_models)
 
 
 @pytest.fixture(scope="session")
@@ -103,16 +105,21 @@ def run_in_new_event_loop[T](coroutine: Coroutine[Any, Any, T]) -> T:
 
 
 async def truncate_tables(url: str) -> None:
-    """Base.metadata의 모든 테이블을 비운다."""
+    """Base.metadata의 모든 테이블을 비운 뒤, 마이그레이션이 넣은 임베딩 모델만 다시 넣는다.
+
+    embedding_models도 Base.metadata에 있으므로 함께 비워진다. 그래서 테스트가 넣은 모델은
+    없어지고, 테스트가 지우거나 고친 모델은 마이그레이션이 넣은 값으로 돌아온다
+    (tests/support/embedding_models.py).
+    번호(IDENTITY)도 처음부터 다시 세어, 모델의 번호가 마이그레이션 직후와 같다.
+    """
     tables = Base.metadata.sorted_tables
-    if not tables:
-        return
     engine = create_engine(url)
     try:
         async with engine.begin() as connection:
             preparer = connection.dialect.identifier_preparer
             names = ", ".join(preparer.format_table(table) for table in tables)
-            await connection.execute(text(f"TRUNCATE {names} CASCADE"))
+            await connection.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+            await insert_seeded_embedding_models(connection)
     finally:
         await engine.dispose()
 
@@ -120,6 +127,8 @@ async def truncate_tables(url: str) -> None:
 @pytest.fixture
 def clean_db(app_env: None, database_url: str, monkeypatch: pytest.MonkeyPatch) -> str:
     """테이블을 모두 비운 통합 테스트용 데이터베이스의 주소. `database_url`과 같은 값이다.
+
+    `embedding_models`에는 마이그레이션이 넣은 두 모델만 남겨 둔다(truncate_tables).
 
     - `app_env`의 설정 위에서 DATABASE_URL만 이 주소로 바꾼다. 그래서 get_settings()로 엔진을 만드는
       코드(앱, 마이그레이션)도 이 데이터베이스에 접속한다.

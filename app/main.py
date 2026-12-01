@@ -7,14 +7,17 @@
 
 from fastapi import FastAPI
 
+from app.adapters.bundle import ZipBundleReader
 from app.adapters.google import GoogleIdentityProvider
+from app.admin.router import router as admin_router
+from app.admin.router import set_bundle_reader_factory
 from app.auth.repository import AuthRepository
 from app.auth.router import router as auth_router
 from app.auth.router import set_identity_provider_factory
 from app.core.database import database_lifespan
-from app.core.errors import register_error_handlers
+from app.core.errors import document_app_errors, register_error_handlers
 from app.core.gate import set_login_lookup_factory
-from app.core.origin import OriginCheckMiddleware
+from app.core.origin import ORIGIN_MISMATCH, OriginCheckMiddleware, checks_origin
 from app.health.router import router as health_router
 
 
@@ -37,6 +40,9 @@ def create_app() -> FastAPI:
     # 앱 전체에 한 번 건다. 등록되지 않은 경로, 공개 경로, 이후에 더할 경로까지 빠짐없이 걸리게 하기
     # 위해서다. 설정은 요청을 받았을 때 읽는다.
     app.add_middleware(OriginCheckMiddleware)
+    # 그 미들웨어가 거절하는 403을 출처를 확인하는 메서드의 모든 경로의 OpenAPI 문서에 싣는다
+    # (ADR-052).
+    document_app_errors(app, ORIGIN_MISMATCH, applies_to=checks_origin)
     app.include_router(health_router)
     app.include_router(auth_router)
     # 로그인 경로의 신원 제공자는 Google 어댑터다. 어댑터를 아는 곳은 이 파일뿐이다
@@ -46,6 +52,11 @@ def create_app() -> FastAPI:
     # 관문(app/core/gate.py)이 로그인 상태를 찾는 곳은 auth의 repository다. core는 기능 폴더를
     # import하지 않으므로 이 파일이 잇는다(ADR-029). 요청마다 그 요청의 세션으로 만든다.
     set_login_lookup_factory(app, AuthRepository)
+    # 묶음 적재 경로(관리자만). 묶음을 읽는 것은 zip 어댑터이며, 신원 제공자와 같이 설정으로
+    # 어댑터를 만드는 함수를 넣어 두고 요청을 받았을 때 만든다. 책을 저장하는 repository는 이 파일이
+    # 아니라 적재 경로가 app/books/의 의존성 함수로 받는다(ADR-033, ADR-048).
+    app.include_router(admin_router)
+    set_bundle_reader_factory(app, ZipBundleReader.from_settings)
     return app
 
 

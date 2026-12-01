@@ -22,6 +22,8 @@
 - 거절 응답은 직접 만들어 돌려준다. 이 미들웨어는 예외 처리기의 바깥에서 돌므로, 여기서 AppError를
   던지면 처리기를 만나지 못하고 500이 된다.
 - 거절한 요청은 메서드, 경로, 받은 `Origin`이나 `Referer`를 로그에 남기고, 쿠키는 남기지 않는다.
+- 거절 응답은 ORIGIN_MISMATCH로 만든다. create_app()이 같은 값을 출처를 확인하는 메서드의 모든
+  경로의 OpenAPI 문서에 싣는다(ADR-052). 확인하는 메서드는 checks_origin 하나로 정한다.
 """
 
 import logging
@@ -31,7 +33,7 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import get_settings
-from app.core.errors import error_response
+from app.core.errors import ErrorKind
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,17 @@ logger = logging.getLogger(__name__)
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 ORIGIN_MISMATCH_MESSAGE = "프론트엔드가 아닌 곳에서 보낸 요청은 받지 않습니다."
+ORIGIN_MISMATCH = ErrorKind(
+    403,
+    "ORIGIN_MISMATCH",
+    ORIGIN_MISMATCH_MESSAGE,
+    when="상태를 바꾸는 요청이 프론트엔드가 아닌 출처에서 왔을 때",
+)
+
+
+def checks_origin(method: str) -> bool:
+    """그 메서드의 요청이 출처 확인을 거치는지. 미들웨어와 OpenAPI 문서(ADR-052)가 함께 쓴다."""
+    return method not in SAFE_METHODS
 
 
 def referer_origin(referer: str) -> str | None:
@@ -76,7 +89,7 @@ class OriginCheckMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # lifespan과 websocket은 HTTP 요청이 아니다. websocket의 연결 요청은 GET이다.
-        if scope["type"] != "http" or scope["method"] in SAFE_METHODS:
+        if scope["type"] != "http" or not checks_origin(scope["method"]):
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
@@ -95,5 +108,4 @@ class OriginCheckMiddleware:
         logger.warning(
             "출처가 맞지 않아 거절한 요청: %s %s (%s)", scope["method"], scope["path"], received
         )
-        response = error_response(403, "ORIGIN_MISMATCH", ORIGIN_MISMATCH_MESSAGE)
-        await response(scope, receive, send)
+        await ORIGIN_MISMATCH.response()(scope, receive, send)

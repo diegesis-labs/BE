@@ -51,7 +51,8 @@ PATH_PARAMETER_VALUE = "1"
 
 EVIL_ORIGIN = "https://evil.example"
 
-# 이 Epic의 네 경로와 헬스체크. 경로를 뽑는 함수가 적어도 이것들은 뽑아야 한다.
+# Epic 1의 네 경로와 헬스체크, Epic 3의 묶음 적재. 경로를 뽑는 함수가 적어도 이것들은 뽑아야
+# 한다. 묶음 적재는 PUBLIC_ROUTES에 없으므로 아래 두 검사가 관문과 출처 확인을 본다(TC-3.5.11).
 EXPECTED_ROUTES = frozenset(
     {
         ("GET", "/api/health"),
@@ -59,6 +60,7 @@ EXPECTED_ROUTES = frozenset(
         ("GET", "/api/auth/google/callback"),
         ("POST", "/api/auth/logout"),
         ("GET", "/api/me"),
+        ("POST", "/api/admin/bundles"),
     }
 )
 
@@ -271,6 +273,14 @@ def test_origin_check_detector_reports_routes_without_origin_check() -> None:
 
     reported = origin_check_failures(app)
 
-    assert {failure.key for failure in reported} == {("POST", "/api/auth/logout"), *added}
-    # 쿠키 없는 로그아웃은 관문을 거치지 않으므로 204가, 붙인 경로는 200이 된다.
-    assert all(failure.status_code in {200, 204} for failure in reported)
+    assert {failure.key for failure in reported} == {
+        ("POST", "/api/auth/logout"),
+        ("POST", "/api/admin/bundles"),
+        *added,
+    }
+    # 쿠키 없는 로그아웃은 관문을 거치지 않으므로 204가, 붙인 경로는 200이 된다. 묶음 적재는 출처
+    # 확인이 없어도 관리자 관문에서 401이 된다.
+    statuses = {failure.key: failure.status_code for failure in reported}
+    assert statuses.pop(("POST", "/api/auth/logout")) == 204
+    assert statuses.pop(("POST", "/api/admin/bundles")) == 401
+    assert set(statuses.values()) == {200}
