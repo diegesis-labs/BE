@@ -218,7 +218,7 @@ def parse_books(value: object) -> tuple[list[SourceBook], list[str]]:
         if book is None:
             continue
         if book.id in seen:
-            problems.append(f"{where}.id: {book.id!r}가 앞의 책과 겹친다.")
+            problems.append(f"{where}.id: {book.id!r}이(가) 앞의 책과 겹친다.")
             continue
         seen.add(book.id)
         books.append(book)
@@ -237,7 +237,7 @@ def _parse_book(item: object, where: str, problems: list[str]) -> SourceBook | N
         BOOK_ID_PATTERN.fullmatch(book_id) and len(book_id) <= BOOK_ID_MAX_LENGTH
     ):
         problems.append(
-            f"{where}.id: {book_id[:BOOK_ID_MAX_LENGTH]!r}는 책의 ID가 될 수 없다. 영소문자와 "
+            f"{where}.id: {book_id[:BOOK_ID_MAX_LENGTH]!r}은(는) 책의 ID가 될 수 없다. 영소문자와 "
             f"숫자의 낱말을 하이픈 하나로 잇고 {BOOK_ID_MAX_LENGTH}자 이하여야 한다"
             "(AI_CONTRACT.md 4.1절)."
         )

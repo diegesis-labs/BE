@@ -859,7 +859,7 @@ class _BookChecker:
                 )
                 self._reporter(name, current.line_no)(
                     f"장면의 범위(문장 {current.start}~{current.end})가 "
-                    f"{partner}(문장 {covering.start}~{covering.end})과 겹칩니다."
+                    f"{partner}(문장 {covering.start}~{covering.end})와(과) 겹칩니다."
                 )
                 continue
             covering = current
@@ -1188,7 +1188,7 @@ def _required(
     """필수 필드의 값. 없거나 종류가 다르면(null 포함) 오류를 내고 None을 돌려준다."""
     value = container.get(key, _MISSING)
     if value is _MISSING:
-        report(f"필수 필드 {path}가 없습니다.")
+        report(f"필수 필드 {path}이(가) 없습니다.")
         return None
     if not kind.accepts(value):
         report(_type_mismatch(path, kind.label, value))
@@ -1278,7 +1278,7 @@ def _optional_unit_interval(scene: Mapping[str, object], key: str, report: Repor
         report(_type_mismatch(key, "실수 또는 null", value))
         return None
     if not -1 <= value <= 1:
-        report(f"{key}({_show(value)})가 -1 이상 1 이하가 아닙니다.")
+        report(f"{key}({_show(value)})이(가) -1 이상 1 이하가 아닙니다.")
         return None
     return float(value)
 

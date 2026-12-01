@@ -185,7 +185,7 @@ class GoogleIdentityProvider:
                 f"토큰 엔드포인트와 통신하지 못함({type(error).__name__})"
             ) from error
         if response.status_code != 200:
-            raise LoginFailedError(f"토큰 교환이 {response.status_code}로 실패함")
+            raise LoginFailedError(f"토큰 교환이 {response.status_code}(으)로 실패함")
         body = _loads_json_object(response.content)
         if body is None:
             raise LoginFailedError("토큰 응답의 본문이 JSON 객체가 아님")
