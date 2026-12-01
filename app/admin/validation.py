@@ -302,18 +302,24 @@ class _SceneIds:
 
     - known: id를 읽은 장면의 ID. 처음 나온 줄의 순서이며 한 번씩이다. 이 장면들에 벡터가 없다는
       것은 complete와 관계없이 견준다. 다른 줄의 ID를 몰라도 판정할 수 있기 때문이다.
-    - complete: 장면 파일의 모든 줄을 읽었고 모든 줄의 id를 저장할 수 있는 문자열로 읽었다. 거짓이면
-      장면의 ID를 다 알 수 없으므로 "없는 장면을 가리킨다"를 견주지 않는다.
+    - complete: 장면 파일의 모든 줄을 읽었고 모든 줄의 id를 문자열로 읽었으며 그 문자열에 저장할 수
+      없는 글자가 없다. 거짓이면 장면의 ID를 다 알 수 없으므로 "없는 장면을 가리킨다"를 견주지
+      않는다.
     - repeated: 두 줄 이상에 나온 ID. 겹친 줄의 장면이 원래 어느 ID였는지 알 수 없으므로, 있으면
       "없는 장면을 가리킨다"를 견주지 않고, 그 ID의 행이 여럿인 것도 오류로 내지 않는다.
+    - too_long: SCENE_ID_MAX_BYTES를 넘는 ID. 그 줄의 오류이므로 known에 넣지 않지만, 읽은 ID이므로
+      complete를 거짓으로 만들지 않는다. 벡터 파일의 그 ID의 행은 "없는 장면을 가리킨다"가 아니다.
+      벡터 파일에 그 ID의 행이 없으면, 그 장면을 다른 ID로 가리켰을 수 있으므로 "없는 장면을
+      가리킨다"를 견주지 않는다.
     """
 
     known: Sequence[str]
     complete: bool
     repeated: frozenset[str]
+    too_long: frozenset[str]
 
 
-_UNKNOWN_SCENE_IDS = _SceneIds(known=(), complete=False, repeated=frozenset())
+_UNKNOWN_SCENE_IDS = _SceneIds(known=(), complete=False, repeated=frozenset(), too_long=frozenset())
 
 
 @dataclass(frozen=True)
@@ -777,12 +783,12 @@ class _BookChecker:
                     )
 
         scene_id = _required_text(scene, "id", "id", report)
-        if scene_id is not None and not _fits_scene_id_limit(scene_id):
+        too_long = scene_id is not None and not _fits_scene_id_limit(scene_id)
+        if scene_id is not None and too_long:
             report(
                 f"id가 UTF-8로 {len(scene_id.encode()):,}바이트입니다. "
                 f"장면의 id는 {SCENE_ID_MAX_BYTES}바이트 이하여야 합니다."
             )
-            scene_id = None
         if scene_id is not None:
             if scene_id in first_line_of:
                 report(
@@ -792,6 +798,8 @@ class _BookChecker:
                 )
             else:
                 first_line_of[scene_id] = line.line_no
+        if too_long:
+            scene_id = None
 
         start = _required_int(scene, "start_sentence_idx", "start_sentence_idx", report)
         end = _required_int(scene, "end_sentence_idx", "end_sentence_idx", report)
@@ -896,9 +904,12 @@ class _BookChecker:
         따라 나오는 오류를 만들지 않도록:
 
         - 장면의 ID를 다 알 수 없거나(ids.complete가 거짓) 장면의 ID가 겹치면, 행이 없는 장면을
-          가리키는지 견주지 않는다. 이 파일에 id를 읽을 수 없는 행이 있으면, 벡터가 없는 장면이
-          있는지 견주지 않는다. 그 행이 그 장면의 벡터일 수 있기 때문이다. 벡터가 없는지는 id를 읽은
-          장면(ids.known)에 대해서만 견주므로, 장면의 ID를 다 알 수 없어도 견준다.
+          가리키는지 견주지 않는다. 너무 긴 장면 ID(ids.too_long) 가운데 이 파일에 행이 없는 것이
+          있어도 견주지 않는다. 그 장면을 다른 ID로 가리킨 행이 있을 수 있기 때문이다. 너무 긴 ID의
+          행은 없는 장면을 가리키는 행이 아니다.
+        - 이 파일에 id를 읽을 수 없는 행이 있으면, 벡터가 없는 장면이 있는지 견주지 않는다. 그 행이
+          그 장면의 벡터일 수 있기 때문이다. 벡터가 없는지는 id를 읽은 장면(ids.known)에 대해서만
+          견주므로, 장면의 ID를 다 알 수 없어도 견준다.
         - 같은 장면의 행이 여럿이면 오류 하나를 내고 앞의 행만 검사한다. 없는 장면을 가리키는 행은
           그 오류 하나만 낸다. 값의 문제는 벡터 하나에 오류 하나다.
         """
@@ -917,7 +928,11 @@ class _BookChecker:
             )
 
         known = set(ids.known)
-        check_targets = ids.complete and not ids.repeated
+        check_targets = (
+            ids.complete
+            and not ids.repeated
+            and all(scene_id in counts for scene_id in ids.too_long)
+        )
         vectors: dict[str, list[float]] = {}
         normalized = 0
         seen: set[str] = set()
@@ -926,7 +941,7 @@ class _BookChecker:
             if not isinstance(scene_id, str) or scene_id in seen:
                 continue
             seen.add(scene_id)
-            if check_targets and scene_id not in known:
+            if check_targets and scene_id not in known and scene_id not in ids.too_long:
                 report(
                     f"없는 장면({_show(scene_id)})을 가리키는 행이 있습니다. "
                     "장면 파일에 그 id의 장면이 없습니다."
@@ -1032,12 +1047,16 @@ class _BookChecker:
 def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneIds:
     """장면 파일의 줄에서 장면의 ID를 읽는다. 줄의 다른 필드에 오류가 있어도 id만 본다.
 
-    저장할 수 없는 글자가 든 ID와 SCENE_ID_MAX_BYTES를 넘는 ID는 읽지 못한 ID로 친다(known에 넣지
-    않는다). 벡터 파일은 그 장면을 다른 ID로 가리킬 수 있으므로(Parquet의 문자열은 짝이 없는
-    서로게이트를 담지 못한다), 견주면 그 ID의 오류에서 "없는 장면을 가리킨다"와 "장면에 벡터가
-    없다"가 따라 나온다.
+    저장할 수 없는 글자가 든 ID는 읽지 못한 ID로 친다(known에 넣지 않고 complete를 거짓으로 한다).
+    벡터 파일은 그 장면을 다른 ID로 가리킬 수 있으므로(Parquet의 문자열은 짝이 없는 서로게이트를
+    담지 못한다), 견주면 그 ID의 오류에서 "없는 장면을 가리킨다"와 "장면에 벡터가 없다"가 따라
+    나온다.
+
+    SCENE_ID_MAX_BYTES를 넘는 ID는 too_long에 따로 둔다. Parquet에 그대로 담기는 문자열이므로,
+    벡터 파일이 그 ID를 그대로 가리키면 다른 행이 없는 장면을 가리키는지 견줄 수 있다.
     """
     known: dict[str, None] = {}
+    too_long: dict[str, None] = {}
     repeated: dict[str, None] = {}
     complete = not has_unread_lines
     for line in sorted(lines, key=lambda line: line.line_no):
@@ -1045,17 +1064,20 @@ def _scene_ids(lines: Sequence[JsonLine], *, has_unread_lines: bool) -> _SceneId
         scene_id = (
             cast("Mapping[str, object]", value).get("id") if isinstance(value, dict) else None
         )
-        if (
-            not isinstance(scene_id, str)
-            or _UNSTORABLE_CHARACTER.search(scene_id)
-            or not _fits_scene_id_limit(scene_id)
-        ):
+        if not isinstance(scene_id, str) or _UNSTORABLE_CHARACTER.search(scene_id):
             complete = False
-        elif scene_id in known:
+        elif scene_id in known or scene_id in too_long:
             repeated[scene_id] = None
+        elif not _fits_scene_id_limit(scene_id):
+            too_long[scene_id] = None
         else:
             known[scene_id] = None
-    return _SceneIds(known=tuple(known), complete=complete, repeated=frozenset(repeated))
+    return _SceneIds(
+        known=tuple(known),
+        complete=complete,
+        repeated=frozenset(repeated),
+        too_long=frozenset(too_long),
+    )
 
 
 def _fits_scene_id_limit(scene_id: str) -> bool:

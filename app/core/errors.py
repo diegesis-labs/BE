@@ -70,14 +70,21 @@ INTERNAL_ERROR = ErrorKind(
     "서버에서 예상하지 못한 문제가 생겼습니다.",
     when="서버 내부에서 예상하지 못한 문제가 생겼을 때",
 )
+# 관문(app/core/gate.py)이 내는 401. 상태만으로 code가 정해지는 HTTP 예외 401도 이 값을 쓴다.
+NOT_AUTHENTICATED = ErrorKind(
+    401,
+    "NOT_AUTHENTICATED",
+    "로그인이 필요합니다.",
+    when="로그인하지 않았거나 로그인 상태가 만료됐을 때",
+)
 
 # docs/API.md 2.3절의 표에서 상태만으로 code가 하나로 정해지는 HTTP 예외의 code와 message.
-# 403은 NOT_ALLOWED와 ADMIN_ONLY 두 가지라서 상태만으로 고를 수 없다. 그 기능이 AppError로 던진다.
-# 표에 없는 상태는 HTTPStatus의 이름을 code로 쓴다(예: 409 → CONFLICT).
+# 403은 NOT_ALLOWED, ADMIN_ONLY, ORIGIN_MISMATCH 여럿이라서 상태만으로 고를 수 없다. 그 오류를 내는
+# 곳이 ErrorKind로 낸다. 표에 없는 상태는 HTTPStatus의 이름을 code로 쓴다(예: 409 → CONFLICT).
 # 400은 FastAPI가 본문을 해석하지 못할 때(UTF-8이 아닌 바이트, 깨진 multipart) 스스로 던진다.
 _HTTP_ERRORS: dict[int, tuple[str, str]] = {
     400: ("VALIDATION_ERROR", _VALIDATION_ERROR_MESSAGE),
-    401: ("NOT_AUTHENTICATED", "로그인이 필요합니다."),
+    401: (NOT_AUTHENTICATED.code, NOT_AUTHENTICATED.message),
     404: ("NOT_FOUND", "요청한 대상을 찾을 수 없습니다."),
     405: ("METHOD_NOT_ALLOWED", "이 경로에서는 쓸 수 없는 메서드입니다."),
     500: (INTERNAL_ERROR.code, INTERNAL_ERROR.message),

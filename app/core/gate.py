@@ -34,18 +34,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import DbSession
-from app.core.errors import ErrorKind, raises
+from app.core.errors import NOT_AUTHENTICATED, ErrorKind, raises
 from app.core.ports import ActiveLogin, LoginLookup
 from app.core.security import hash_token
 
 ADMIN_ROLE = "admin"
 
-NOT_AUTHENTICATED = ErrorKind(
-    401,
-    "NOT_AUTHENTICATED",
-    "로그인이 필요합니다.",
-    when="로그인하지 않았거나 로그인 상태가 만료됐을 때",
-)
 NOT_ALLOWED = ErrorKind(
     403, "NOT_ALLOWED", "허용 목록에 없는 계정입니다.", when="허용 목록에 없는 계정일 때"
 )
