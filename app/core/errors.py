@@ -291,20 +291,33 @@ def _add_documented_errors(app: FastAPI, document: dict[str, Any]) -> None:
                 if existing is not None and existing != response:
                     raise RuntimeError(
                         f"{method} {route.path_format}의 문서에 {status} 응답이 이미 있다. "
-                        "경로가 내는 오류는 responses가 아니라 raises로 적는다(ADR-052)."
+                        "기능 코드가 내는 오류는 raises로만 적고, responses에는 본문을 직접 "
+                        "검증하는 경로의 400(validation_error_openapi_response)만 싣는다"
+                        "(ARCHITECTURE.md 8절, ADR-052)."
                     )
                 responses[str(status)] = response
                 for error in group:
-                    schemas.update(_error_schemas(error))
+                    _merge_schemas(schemas, _error_schemas(error))
             ordered = sorted(responses.items(), key=lambda item: (not item[0].isdigit(), item[0]))
             responses.clear()
             responses.update(ordered)
     if schemas:
-        components = document.setdefault("components", {}).setdefault("schemas", {})
-        for name, schema in schemas.items():
-            if name in components and components[name] != schema:
-                raise RuntimeError(f"OpenAPI 문서에 같은 이름의 다른 스키마가 있다: {name}")
-            components[name] = schema
+        _merge_schemas(document.setdefault("components", {}).setdefault("schemas", {}), schemas)
+
+
+def _merge_schemas(into: dict[str, Any], schemas: Mapping[str, Mapping[str, Any]]) -> None:
+    """스키마를 이름으로 더한다. 같은 이름에 다른 스키마가 이미 있으면 덮지 않고 실패한다.
+
+    오류의 스키마 이름은 code와 DetailItems의 이름에서 나온다. 그래서 경로가 달라도 같은 code를 다른
+    detail로 정의하면 이름이 겹친다. 뒤의 것으로 덮으면 앞 경로의 문서가 실제 응답과 어긋난다.
+    """
+    for name, schema in schemas.items():
+        if name in into and into[name] != schema:
+            raise RuntimeError(
+                f"OpenAPI 문서에 같은 이름의 다른 스키마가 있다: {name}. 같은 code는 앱 전체에서 "
+                "ErrorKind 하나로 정의한다(ADR-052)."
+            )
+        into[name] = schema
 
 
 def _raised_by(function: object) -> tuple[ErrorKind, ...]:
