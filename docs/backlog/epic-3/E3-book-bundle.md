@@ -217,7 +217,7 @@ flowchart TD
 | --- | --- | --- |
 | T3.5.1 | `POST /api/admin/bundles`와 그 응답 형식을 만들어 앱에 등록합니다. 관리자 관문을 걸고, 책을 저장하는 포트의 구현체를 `app/books/repository.py`의 의존성 함수로 넣습니다. `BUNDLE_MAX_SIZE_MB`와 `BOOK_BUNDLE_SCHEMA_VERSION_NO`를 설정 클래스에 추가하고, python-multipart를 의존성에 넣습니다. | `app/admin/router.py`, `app/admin/schemas.py`, `app/main.py`, `app/core/config.py`, `pyproject.toml` |
 
-**대응**: API.md 2.2절, 2.3절, 2.4절, 3절, 4.9절, CONFIGURATION.md 3.6절, ADR-033, ADR-044, ADR-048
+**대응**: API.md 2.2절, 2.3절, 2.4절, 3절, 4.9절, CONFIGURATION.md 3.6절, ADR-033, ADR-044, ADR-048, ADR-052
 
 **못 박을 것**:
 
