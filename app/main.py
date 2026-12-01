@@ -15,9 +15,9 @@ from app.auth.repository import AuthRepository
 from app.auth.router import router as auth_router
 from app.auth.router import set_identity_provider_factory
 from app.core.database import database_lifespan
-from app.core.errors import register_error_handlers
+from app.core.errors import document_app_errors, register_error_handlers
 from app.core.gate import set_login_lookup_factory
-from app.core.origin import OriginCheckMiddleware
+from app.core.origin import ORIGIN_MISMATCH, OriginCheckMiddleware, checks_origin
 from app.health.router import router as health_router
 
 
@@ -40,6 +40,9 @@ def create_app() -> FastAPI:
     # 앱 전체에 한 번 건다. 등록되지 않은 경로, 공개 경로, 이후에 더할 경로까지 빠짐없이 걸리게 하기
     # 위해서다. 설정은 요청을 받았을 때 읽는다.
     app.add_middleware(OriginCheckMiddleware)
+    # 그 미들웨어가 거절하는 403을 출처를 확인하는 메서드의 모든 경로의 OpenAPI 문서에 싣는다
+    # (ADR-052).
+    document_app_errors(app, ORIGIN_MISMATCH, applies_to=checks_origin)
     app.include_router(health_router)
     app.include_router(auth_router)
     # 로그인 경로의 신원 제공자는 Google 어댑터다. 어댑터를 아는 곳은 이 파일뿐이다

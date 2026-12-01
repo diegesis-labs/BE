@@ -1064,7 +1064,8 @@ def _fits_scene_id_limit(scene_id: str) -> bool:
 
 
 def _chapter_content(sentences: Sequence[_Sentence], first: int, last: int) -> dict[str, object]:
-    """챕터의 본문. docs/API.md 4.6절 응답의 paragraphs와 같은 모양이다(ADR-016).
+    """챕터의 본문. `{"paragraphs": [...]}`이며, 그 배열은 docs/API.md 4.6절 응답의 paragraphs와
+    같은 모양이다(docs/ARCHITECTURE.md 6절, ADR-016).
 
     문단은 is_paragraph_start가 참인 문장에서 시작하고, 챕터의 첫 문장은 그 값과 관계없이 문단의
     시작이다. paragraph_idx는 챕터마다 0부터 센다. 문장에는 책 전체의 idx와 text만 담는다.

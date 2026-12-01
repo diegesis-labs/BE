@@ -14,13 +14,21 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.core.errors import AppError, register_error_handlers
+from app.core.errors import (
+    AppError,
+    DetailItems,
+    ErrorKind,
+    document_app_errors,
+    raises,
+    register_error_handlers,
+)
 from app.main import create_app
+from tests.support.openapi import documented_errors, resolve, response_schema
 from tests.support.settings import TEST_FRONTEND_URL
 
 # 처리되지 않은 예외의 메시지에 넣는 비밀값. 응답 어디에도 나오면 안 된다.
@@ -397,9 +405,15 @@ def test_openapi_documents_validation_failure_as_400_in_error_format(client: Tes
     # 프론트엔드는 이 문서에서 타입을 만든다. 실제 응답(400, {code, message, detail})과 같아야 한다.
     document = client.get("/api/openapi.json").json()
 
+    # FastAPI의 기본 422(HTTPValidationError)는 어느 경로에도 없다. 이 서버의 422는 BUNDLE_INVALID
+    # 하나뿐이며, 그것은 그 오류를 내는 경로가 raises로 적어 싣는다(ADR-052).
     for path, operations in document["paths"].items():
         for method, operation in operations.items():
-            assert "422" not in operation["responses"], f"{method.upper()} {path}에 422가 있다"
+            unprocessable = operation["responses"].get("422")
+            if unprocessable is None:
+                continue
+            code = schema_of(document, unprocessable).get("properties", {}).get("code", {})
+            assert code.get("const") == "BUNDLE_INVALID", f"{method.upper()} {path}의 422: {code}"
     schemas = document["components"]["schemas"]
     assert "HTTPValidationError" not in schemas
     assert "ValidationError" not in schemas
@@ -451,7 +465,8 @@ def test_body_parse_failure_matches_documented_400(client: TestClient) -> None:
 def test_openapi_does_not_add_400_to_operations_without_input(client: TestClient) -> None:
     document = client.get("/api/openapi.json").json()
 
-    assert set(document["paths"]["/api/health"]["get"]["responses"]) == {"200"}
+    # 입력이 없으므로 400이 없다. 오류로는 모든 경로에 싣는 500만 있다(ADR-052).
+    assert set(document["paths"]["/api/health"]["get"]["responses"]) == {"200", "500"}
 
 
 class OtherError(BaseModel):
@@ -482,3 +497,177 @@ def test_openapi_drops_fastapi_validation_schemas_even_without_a_common_400() ->
     assert "HTTPValidationError" not in schemas
     assert "ValidationError" not in schemas
     assert "ValidationErrorResponse" not in schemas
+
+
+# --- OpenAPI 문서에 싣는 오류 (ADR-052) ----------------------------------------------
+# 경로의 오류는 경로 함수와 그 경로가 거치는 의존성에 raises로 적은 것, 그리고 앱 전체에 등록한
+# 것이다. 아래 테스트는 register_error_handlers()만 건 앱으로 그 장치를 본다. create_app()의 경로가
+# 실제로 무엇을 싣는지는 tests/test_main_openapi.py가 본다.
+
+UNAUTHORIZED = ErrorKind(401, "TEST_UNAUTHORIZED", "로그인하세요.", when="로그인하지 않았을 때")
+FORBIDDEN_BY_DEPENDENCY = ErrorKind(403, "TEST_DENIED", "막혔습니다.", when="의존성이 막을 때")
+FORBIDDEN_BY_ROUTE = ErrorKind(
+    403, "TEST_ROUTE_DENIED", "경로가 막았습니다.", when="경로가 막을 때"
+)
+CONFLICT = ErrorKind(
+    409,
+    "TEST_CONFLICT",
+    "겹칩니다.",
+    when="겹칠 때",
+    detail_items=DetailItems(
+        "TestConflictItem",
+        {
+            "title": "TestConflictItem",
+            "type": "object",
+            "properties": {"key": {"title": "Key", "type": "string"}},
+            "required": ["key"],
+        },
+    ),
+)
+
+
+@raises(UNAUTHORIZED)
+def first_gate() -> None:
+    return None
+
+
+@raises(FORBIDDEN_BY_DEPENDENCY)
+def second_gate(_: None = Depends(first_gate)) -> None:
+    return None
+
+
+def documented_app() -> FastAPI:
+    """의존성의 의존성과, 같은 의존성을 두 길로 거치는 경로를 붙인 앱."""
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.post("/test/guarded", dependencies=[Depends(second_gate), Depends(first_gate)])
+    @raises(FORBIDDEN_BY_ROUTE, CONFLICT)
+    def guarded() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    @app.get("/test/open")
+    def open_route() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    return app
+
+
+def test_errors_raised_by_route_and_dependencies_are_documented_by_status() -> None:
+    document = documented_app().openapi()
+
+    assert documented_errors(document, "POST", "/test/guarded") == {
+        401: {"TEST_UNAUTHORIZED"},
+        403: {"TEST_DENIED", "TEST_ROUTE_DENIED"},
+        409: {"TEST_CONFLICT"},
+        500: {"INTERNAL_ERROR"},
+    }
+    assert documented_errors(document, "GET", "/test/open") == {500: {"INTERNAL_ERROR"}}
+    responses = document["paths"]["/test/guarded"]["post"]["responses"]
+    # 상태 코드 순서로 놓인다. 같은 의존성을 두 길로 거쳐도 한 번만 실린다.
+    assert list(responses) == ["200", "401", "403", "409", "500"]
+    forbidden = response_schema(document, responses["403"])
+    assert len(forbidden["anyOf"]) == 2
+    assert responses["403"]["description"].splitlines() == [
+        "- `TEST_ROUTE_DENIED`: 경로가 막을 때",
+        "- `TEST_DENIED`: 의존성이 막을 때",
+    ]
+    unauthorized = resolve(document, response_schema(document, responses["401"]))
+    assert unauthorized == {
+        "title": "TestUnauthorizedResponse",
+        "type": "object",
+        "properties": {
+            "code": {"title": "Code", "type": "string", "const": "TEST_UNAUTHORIZED"},
+            "message": {"title": "Message", "type": "string"},
+        },
+        "required": ["code", "message"],
+    }
+
+
+def test_error_with_detail_items_documents_detail_as_required() -> None:
+    document = documented_app().openapi()
+
+    responses = document["paths"]["/test/guarded"]["post"]["responses"]
+    conflict = resolve(document, response_schema(document, responses["409"]))
+    assert conflict["required"] == ["code", "message", "detail"]
+    items = conflict["properties"]["detail"]["items"]
+    assert CONFLICT.detail_items is not None
+    assert resolve(document, items) == CONFLICT.detail_items.schema
+
+
+def test_app_errors_are_documented_only_for_the_methods_they_apply_to() -> None:
+    app = documented_app()
+    document_app_errors(app, CONFLICT, applies_to=lambda method: method == "GET")
+
+    document = app.openapi()
+
+    assert 409 in documented_errors(document, "GET", "/test/open")
+    assert documented_errors(document, "POST", "/test/guarded")[409] == {"TEST_CONFLICT"}
+
+
+def test_documenting_again_gives_the_same_document() -> None:
+    """FastAPI는 문서를 한 번 만들어 두고 같은 객체를 돌려준다. 다시 고쳐도 결과가 같아야 한다."""
+    app = documented_app()
+    with TestClient(app) as client:
+        first = client.get("/openapi.json").json()
+        second = client.get("/openapi.json").json()
+
+    assert first == second
+
+
+def test_documented_422_survives_the_second_pass_without_adding_a_400() -> None:
+    """문서를 다시 고칠 때 앞 단계가 지우는 422는 FastAPI의 검증 실패뿐이다.
+
+    raises로 실은 422까지 지우면, 입력이 없는 경로에 일어날 수 없는 400이 실린다.
+    """
+    app = FastAPI()
+    register_error_handlers(app)
+    unprocessable = ErrorKind(422, "TEST_INVALID", "어긋납니다.", when="어긋날 때")
+
+    @app.post("/test/upload")
+    @raises(unprocessable)
+    def upload() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    app.openapi()
+    document = app.openapi()
+
+    assert set(document["paths"]["/test/upload"]["post"]["responses"]) == {"200", "422", "500"}
+
+
+def test_status_already_in_responses_with_other_content_is_an_error() -> None:
+    """경로가 responses로 실은 응답과 겹치면 조용히 덮지 않고 실패한다."""
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/test/both", responses={403: {"description": "손으로 적은 403"}})
+    @raises(FORBIDDEN_BY_ROUTE)
+    def both() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    with pytest.raises(RuntimeError, match="403"):
+        app.openapi()
+
+
+def test_same_code_defined_differently_is_an_error() -> None:
+    app = FastAPI()
+    register_error_handlers(app)
+    other = ErrorKind(403, "TEST_DENIED", "다른 문장입니다.", when="다른 때")
+
+    @app.get("/test/twice", dependencies=[Depends(second_gate)])
+    @raises(other)
+    def twice() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    with pytest.raises(RuntimeError, match="TEST_DENIED"):
+        app.openapi()
+
+
+def test_error_kind_builds_the_error_and_response_from_the_same_values() -> None:
+    error = CONFLICT.error(detail=[{"key": "a"}])
+
+    assert (error.status_code, error.code, error.message) == (409, "TEST_CONFLICT", "겹칩니다.")
+    assert error.detail == [{"key": "a"}]
+    response = UNAUTHORIZED.response()
+    assert response.status_code == 401
+    assert response.body == '{"code":"TEST_UNAUTHORIZED","message":"로그인하세요."}'.encode()

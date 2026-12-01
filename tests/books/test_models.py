@@ -53,6 +53,8 @@ INSERT_CHAPTER = (
     "VALUES (:book_version_id, :chapter_no, :title, :first_sentence_idx, :last_sentence_idx, "
     "CAST(:content AS jsonb))"
 )
+# 챕터의 본문(docs/ARCHITECTURE.md 6절). 이 파일의 테스트는 그 안을 보지 않는다.
+CHAPTER_CONTENT = json.dumps({"paragraphs": [{"paragraph_idx": 0, "sentences": []}]})
 INSERT_SCENE = (
     "INSERT INTO scenes "
     "(book_version_id, external_id, start_sentence_idx, end_sentence_idx, caption, "
@@ -153,7 +155,7 @@ async def insert_book_with_contents(engine: AsyncEngine, book_id: str) -> Stored
                         "title": "제1장",
                         "first_sentence_idx": 0,
                         "last_sentence_idx": 5,
-                        "content": json.dumps([{"paragraph_idx": 0, "sentences": []}]),
+                        "content": CHAPTER_CONTENT,
                     },
                     {
                         "book_version_id": version_id,
@@ -161,7 +163,7 @@ async def insert_book_with_contents(engine: AsyncEngine, book_id: str) -> Stored
                         "title": "제2장",
                         "first_sentence_idx": 6,
                         "last_sentence_idx": 9,
-                        "content": json.dumps([{"paragraph_idx": 0, "sentences": []}]),
+                        "content": CHAPTER_CONTENT,
                     },
                 ],
             )

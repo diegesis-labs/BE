@@ -77,7 +77,11 @@ class BookVersionModel(Base):
 
 
 class ChapterModel(Base):
-    """챕터 하나. 본문은 문단과 문장으로 묶은 JSON 하나로 담는다(ADR-012)."""
+    """챕터 하나. 본문은 문단과 문장으로 묶은 JSON 하나로 담는다(ADR-012).
+
+    content는 `{"paragraphs": [...]}`인 객체이며, 그 배열은 docs/API.md 4.6절 응답의 paragraphs와
+    같다(docs/ARCHITECTURE.md 6절).
+    """
 
     __tablename__ = "chapters"
 
@@ -88,7 +92,7 @@ class ChapterModel(Base):
     title: Mapped[str] = mapped_column(Text)
     first_sentence_idx: Mapped[int] = mapped_column(Integer)
     last_sentence_idx: Mapped[int] = mapped_column(Integer)
-    content: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    content: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
 class SceneModel(Base):

@@ -1,18 +1,24 @@
-"""모든 에러 응답을 {code, message, detail} 형식으로 바꾼다(docs/API.md 2.3절).
+"""모든 에러 응답을 {code, message, detail} 형식으로 바꾸고, 그 오류를 OpenAPI 문서에 싣는다.
 
-기능 코드는 정해진 에러를 AppError로 던진다. 요청 검증 실패, HTTP 예외(없는 경로의 404와 405 포함),
-처리되지 않은 예외는 여기의 처리기가 같은 형식으로 바꾼다. `detail`은 값이 있을 때에만 넣는다.
+형식은 docs/API.md 2.3절에, 문서에 싣는 방법은 docs/ADR.md의 ADR-052에 있다.
+
+기능 코드는 정해진 에러를 ErrorKind로 두고 AppError로 던지며, 그 오류를 던지는 경로 함수나 의존성
+함수에 raises로 적는다. 요청 검증 실패, HTTP 예외(없는 경로의 404와 405 포함), 처리되지 않은 예외는
+여기의 처리기가 같은 형식으로 바꾼다. `detail`은 값이 있을 때에만 넣는다.
 """
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, cast
 
 from fastapi import FastAPI, Request
+from fastapi.dependencies.models import Dependant
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.utils import is_body_allowed_for_status_code
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
@@ -20,8 +26,50 @@ from starlette.responses import Response
 logger = logging.getLogger(__name__)
 
 _VALIDATION_ERROR_MESSAGE = "요청 형식이 올바르지 않습니다."
-_INTERNAL_ERROR_MESSAGE = "서버에서 예상하지 못한 문제가 생겼습니다."
 _OTHER_HTTP_ERROR_MESSAGE = "요청을 처리할 수 없습니다."
+
+
+@dataclass(frozen=True)
+class DetailItems:
+    """오류의 detail이 담는 항목의 OpenAPI 스키마. detail은 이 항목의 목록이다.
+
+    name은 OpenAPI 문서의 components에 싣는 스키마의 이름이다.
+    """
+
+    name: str
+    schema: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class ErrorKind:
+    """기능 코드가 직접 내는 오류 한 가지(docs/API.md 2.3절).
+
+    응답을 만들 때와 OpenAPI 문서에 실을 때 같은 값을 쓴다. 그래서 둘이 어긋나지 않는다(ADR-052).
+    when은 문서의 응답 설명에 적는, 이 오류가 언제 나가는지다. detail_items가 있는 오류는 응답에
+    detail을 언제나 담고, 문서에도 그 항목의 모양을 싣는다.
+    """
+
+    status_code: int
+    code: str
+    message: str
+    when: str
+    detail_items: DetailItems | None = None
+
+    def error(self, detail: object | None = None) -> AppError:
+        """이 오류로 응답하게 하는 예외. 경로 함수와 의존성, service가 던진다."""
+        return AppError(self.status_code, self.code, self.message, detail)
+
+    def response(self) -> JSONResponse:
+        """이 오류의 응답. 예외 처리기 안이나 처리기 바깥의 미들웨어에서 직접 응답할 때 쓴다."""
+        return error_response(self.status_code, self.code, self.message)
+
+
+INTERNAL_ERROR = ErrorKind(
+    500,
+    "INTERNAL_ERROR",
+    "서버에서 예상하지 못한 문제가 생겼습니다.",
+    when="서버 내부에서 예상하지 못한 문제가 생겼을 때",
+)
 
 # docs/API.md 2.3절의 표에서 상태만으로 code가 하나로 정해지는 HTTP 예외의 code와 message.
 # 403은 NOT_ALLOWED와 ADMIN_ONLY 두 가지라서 상태만으로 고를 수 없다. 그 기능이 AppError로 던진다.
@@ -32,7 +80,7 @@ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
     401: ("NOT_AUTHENTICATED", "로그인이 필요합니다."),
     404: ("NOT_FOUND", "요청한 대상을 찾을 수 없습니다."),
     405: ("METHOD_NOT_ALLOWED", "이 경로에서는 쓸 수 없는 메서드입니다."),
-    500: ("INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE),
+    500: (INTERNAL_ERROR.code, INTERNAL_ERROR.message),
 }
 
 # OpenAPI 문서에 싣는 검증 실패 응답(400)의 스키마. 실제 응답과 같은 모양이다.
@@ -94,9 +142,48 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     # Exception에 건 처리기는 Starlette가 가장 바깥의 ServerErrorMiddleware에서 부른다.
     app.add_exception_handler(Exception, _handle_unhandled_exception)
-    # 위 처리기는 검증 실패를 422가 아니라 400으로 바꾼다. OpenAPI 문서도 그에 맞춘다.
-    # 프론트엔드가 이 문서에서 타입을 만들기 때문이다(docs/API.md 1절).
-    app.openapi = _openapi_with_error_format(app.openapi)
+    # 처리되지 않은 예외는 어느 경로에서든 날 수 있으므로 모든 경로의 문서에 싣는다.
+    document_app_errors(app, INTERNAL_ERROR)
+    # 위 처리기는 검증 실패를 422가 아니라 400으로 바꾼다. OpenAPI 문서도 그에 맞추고, 경로가 내는
+    # 오류를 모두 싣는다. 프론트엔드가 이 문서에서 타입을 만들기 때문이다(docs/API.md 1절, ADR-052).
+    app.openapi = _openapi_with_error_format(app, app.openapi)
+
+
+# raises가 함수에 붙여 두는 속성의 이름.
+_RAISES_ATTRIBUTE = "_documented_errors"
+# document_app_errors가 앱에 붙여 두는 속성의 이름.
+_APP_ERRORS_ATTRIBUTE = "documented_app_errors"
+
+MethodFilter = Callable[[str], bool]
+
+
+def raises[F: Callable[..., Any]](*errors: ErrorKind) -> Callable[[F], F]:
+    """경로 함수나 의존성 함수가 직접 내는 오류를 그 함수에 적어 둔다(ADR-052).
+
+    OpenAPI 문서를 만들 때, 경로마다 그 경로 함수와 경로가 거치는 의존성에 적힌 오류를 모아 싣는다.
+    그래서 관문 같은 의존성에 한 번 적으면 그것을 거는 모든 경로에 실린다. service가 던지는 오류는
+    그 service를 부르는 경로 함수에 적는다. 함수 자체는 바꾸지 않고 그대로 돌려준다.
+    """
+
+    def mark(function: F) -> F:
+        setattr(function, _RAISES_ATTRIBUTE, (*_raised_by(function), *errors))
+        return function
+
+    return mark
+
+
+def document_app_errors(
+    app: FastAPI, *errors: ErrorKind, applies_to: MethodFilter | None = None
+) -> None:
+    """경로 밖(예외 처리기, 미들웨어)에서 앱 전체에 걸리는 오류를 OpenAPI 문서에 싣게 한다(ADR-052).
+
+    applies_to가 있으면 그 함수가 참을 돌려주는 메서드(대문자)의 경로에만 싣는다.
+    """
+    registered: list[tuple[ErrorKind, MethodFilter | None]] = getattr(
+        app.state, _APP_ERRORS_ATTRIBUTE, []
+    )
+    added = [(error, applies_to) for error in errors]
+    setattr(app.state, _APP_ERRORS_ATTRIBUTE, [*registered, *added])
 
 
 def validation_error_openapi_response() -> dict[str, Any]:
@@ -106,7 +193,7 @@ def validation_error_openapi_response() -> dict[str, Any]:
     이것을 그 경로의 responses에 400으로 싣는다. 스키마는 아래의 문서 고치기가 components에 넣는다.
     """
     return {
-        "description": _VALIDATION_ERROR_MESSAGE,
+        "description": "- `VALIDATION_ERROR`: 요청의 형식이나 값이 잘못됐을 때",
         "content": {
             "application/json": {"schema": {"$ref": _SCHEMA_REF + _VALIDATION_ERROR_SCHEMA}}
         },
@@ -114,48 +201,165 @@ def validation_error_openapi_response() -> dict[str, Any]:
 
 
 def _openapi_with_error_format(
-    generate: Callable[[], dict[str, Any]],
+    app: FastAPI, generate: Callable[[], dict[str, Any]]
 ) -> Callable[[], dict[str, Any]]:
-    """FastAPI가 만든 OpenAPI 문서에서 검증 실패의 422를 공통 에러 형식의 400으로 바꾼다.
+    """FastAPI가 만든 OpenAPI 문서를 이 서버의 실제 오류 응답에 맞춘다.
 
-    두 가지를 따로 정한다. 422를 하나라도 지웠으면 그것이 가리키던 FastAPI의 스키마를 지운다. 공통
-    형식의 400을 가리키는 경로(바꾼 경로나 400을 직접 실은 경로)가 하나라도 있으면 그 스키마를
-    components에 넣는다. 경로가 400에 다른 모델을 실었으면 공통 형식의 400은 그 경로에 들어가지
-    않으므로, 둘 가운데 하나만 일어날 수 있다. FastAPI는 문서를 한 번 만들어 두고 같은 객체를
-    돌려주므로, 여러 번 고쳐도 결과가 같게 쓴다.
+    두 단계로 고친다. 먼저 FastAPI의 검증 실패 422를 공통 에러 형식의 400으로 바꾸고, 다음에 경로가
+    낼 수 있는 오류(_add_documented_errors)를 싣는다. 순서를 지킨다. 뒤 단계가 싣는 422
+    (BUNDLE_INVALID 같은)를 앞 단계가 지우지 않게 하기 위해서다. FastAPI는 문서를 한 번 만들어 두고
+    같은 객체를 돌려주므로, 여러 번 고쳐도 결과가 같게 쓴다.
     """
 
     def openapi() -> dict[str, Any]:
         document = generate()
-        removed_422 = False
-        refers_to_error_format = False
-        for operations in document.get("paths", {}).values():
-            for operation in operations.values():
-                responses = operation.get("responses", {})
-                if "422" in responses:
-                    del responses["422"]
-                    responses.setdefault("400", validation_error_openapi_response())
-                    removed_422 = True
-                if _is_validation_error_response(responses.get("400")):
-                    refers_to_error_format = True
-        if removed_422 or refers_to_error_format:
-            schemas = document.setdefault("components", {}).setdefault("schemas", {})
-            if removed_422:
-                for name in _FASTAPI_VALIDATION_SCHEMAS:
-                    schemas.pop(name, None)
-            if refers_to_error_format:
-                schemas.update(_OPENAPI_SCHEMAS)
+        _replace_fastapi_validation_responses(document)
+        _add_documented_errors(app, document)
         return document
 
     return openapi
 
 
-def _is_validation_error_response(response: object) -> bool:
+def _replace_fastapi_validation_responses(document: dict[str, Any]) -> None:
+    """FastAPI가 실은 검증 실패의 422를 공통 에러 형식의 400으로 바꾼다.
+
+    두 가지를 따로 정한다. 422를 하나라도 지웠으면 그것이 가리키던 FastAPI의 스키마를 지운다. 공통
+    형식의 400을 가리키는 경로(바꾼 경로나 400을 직접 실은 경로)가 하나라도 있으면 그 스키마를
+    components에 넣는다. 경로가 400에 다른 모델을 실었으면 공통 형식의 400은 그 경로에 들어가지
+    않으므로, 둘 가운데 하나만 일어날 수 있다. 지우는 422는 FastAPI의 스키마를 가리키는 것뿐이다.
+    """
+    removed_422 = False
+    refers_to_error_format = False
+    for operations in document.get("paths", {}).values():
+        for operation in operations.values():
+            responses = operation.get("responses", {})
+            if _refers_to(responses.get("422"), _FASTAPI_VALIDATION_SCHEMAS[0]):
+                del responses["422"]
+                responses.setdefault("400", validation_error_openapi_response())
+                removed_422 = True
+            if _refers_to(responses.get("400"), _VALIDATION_ERROR_SCHEMA):
+                refers_to_error_format = True
+    if removed_422 or refers_to_error_format:
+        schemas = document.setdefault("components", {}).setdefault("schemas", {})
+        if removed_422:
+            for name in _FASTAPI_VALIDATION_SCHEMAS:
+                schemas.pop(name, None)
+        if refers_to_error_format:
+            schemas.update(_OPENAPI_SCHEMAS)
+
+
+def _refers_to(response: object, schema_name: str) -> bool:
     if not isinstance(response, dict):
         return False
     content = cast(dict[str, Any], response).get("content", {})
     schema = content.get("application/json", {}).get("schema", {})
-    return schema.get("$ref") == _SCHEMA_REF + _VALIDATION_ERROR_SCHEMA
+    return schema.get("$ref") == _SCHEMA_REF + schema_name
+
+
+def _add_documented_errors(app: FastAPI, document: dict[str, Any]) -> None:
+    """경로마다 그 경로가 낼 수 있는 오류를 상태 코드별 응답으로 싣는다(ADR-052).
+
+    경로의 오류는 경로 함수와 그 경로가 거치는 의존성에 raises로 적힌 것, 그리고
+    document_app_errors로 앱에 등록된 것 가운데 그 메서드에 걸리는 것이다. 이미 있는 응답과 상태
+    코드가 겹치는데 내용이 다르면 실패한다. 조용히 덮거나 건너뛰면 문서가 실제 응답과 어긋난다.
+    """
+    app_errors: list[tuple[ErrorKind, MethodFilter | None]] = getattr(
+        app.state, _APP_ERRORS_ATTRIBUTE, []
+    )
+    paths: dict[str, dict[str, Any]] = document.get("paths", {})
+    schemas: dict[str, Mapping[str, Any]] = {}
+    for route in iter_route_contexts(app.routes):
+        if not isinstance(route.original_route, APIRoute) or not route.include_in_schema:
+            continue
+        raised = _raised_on(route.dependant)
+        for method in sorted(route.methods or ()):
+            operation = paths.get(route.path_format or "", {}).get(method.lower())
+            if operation is None:
+                continue
+            applied = [error for error, applies in app_errors if applies is None or applies(method)]
+            responses: dict[str, Any] = operation.setdefault("responses", {})
+            for status, group in _by_status([*raised, *applied]).items():
+                response = _error_openapi_response(group)
+                existing = responses.get(str(status))
+                if existing is not None and existing != response:
+                    raise RuntimeError(
+                        f"{method} {route.path_format}의 문서에 {status} 응답이 이미 있다. "
+                        "경로가 내는 오류는 responses가 아니라 raises로 적는다(ADR-052)."
+                    )
+                responses[str(status)] = response
+                for error in group:
+                    schemas.update(_error_schemas(error))
+            ordered = sorted(responses.items(), key=lambda item: (not item[0].isdigit(), item[0]))
+            responses.clear()
+            responses.update(ordered)
+    if schemas:
+        components = document.setdefault("components", {}).setdefault("schemas", {})
+        for name, schema in schemas.items():
+            if name in components and components[name] != schema:
+                raise RuntimeError(f"OpenAPI 문서에 같은 이름의 다른 스키마가 있다: {name}")
+            components[name] = schema
+
+
+def _raised_by(function: object) -> tuple[ErrorKind, ...]:
+    return getattr(function, _RAISES_ATTRIBUTE, ())
+
+
+def _raised_on(dependant: Dependant) -> list[ErrorKind]:
+    """경로 함수와 그 경로가 거치는 모든 의존성(의존성의 의존성 포함)에 raises로 적힌 오류."""
+    found = list(_raised_by(dependant.call))
+    for sub_dependant in dependant.dependencies:
+        found.extend(_raised_on(sub_dependant))
+    return found
+
+
+def _by_status(errors: Iterable[ErrorKind]) -> dict[int, list[ErrorKind]]:
+    """오류를 상태 코드마다 모은다. 같은 code는 한 번만 둔다.
+
+    같은 code가 다르게 정의됐으면 실패한다.
+    """
+    unique: dict[str, ErrorKind] = {}
+    for error in errors:
+        known = unique.setdefault(error.code, error)
+        if known != error:
+            raise RuntimeError(f"code가 같은데 다르게 정의된 오류가 있다: {error.code}")
+    grouped: dict[int, list[ErrorKind]] = {}
+    for error in unique.values():
+        grouped.setdefault(error.status_code, []).append(error)
+    return dict(sorted(grouped.items()))
+
+
+def _schema_name(code: str) -> str:
+    """code의 스키마 이름. VALIDATION_ERROR의 스키마(ValidationErrorResponse)와 같은 규칙이다."""
+    return "".join(part.capitalize() for part in code.split("_")) + "Response"
+
+
+def _error_openapi_response(errors: Sequence[ErrorKind]) -> dict[str, Any]:
+    """상태 코드 하나의 응답. code가 여럿이면 그 스키마들을 anyOf로 묶는다."""
+    refs = [{"$ref": _SCHEMA_REF + _schema_name(error.code)} for error in errors]
+    schema = refs[0] if len(refs) == 1 else {"anyOf": refs}
+    description = "\n".join(f"- `{error.code}`: {error.when}" for error in errors)
+    return {"description": description, "content": {"application/json": {"schema": schema}}}
+
+
+def _error_schemas(error: ErrorKind) -> dict[str, Mapping[str, Any]]:
+    """오류 하나가 components에 싣는 스키마. code는 그 값 하나로 고정한다(API.md 2.3절)."""
+    name = _schema_name(error.code)
+    properties: dict[str, Any] = {
+        "code": {"title": "Code", "type": "string", "const": error.code},
+        "message": {"title": "Message", "type": "string"},
+    }
+    required = ["code", "message"]
+    found: dict[str, Mapping[str, Any]] = {}
+    if error.detail_items is not None:
+        properties["detail"] = {
+            "title": "Detail",
+            "type": "array",
+            "items": {"$ref": _SCHEMA_REF + error.detail_items.name},
+        }
+        required.append("detail")
+        found[error.detail_items.name] = error.detail_items.schema
+    found[name] = {"title": name, "type": "object", "properties": properties, "required": required}
+    return found
 
 
 def error_response(
@@ -167,8 +371,9 @@ def error_response(
 ) -> JSONResponse:
     """API.md 2.3절의 형식으로 에러 응답을 만든다.
 
-    예외 처리기 바깥에서 도는 미들웨어(app/core/origin.py)도 이 함수로 응답을 만든다. 미들웨어가
-    AppError를 던지면 처리기를 만나지 못하고 500이 되기 때문이다.
+    예외 처리기 바깥에서 도는 미들웨어(app/core/origin.py)도 이 함수로 만든 응답
+    (ErrorKind.response)을 보낸다. 미들웨어가 AppError를 던지면 처리기를 만나지 못하고 500이 되기
+    때문이다.
     """
     content: dict[str, object] = {"code": code, "message": message}
     if detail is not None:
@@ -222,7 +427,7 @@ async def _handle_http_exception(request: Request, exc: Exception) -> Response:
             # 499처럼 HTTP 표준에 이름이 없는 상태는 code를 정할 수 없다. 던진 코드의 잘못이므로
             # 예상하지 못한 문제로 응답하고, 무엇을 던졌는지 로그에 남긴다.
             _log_server_error("이름이 없는 HTTP 상태의 예외", request, error)
-            return error_response(500, "INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE)
+            return INTERNAL_ERROR.response()
     if status_code >= 500:
         # 응답만으로는 처리되지 않은 예외와 구별되지 않으므로, 원인을 서버 로그에 남긴다.
         _log_server_error("서버 오류로 응답한 HTTP 예외", request, error)
@@ -250,4 +455,4 @@ async def _handle_unhandled_exception(request: Request, exc: Exception) -> JSONR
     # 데이터베이스 주소 같은 내부 정보가 새면 안 되기 때문이다(docs/ARCHITECTURE.md 1절).
     # 예외는 서버 로그에만 스택과 함께 남긴다.
     logger.exception("처리되지 않은 예외: %s %s", request.method, request.url.path, exc_info=exc)
-    return error_response(500, "INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE)
+    return INTERNAL_ERROR.response()

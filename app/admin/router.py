@@ -10,7 +10,8 @@
   본문은 경로 함수 안에서 Request로 읽는다. 출처 확인은 앱 전체의 미들웨어가 관문보다 먼저
   건다(API.md 2.4절). 본문을 매개변수로 받지 않으므로 OpenAPI 문서의 요청 본문은 openapi_extra로,
   file 필드가 없을 때의 400은 responses로 직접 적는다. 본문을 매개변수로 받았다면 FastAPI가 실었을
-  것들이다. 프론트엔드가 이 문서에서 타입을 만든다(API.md 1절).
+  것들이다. 경로가 내는 413과, service가 올리는 422는 경로 함수에 raises로 적는다(ADR-052).
+  프론트엔드가 이 문서에서 타입을 만든다(API.md 1절).
 - 크기의 판정 기준은 file 필드에 담긴 파일의 실제 바이트 수다. Content-Length는 보지 않으므로, 그
   헤더가 없거나(chunked) 실제보다 작게 적혀 있어도 판정이 같다. 상한과 같은 크기는 받는다. 그리고
   본문은 상한에 multipart의 경계와 헤더만큼의 여유(MULTIPART_OVERHEAD_BYTES)를 더한 만큼까지만 받고,
@@ -45,10 +46,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Message, Receive
 
 from app.admin.schemas import BundleLoadResponse
-from app.admin.service import BundleLoadResult, BundleService
+from app.admin.service import BUNDLE_INVALID, BundleLoadResult, BundleService
 from app.books.repository import BooksRepository, get_books_repository
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError, validation_error_openapi_response
+from app.core.errors import AppError, ErrorKind, raises, validation_error_openapi_response
 from app.core.gate import require_admin
 from app.core.ports import BundleReader
 
@@ -63,9 +64,12 @@ BYTES_PER_MB = 1024 * 1024
 MULTIPART_OVERHEAD_BYTES = 64 * 1024
 
 # 413은 API.md 2.3절의 표에 없으므로 HTTP 상태의 영문 이름을 code로 쓴다(ADR-044).
-_TOO_LARGE_STATUS = 413
-_TOO_LARGE_CODE = "CONTENT_TOO_LARGE"
-_TOO_LARGE_MESSAGE = "묶음이 너무 큽니다."
+CONTENT_TOO_LARGE = ErrorKind(
+    413,
+    "CONTENT_TOO_LARGE",
+    "묶음이 너무 큽니다.",
+    when="올린 파일이 BUNDLE_MAX_SIZE_MB보다 클 때",
+)
 _MISSING_FILE_REASON = "multipart/form-data의 file 필드에 묶음 파일을 담아야 합니다."
 # 본문의 multipart를 해석하지 못하면 Starlette가 던지는 HTTP 예외의 상태.
 _UNPARSABLE_FORM_STATUS = 400
@@ -145,6 +149,7 @@ _REQUEST_BODY: dict[str, Any] = {
     openapi_extra={"requestBody": _REQUEST_BODY},
     responses={400: validation_error_openapi_response()},
 )
+@raises(CONTENT_TOO_LARGE, BUNDLE_INVALID)
 async def load_bundle(request: Request, service: BundleServiceDependency) -> BundleLoadResponse:
     """관리자가 올린 묶음을 검증하고 적재한다. 결과는 검증과 저장을 모두 마친 뒤에 응답한다.
 
@@ -196,7 +201,7 @@ def _limited_receive(receive: Receive, max_bytes: int) -> Receive:
 
 
 def _too_large() -> AppError:
-    return AppError(_TOO_LARGE_STATUS, _TOO_LARGE_CODE, _TOO_LARGE_MESSAGE)
+    return CONTENT_TOO_LARGE.error()
 
 
 def _missing_file() -> RequestValidationError:

@@ -39,14 +39,32 @@ from app.admin.validation import (
     NormalizedEmbeddings,
     validate_book_bundle,
 )
-from app.core.errors import AppError
+from app.core.errors import AppError, DetailItems, ErrorKind
 from app.core.ports import BookStore, BundleError, BundleReader
 
 logger = logging.getLogger(__name__)
 
-BUNDLE_INVALID_STATUS = 422
-BUNDLE_INVALID_CODE = "BUNDLE_INVALID"
-BUNDLE_INVALID_MESSAGE = "묶음이 규격에 맞지 않습니다."
+# 묶음 자체의 문제. detail은 _detail_item이 만드는 오류 항목의 목록이며, 그 모양을 OpenAPI 문서에도
+# 싣는다(docs/API.md 4.9절, ADR-052). 적재 경로가 이 오류를 raises로 적는다.
+BUNDLE_INVALID = ErrorKind(
+    422,
+    "BUNDLE_INVALID",
+    "묶음이 규격에 맞지 않습니다.",
+    when="올린 산출물 묶음이 규격에 어긋날 때. detail에 어긋난 곳을 모두 담는다",
+    detail_items=DetailItems(
+        "BundleInvalidDetail",
+        {
+            "title": "BundleInvalidDetail",
+            "type": "object",
+            "properties": {
+                "file": {"title": "File", "type": "string"},
+                "line_no": {"title": "Line No", "type": "integer"},
+                "reason": {"title": "Reason", "type": "string"},
+            },
+            "required": ["file", "reason"],
+        },
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -134,16 +152,14 @@ def _rejected(
         len(read_errors),
         len(validation_errors),
     )
-    return AppError(
-        BUNDLE_INVALID_STATUS,
-        BUNDLE_INVALID_CODE,
-        BUNDLE_INVALID_MESSAGE,
-        detail=[_detail_item(error) for error in errors],
-    )
+    return BUNDLE_INVALID.error(detail=[_detail_item(error) for error in errors])
 
 
 def _detail_item(error: BundleError) -> dict[str, object]:
-    """docs/API.md 4.9절의 오류 항목. line_no는 있을 때만 넣고 null을 넣지 않는다."""
+    """docs/API.md 4.9절의 오류 항목. line_no는 있을 때만 넣고 null을 넣지 않는다.
+
+    모양을 바꾸면 BUNDLE_INVALID의 detail_items도 함께 고친다. OpenAPI 문서가 그것을 싣는다.
+    """
     item: dict[str, object] = {
         "file": _displayable(error.file),
         "reason": _displayable(error.reason),
