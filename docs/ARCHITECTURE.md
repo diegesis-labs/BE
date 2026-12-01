@@ -295,7 +295,7 @@ erDiagram
   embedding_models {
     int id PK "데이터베이스가 붙이는 번호 (IDENTITY)"
     text name UK "예: muq-mulan"
-    int dim "차원. 1 이상 (CHECK)"
+    int dim "차원. 1 이상 16000 이하 (CHECK)"
     timestamptz created_at "기본값 now()"
   }
   scene_embeddings {
@@ -414,6 +414,7 @@ erDiagram
 - **임베딩 영역**
   - **임베딩 모델의 허용 목록:** `embedding_models`는 백엔드가 받는 임베딩 모델의 허용 목록이며, 묶음은 이 테이블에 있는 모델의 벡터만 담을 수 있습니다(7절).
     - 모델의 이름은 겹치지 않습니다(`UNIQUE (name)`).
+    - 차원은 1 이상 16000 이하입니다(`CHECK`). pgvector의 `vector`가 16000차원까지 담기 때문이며, 이렇게 정한 이유는 [ADR-050](ADR.md#adr-050-묶음-적재의-거부-조건-보강과-임베딩-모델-차원의-상한)에 있습니다.
   - **벡터:** 장면의 벡터와 구간의 벡터가 각각 "어떤 모델이 만들었는지"를 함께 저장합니다.
     - 이 구조 덕분에 같은 장면에 대해 MuQ-MuLan의 벡터와 LAION-CLAP의 벡터를 나란히 가질 수 있습니다.
     - 벡터는 길이가 1이 되도록 정규화한 값으로 저장합니다(5절).

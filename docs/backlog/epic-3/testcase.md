@@ -26,7 +26,7 @@ description: Epic 3의 Story가 지켜야 하는 것을 확인하는 테스트 �
 | TC-3.1.2 | S3.1 | integration | `books`에 `id`를 바꿔 가며 행을 넣습니다. 넣을 값은 `unsu-joeun-nal`, `a1`, 영소문자 64자이고, 거부할 값은 `Sample`, `a_b`, `a--b`, `-a`, `a-`, 빈 문자열, 영소문자 65자입니다. | 넣을 값은 들어가고, 거부할 값은 모두 제약 위반으로 거부합니다. **`id`의 형식이나 길이의 제약을 빼고 구현하면 실패해야 합니다.** | ARCHITECTURE.md 6절, ADR-045 |
 | TC-3.1.3 | S3.1 | integration | 한 책에 `version_no`가 같은 버전을 둘 넣습니다. 그리고 한 책에 `is_current`가 `true`인 버전을 둘 넣습니다. 마지막으로 한 책에 `is_current`가 `false`인 버전 둘과 `true`인 버전 하나를 넣고, 다른 책에도 `true`인 버전을 하나 넣습니다. | 앞의 두 경우는 유니크 제약 위반으로 거부하고, 마지막 경우는 모두 들어갑니다. **부분 유니크 인덱스를 빼거나 `is_current` 전체에 유니크를 걸면 실패해야 합니다.** | ARCHITECTURE.md 6절, ADR-047 |
 | TC-3.1.4 | S3.1 | integration | 한 버전에 `external_id`가 같은 장면을 둘 넣습니다. 그리고 서로 다른 두 버전에 `external_id`가 같은 장면을 하나씩 넣습니다. | 앞의 경우는 유니크 제약 위반으로 거부하고, 뒤의 경우는 들어갑니다. **`external_id`에 버전을 빼고 유니크를 걸면 실패해야 합니다.** | ARCHITECTURE.md 6절, ADR-045 |
-| TC-3.1.5 | S3.1 | integration | `embedding_models`에 이미 있는 이름(`muq-mulan`)을 한 번 더 넣고, `dim`이 `0`인 모델을 넣습니다. | 두 경우 모두 제약 위반으로 거부합니다. | ARCHITECTURE.md 6절, ADR-047 |
+| TC-3.1.5 | S3.1 | integration | `embedding_models`에 이미 있는 이름(`muq-mulan`)을 한 번 더 넣고, `dim`이 `0`인 모델과 `16001`인 모델을 넣습니다. 그리고 `dim`이 `1`인 모델과 `16000`인 모델을 넣습니다. | 앞의 세 경우는 제약 위반으로 거부하고, 뒤의 두 경우는 들어갑니다. **pgvector가 담지 못하는 차원의 모델이 등록되면 실패해야 합니다.** | ARCHITECTURE.md 6절, ADR-047, ADR-050 |
 | TC-3.1.6 | S3.1 | integration | 책 두 권을 저장한 뒤 `DELETE FROM books WHERE id = ...`로 한 권을 지웁니다. | 지운 책의 `book_versions`, `chapters`, `scenes`, `scene_embeddings` 행이 하나도 없고, 다른 책의 행은 그대로이며, `embedding_models`의 행도 그대로입니다. **`ON DELETE CASCADE`를 하나라도 빼면 실패해야 합니다.** | ARCHITECTURE.md 6절, ADR-047, D-58 |
 | TC-3.1.7 | S3.1 | integration | 그 모델의 벡터를 가진 책이 있는 상태에서 `embedding_models`의 그 행을 지웁니다. 그다음 책을 지우고 다시 지웁니다. | 처음에는 외래 키 위반으로 거부하고 벡터는 그대로이며, 책을 지운 뒤에는 지워집니다. **모델로 가는 외래 키에 `ON DELETE CASCADE`를 걸면 실패해야 합니다.** | ARCHITECTURE.md 6절, ADR-047 |
 | TC-3.1.8 | S3.1 | integration | 검증을 마친 정상 묶음의 책을 repository로 저장합니다. 평가 라벨을 담은 장면 하나와 `mentioned_tracks`를 담은 장면 하나를 더해서 저장합니다. | 돌려준 버전 번호가 `1`입니다. `books`에 행이 하나, `book_versions`에 `version_no` 1이고 `is_current`가 `true`인 행이 하나 있습니다. `chapters`는 두 행이며 `first_sentence_idx`와 `last_sentence_idx`가 (0, 5)와 (6, 9)이고, `content`가 넘긴 본문과 같습니다. `scenes`의 `external_id`, 범위, 캡션이 넘긴 값과 같고, 평가 라벨이 없는 장면의 네 컬럼은 `NULL`이며, 언급된 곡이 없는 장면의 `mentioned_tracks`는 빈 목록입니다. `scene_embeddings`는 장면마다 한 행이고 벡터의 값이 넘긴 값과 32비트 실수의 오차 안에서 같습니다. | ARCHITECTURE.md 6절, ADR-012 |
@@ -50,6 +50,8 @@ description: Epic 3의 Story가 지켜야 하는 것을 확인하는 테스트 �
 | TC-3.2.9 | S3.2 | unit | `manifest.json`의 `files`가 객체가 아니라 목록인 zip, `files.sentences`가 숫자인 zip, `manifest.json`이 객체가 아니라 목록인 zip을 각각 읽습니다. | 세 경우 모두 예외가 나오지 않고, 읽은 `manifest.json`의 값이 그대로 나옵니다. 모양이 틀렸다는 오류는 어댑터가 아니라 검증이 냅니다(TC-3.3.2). | ADR-048 |
 | TC-3.2.10 | S3.2 | unit | `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB` 없이, 그리고 `200`, `0`, `-1`로 각각 설정 클래스를 만듭니다. | 없으면 `100`이고 `200`은 받으며, `0`과 `-1`은 설정을 만들 때 검증 오류가 납니다. | CONFIGURATION.md 3.6절 |
 | TC-3.2.11 | S3.2 | unit | `app/` 아래의 모든 Python 파일과 `pyproject.toml`의 의존성 목록을 읽습니다. | `pyarrow`를 import하는 파일은 `app/adapters/bundle.py`뿐이고, 의존성에 `pandas`와 `numpy`가 없습니다. **`service`나 검증 로직이 pyarrow를 import하면 실패해야 합니다.** | ADR-046 |
+| TC-3.2.12 | S3.2 | unit | 정상 묶음에서 `scenes.jsonl`만 bzip2, LZMA, Zstandard로 각각 다시 압축한 zip을 읽습니다. 그리고 압축하지 않은 것과 deflate로 압축한 것을 읽습니다. zip 안의 파일을 여는 함수는 불린 이름을 기록하는 가짜로 감쌉니다. | 앞의 세 경우는 `file`이 `scenes.jsonl`이고 `line_no`가 없는 오류 하나이며, `scenes.jsonl`을 열지 않고, 나머지 파일은 읽은 값이 있습니다. 뒤의 두 경우는 오류가 없습니다. **압축을 풀기 시작한 뒤에 크기로 자르면 실패해야 합니다.** | AI_CONTRACT.md 2절과 5절, ADR-050 |
+| TC-3.2.13 | S3.2 | unit | `manifest.json`의 `files.scenes`를 `data/scenes.jsonl`로 바꾸고, zip에도 그 이름으로 `scenes.jsonl`의 내용을 넣어 읽습니다. | `file`이 `data/scenes.jsonl`이고 `line_no`가 없는 오류 하나이며, `reason`이 파일을 최상위에 두라고 알립니다. 그 파일은 읽은 값이 없고, 나머지 파일은 읽은 값이 있습니다. **폴더 안의 파일을 읽어 적재하면 실패해야 합니다.** | AI_CONTRACT.md 2절과 5절, ADR-050 |
 
 ## S3.3 책 묶음의 검증
 
@@ -70,6 +72,7 @@ description: Epic 3의 Story가 지켜야 하는 것을 확인하는 테스트 �
 | TC-3.3.11 | S3.3 | unit | `bundle_type`이 `music`인 묶음, `audio`인 묶음, `schema_version_no`가 `2`인 묶음을 각각 검증합니다. 세 묶음 모두 `sentences.jsonl`에도 어긋난 줄이 있습니다. | 세 경우 모두 `manifest.json`의 오류 하나만 나오고, `sentences.jsonl`의 오류는 나오지 않습니다. **음악 묶음을 책 묶음의 규칙으로 검사해 오류를 쏟아 내면 실패해야 합니다.** | API.md 4.9절, AI_CONTRACT.md 5절 |
 | TC-3.3.12 | S3.3 | unit | 같은 묶음을 두 번 검증합니다. 검증하는 동안 파일을 여는 함수, 시각을 읽는 함수, 난수 모듈은 부르면 실패하는 가짜로 바꿉니다. | 두 결과(오류의 목록과 순서, 무시한 필드, 정규화한 수, 책)가 같고, 가짜가 불리지 않습니다. 넘긴 묶음의 값은 검증 뒤에도 바뀌지 않습니다. | E3 S3.3 못 박을 것 |
 | TC-3.3.13 | S3.3 | unit | 받는 규격 버전 번호를 `2`로 넘기고, `schema_version_no`가 `2`인 묶음과 `1`인 묶음(정상 묶음)을 각각 검증합니다. | 앞의 것은 오류 없이 통과하고, 뒤의 것은 `manifest.json`의 오류 하나이며 `reason`에 받은 번호 `1`과 받는 번호 `2`가 있습니다. **받는 번호를 코드에 `1`로 적어 두면 실패해야 합니다.** | CONFIGURATION.md 3.6절, ADR-049 |
+| TC-3.3.14 | S3.3 | unit | 저장하는 문자열(책의 제목·저자·언어, 챕터의 제목, 문장의 `text`, 장면의 `id`·`caption`·`tags`, `mentioned_tracks`의 `title`·`artist`)에 U+0000이나 짝이 없는 서로게이트를 하나씩 넣어 검증합니다. 그리고 이모지처럼 짝이 맞는 글자를 넣어 검증합니다. | 앞의 경우는 각각 그 필드를 가리키는 오류 하나이며, `reason`에 받은 값 대신 글자의 위치와 코드 포인트가 있습니다. 장면의 `id`인 경우에도 벡터 파일의 오류가 따라 나오지 않습니다. 뒤의 경우는 통과하고 글자가 그대로 담깁니다. **검증을 통과시켜 저장에서 `500`이 되면 실패해야 합니다.** | AI_CONTRACT.md 2절과 5절, ADR-050 |
 
 ### `manifest.json`의 경우
 
@@ -126,6 +129,8 @@ TC-3.3.4의 합격 기준입니다. "n번째 줄의 오류"는 `file`이 `scenes
 | 줄이 하나도 없음 | `scenes.jsonl`의 `line_no` 없는 오류 |
 | 2번째 줄의 `id`를 `s1`로 바꿈 (중복) | `scenes.jsonl`의 오류는 2번째 줄의 것 하나입니다. 벡터 파일을 가리키는 오류는 세지 않습니다. |
 | 2번째 줄의 `id`를 뺌 / 숫자로 바꿈 | 각각 `scenes.jsonl`의 오류는 2번째 줄의 것 하나입니다. 벡터 파일을 가리키는 오류는 세지 않습니다. |
+| 1번째 줄의 `id`를 영문자 201자로 / 한글 67자(201바이트)로 바꾸고, 벡터 파일의 `s1`도 같은 ID로 바꿈 | 각각 1번째 줄의 오류 하나뿐이며, `reason`에 200바이트의 상한이 있습니다. |
+| 1번째 줄의 `id`를 영문자 200자로 / 한글 66자에 영문자 2자(200바이트)로 바꾸고, 벡터 파일의 `s1`도 같은 ID로 바꿈 | 각각 통과 |
 | 2번째 줄의 `end_sentence_idx`를 `3`으로 바꿈 (시작 4보다 작음) | 2번째 줄의 오류 |
 | 3번째 줄의 `end_sentence_idx`를 `10`으로 바꿈 | 3번째 줄의 오류. `reason`에 `10`과 마지막 문장 인덱스 `9`가 있습니다. |
 | 1번째 줄의 `start_sentence_idx`를 `-1`로 바꿈 | 1번째 줄의 오류 |

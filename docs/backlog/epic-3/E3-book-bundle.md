@@ -121,7 +121,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 | T3.1.2 | 책을 저장하는 포트와 그 레코드를 선언합니다. 포트는 두 기능을 가집니다. 하나는 등록된 임베딩 모델의 이름과 차원을 모두 돌려주는 기능이고, 다른 하나는 검증을 마친 책 한 권(책의 정보, 챕터와 본문, 장면, 모델별 벡터)을 새 버전으로 저장하고 그 버전 번호를 돌려주는 기능입니다. | `app/core/ports.py` |
 | T3.1.3 | 위 포트를 구현하는 repository와, 요청의 데이터베이스 세션으로 그것을 만드는 의존성 함수를 만듭니다. 저장은 `books`의 행을 넣거나 갱신해 잠근 뒤, 그 책의 가장 큰 `version_no`에 1을 더하고, 이전 현재 버전의 `is_current`를 내리고, 새 버전과 챕터와 장면과 벡터를 넣습니다. | `app/books/repository.py` |
 
-**대응**: ARCHITECTURE.md 6절, ADR-012, ADR-013, ADR-043, ADR-047, ADR-048
+**대응**: ARCHITECTURE.md 6절, ADR-012, ADR-013, ADR-043, ADR-047, ADR-048, ADR-050
 
 **못 박을 것**:
 
@@ -139,7 +139,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 | T3.2.1 | `BundleReader` 포트와 그 레코드를 선언합니다. 포트는 zip 파일의 바이트를 받아, 읽은 묶음(`manifest.json`의 JSON 값, JSONL 파일마다 줄 번호와 그 줄의 JSON 값, 벡터 파일마다 `id`와 실수 목록의 행)과 읽다가 만난 오류의 목록을 돌려줍니다. | `app/core/ports.py` |
 | T3.2.2 | zip 어댑터를 만들고, `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`를 설정 클래스에 추가하고, pyarrow를 의존성에 넣습니다. 어댑터는 zip의 목차에 적힌 크기의 합을 먼저 확인하고, `manifest.json`을 읽고, 거기에 적힌 파일을 메모리에서 읽습니다. `app/main.py`의 `create_app()`이 이 어댑터를 넣습니다. | `app/adapters/bundle.py`, `app/core/config.py`, `app/main.py`, `pyproject.toml` |
 
-**대응**: AI_CONTRACT.md 2절, 4절, 5절, API.md 4.9절의 오류 형식, CONFIGURATION.md 3.6절, ARCHITECTURE.md 8절, ADR-045, ADR-046, ADR-048
+**대응**: AI_CONTRACT.md 2절, 4절, 5절, API.md 4.9절의 오류 형식, CONFIGURATION.md 3.6절, ARCHITECTURE.md 8절, ADR-045, ADR-046, ADR-048, ADR-050, ADR-051
 
 **못 박을 것**:
 
@@ -178,7 +178,7 @@ flowchart TD
   IG -.-> OK
 ```
 
-**대응**: AI_CONTRACT.md 2절, 4절, 5절, API.md 4.9절(응답 필드의 설명), ARCHITECTURE.md 6절의 `chapters.content`, ADR-016, ADR-041, ADR-042, ADR-044, ADR-045
+**대응**: AI_CONTRACT.md 2절, 4절, 5절, API.md 4.9절(응답 필드의 설명), ARCHITECTURE.md 6절의 `chapters.content`, ADR-016, ADR-041, ADR-042, ADR-044, ADR-045, ADR-050, ADR-051
 
 **못 박을 것**:
 
