@@ -401,7 +401,7 @@ def opened_entries(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_entry_compressed_with_a_method_that_cannot_be_bounded_is_not_opened(
     compress_type: int, opened_entries: list[str]
 ) -> None:
-    """bzip2, LZMA, Zstandard로 담긴 항목은 열지 않고 그 파일의 오류로 둔다.
+    """TC-3.2.12: bzip2, LZMA, Zstandard로 담긴 항목은 열지 않고 그 파일의 오류로 둔다.
 
     나머지 파일은 읽는다(1차 리뷰 SEC-1).
     """
@@ -549,6 +549,35 @@ def test_file_inside_a_folder_is_not_the_file_named_at_the_top() -> None:
 
     assert error_keys(bundle) == [(SCENES, None)]
     assert SCENES not in bundle.jsonl_files
+
+
+# --- TC-3.2.13 manifest.json에 적은 폴더 이름 ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name", ["data/scenes.jsonl", "./scenes.jsonl", "/scenes.jsonl"], ids=["folder", "dot", "root"]
+)
+def test_file_name_with_a_folder_in_manifest_is_not_read(
+    name: str, opened_entries: list[str]
+) -> None:
+    """TC-3.2.13: manifest.json에 `/`가 든 이름을 적으면, zip에 그 이름의 항목이 있어도 열지 않는다.
+
+    파일은 zip의 최상위에 두고 manifest.json에는 파일 이름만 적는다(AI_CONTRACT.md 2절, ADR-050).
+    나머지 파일은 읽는다.
+    """
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = name
+    expected = to_read_bundle(normal_bundle())
+    data = to_zip_bytes(draft)
+    opened_entries.clear()
+
+    bundle = read(data)
+
+    assert error_keys(bundle) == [(name, None)]
+    assert "최상위" in bundle.errors[0].reason
+    assert name not in opened_entries
+    assert bundle.jsonl_files == {SENTENCES: expected.jsonl_files[SENTENCES]}
+    assert bundle.vector_files == expected.vector_files
 
 
 # --- TC-3.2.6 JSONL의 줄 ---------------------------------------------------------
@@ -909,12 +938,14 @@ def test_bundle_is_read_in_memory_and_names_are_never_used_as_paths(
     assert list(workdir.iterdir()) == []
 
 
-def test_manifest_naming_a_path_outside_reads_it_only_as_a_key_in_the_zip(
+def test_manifest_naming_a_path_outside_never_reads_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """manifest.json이 `../`가 든 이름을 가리키면, zip 안에서 그 이름의 항목을 찾을 뿐이다.
+    """manifest.json이 `../`가 든 이름을 가리키면 그 파일을 읽지 않는다.
 
-    작업 폴더의 부모에 같은 이름의 파일이 있어도 읽지 않는다.
+    작업 폴더의 부모에 같은 이름의 파일이 있어도, zip에 같은 이름의 항목이 있어도 읽지 않는다.
+    `/`가 든 이름은 그 파일의 오류이며(AI_CONTRACT.md 2절, ADR-050), 이름을 디스크의 경로로 쓰지도
+    않는다.
     """
     workdir = tmp_path / "work"
     workdir.mkdir()
@@ -931,8 +962,8 @@ def test_manifest_naming_a_path_outside_reads_it_only_as_a_key_in_the_zip(
         bundle = read(data)
 
     assert file_calls == []
-    assert bundle.jsonl_files["../outside.jsonl"] == [JsonLine(line_no=1, value={"from": "zip"})]
-    assert error_keys(bundle) == [("../missing.jsonl", None)]
+    assert "../outside.jsonl" not in bundle.jsonl_files
+    assert error_keys(bundle) == [("../outside.jsonl", None), ("../missing.jsonl", None)]
 
 
 # --- TC-3.2.9 manifest의 모양이 기대와 다름 ------------------------------------------

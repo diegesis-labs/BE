@@ -20,7 +20,7 @@ import pytest
 from alembic import command
 from asyncpg.exceptions import CheckViolationError, ForeignKeyViolationError, UniqueViolationError
 from sqlalchemy import make_url, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testcontainers.community.postgres import PostgresContainer
 
@@ -432,9 +432,35 @@ async def test_embedding_models_rejects_zero_dim(db_engine: AsyncEngine) -> None
         db_engine, "INSERT INTO embedding_models (name, dim) VALUES ('zero-model', 0)"
     )
 
-    assert violation == Violation(CheckViolationError, "ck_embedding_models_dim_positive")
+    assert violation == Violation(CheckViolationError, "ck_embedding_models_dim_range")
     # 차원이 1인 모델은 들어간다.
     await execute(db_engine, "INSERT INTO embedding_models (name, dim) VALUES ('one-model', 1)")
+
+
+async def test_embedding_models_rejects_dim_that_pgvector_cannot_store(
+    db_engine: AsyncEngine,
+) -> None:
+    """pgvector의 vector는 16000차원까지 담는다(ADR-050). 그보다 큰 차원의 모델은 등록되지 않는다.
+
+    등록되면 그 모델의 묶음은 검증을 통과한 뒤 저장할 때마다 위치 없는 500이 된다.
+    """
+    violation = await rejection(
+        db_engine, "INSERT INTO embedding_models (name, dim) VALUES ('huge-model', 16001)"
+    )
+
+    assert violation == Violation(CheckViolationError, "ck_embedding_models_dim_range")
+    # 차원이 16000인 모델은 들어간다.
+    await execute(
+        db_engine, "INSERT INTO embedding_models (name, dim) VALUES ('largest-model', 16000)"
+    )
+    # 상한의 근거: pgvector는 16000차원의 벡터는 만들고 16001차원의 벡터는 만들지 못한다.
+    to_vector = text("SELECT vector_dims(CAST(CAST(:embedding AS text) AS vector))")
+    async with db_engine.connect() as connection:
+        made = await connection.execute(to_vector, {"embedding": unit_vector(16000, 0)})
+        assert made.scalar_one() == 16000
+    with pytest.raises(DBAPIError):
+        async with db_engine.connect() as connection:
+            await connection.execute(to_vector, {"embedding": unit_vector(16001, 0)})
 
 
 # --- TC-3.1.6 ---------------------------------------------------------------

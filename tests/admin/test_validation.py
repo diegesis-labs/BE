@@ -1171,6 +1171,45 @@ def test_scene_id_that_cannot_be_stored_adds_no_vector_errors(scene_id: str) -> 
     assert "id" in error.reason
 
 
+# --- 장면 ID의 길이 (TC-3.3.4의 표, 3차 리뷰 COR-1) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "scene_id",
+    [pytest.param("s" * 201, id="ascii-201-bytes"), pytest.param("장" * 67, id="hangul-201-bytes")],
+)
+def test_scene_id_longer_than_200_bytes_is_one_error_on_that_line(scene_id: str) -> None:
+    """장면 ID는 UTF-8로 200바이트 이하다(AI_CONTRACT.md 4.3절, ADR-050). 넘으면 그 줄의 오류다.
+
+    오류는 하나뿐이다. 벡터 파일도 같은 ID로 가리키지만 벡터 파일의 오류는 따라 나오지 않는다.
+    검증을 통과시키면 scenes의 유니크 인덱스가 긴 키를 받지 못해, 저장에서 위치 없는 500이 된다.
+    """
+    result = validate_draft(
+        changed(put_field("scenes", 1, "id", scene_id), rename_vector("s1", scene_id))
+    )
+
+    error = assert_single_error(result, SCENES, 1)
+    assert "200바이트" in error.reason, error.reason
+    assert scene_id not in error.reason
+
+
+@pytest.mark.parametrize(
+    "scene_id",
+    [
+        pytest.param("s" * 200, id="ascii-200-bytes"),
+        pytest.param("장" * 66 + "ab", id="hangul-200-bytes"),
+    ],
+)
+def test_scene_id_of_200_bytes_is_accepted(scene_id: str) -> None:
+    """상한과 같은 200바이트는 받는다."""
+    result = validate_draft(
+        changed(put_field("scenes", 1, "id", scene_id), rename_vector("s1", scene_id))
+    )
+
+    book = assert_passes(result)
+    assert scene_of(book, scene_id).external_id == scene_id
+
+
 def test_characters_outside_the_basic_plane_are_stored_as_they_are() -> None:
     """짝이 맞는 글자(이모지 같은 BMP 밖의 글자)는 저장할 수 있으므로 받는다."""
     draft = changed(
