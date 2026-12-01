@@ -1210,6 +1210,74 @@ def test_scene_id_of_200_bytes_is_accepted(scene_id: str) -> None:
     assert scene_of(book, scene_id).external_id == scene_id
 
 
+LONG_SCENE_ID = "s" * 201
+
+
+def add_vector_row(row_id: str) -> Mutation:
+    """벡터 파일에 row_id의 행을 더한다. 값은 첫 행의 벡터를 그대로 쓴다."""
+
+    def mutate(draft: BundleDraft) -> None:
+        rows = draft.vectors[MUQ_VECTORS]
+        rows.append((row_id, list(rows[0][1])))
+
+    return mutate
+
+
+def test_scene_id_longer_than_200_bytes_adds_no_errors_for_vectors_under_the_old_id() -> None:
+    """벡터 파일이 그 장면을 원래의 ID(s1)로 가리켜도 오류는 장면 줄의 것 하나다(4차 리뷰 TST-2).
+
+    장면 ID를 200바이트 이하로 고치면 벡터 파일은 맞을 수 있다. 그래서 "없는 장면(s1)을
+    가리킨다"와 "장면에 벡터가 없다"는 따라 나오는 오류다. 긴 ID를 장면의 ID로 받아 견주면 이
+    둘이 나온다.
+    """
+    result = validate_draft(changed(put_field("scenes", 1, "id", LONG_SCENE_ID)))
+
+    error = assert_single_error(result, SCENES, 1)
+    assert "200바이트" in error.reason, error.reason
+
+
+def test_scene_id_longer_than_200_bytes_does_not_hide_rows_pointing_to_missing_scenes() -> None:
+    """긴 장면 ID가 있어도 다른 행의 "없는 장면을 가리킨다"는 견준다(4차 리뷰 COR-1).
+
+    벡터 파일이 긴 ID를 그대로 가리키므로, 장면 파일에 없는 ID(ghost)의 행은 그 장면의 벡터일 수
+    없다. 이 오류를 내지 않으면 텍스트팀은 ID를 고쳐 다시 올린 뒤에야 ghost를 안다.
+    """
+    result = validate_draft(
+        changed(
+            put_field("scenes", 1, "id", LONG_SCENE_ID),
+            rename_vector("s1", LONG_SCENE_ID),
+            add_vector_row("ghost"),
+        )
+    )
+
+    assert Counter(error_keys(result)) == Counter([(SCENES, 1), (MUQ_VECTORS, None)])
+    [vector_error] = [error for error in result.errors if error.file == MUQ_VECTORS]
+    assert "ghost" in vector_error.reason, vector_error.reason
+    assert result.book is None
+
+
+def test_repeated_scene_id_longer_than_200_bytes_is_a_duplicate_not_a_vector_error() -> None:
+    """두 장면이 같은 긴 ID이면 두 줄의 길이 오류와 2번째 줄의 중복이다(4차 리뷰 COR-1).
+
+    저장할 수 있는 길이의 ID가 겹칠 때와 같이, 벡터 파일의 "벡터가 2개 있다"는 따라 나오지 않는다.
+    겹친 줄의 장면이 원래 어느 ID였는지 알 수 없기 때문이다.
+    """
+    result = validate_draft(
+        changed(
+            put_field("scenes", 1, "id", LONG_SCENE_ID),
+            put_field("scenes", 2, "id", LONG_SCENE_ID),
+            rename_vector("s1", LONG_SCENE_ID),
+            rename_vector("s2", LONG_SCENE_ID),
+        )
+    )
+
+    assert Counter(error_keys(result)) == Counter([(SCENES, 1), (SCENES, 2), (SCENES, 2)])
+    second_line = [error.reason for error in result.errors if error.line_no == 2]
+    assert any("200바이트" in reason for reason in second_line), second_line
+    assert any("1번째 줄" in reason and "중복" in reason for reason in second_line), second_line
+    assert all(LONG_SCENE_ID not in error.reason for error in result.errors), result.errors
+
+
 def test_characters_outside_the_basic_plane_are_stored_as_they_are() -> None:
     """짝이 맞는 글자(이모지 같은 BMP 밖의 글자)는 저장할 수 있으므로 받는다."""
     draft = changed(

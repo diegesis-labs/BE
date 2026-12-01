@@ -118,3 +118,23 @@ def test_value_matching_no_branch_of_any_of_is_reported() -> None:
 def test_unknown_keyword_is_an_error_rather_than_skipped() -> None:
     with pytest.raises(ValueError, match="minimum"):
         mismatches(DOCUMENT, {"type": "integer", "minimum": 1}, 0)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param({"properties": {"code": {"type": "string"}}}, id="properties"),
+        pytest.param({"required": ["code"]}, id="required"),
+        pytest.param({"items": {"type": "string"}}, id="items"),
+    ],
+)
+def test_schema_describing_a_shape_without_type_is_an_error_rather_than_skipped(
+    schema: dict[str, Any],
+) -> None:
+    """type 없이 properties·required·items를 적은 스키마는 예외를 낸다(4차 리뷰 TST-6).
+
+    건너뛰면 문서가 type을 빠뜨렸을 때, 그 아래의 필수 키와 문서에 없는 키를 보지 않은 채
+    초록이 된다.
+    """
+    with pytest.raises(ValueError, match="type"):
+        mismatches(DOCUMENT, schema, {"code": 1, "extra": 2})

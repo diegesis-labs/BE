@@ -302,6 +302,22 @@ def test_http_exception_is_converted_to_error_format(
     assert RAW_HTTP_DETAIL not in response.text
 
 
+def test_http_401_takes_code_and_message_from_the_gate_error_kind(client: TestClient) -> None:
+    """HTTP 예외 401과 관문의 401은 같은 ErrorKind 하나에서 code와 message를 얻는다(4차 리뷰 ARC-1).
+
+    ADR-052는 오류 한 가지의 상태 코드, code, message를 한곳에 둔다. 두 곳에 따로 적으면 한쪽만
+    고쳐 같은 401의 message가 갈라질 수 있다. 500(INTERNAL_ERROR)과 같이 errors.py에 둔다.
+    """
+    from app.core import errors, gate
+
+    assert getattr(errors, "NOT_AUTHENTICATED", None) is gate.NOT_AUTHENTICATED
+    response = client.get("/test/starlette-http/401")
+    assert response.json() == {
+        "code": gate.NOT_AUTHENTICATED.code,
+        "message": gate.NOT_AUTHENTICATED.message,
+    }
+
+
 def error_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     """에러 처리기의 로거가 남긴 ERROR 이상의 기록."""
     return [
