@@ -16,7 +16,7 @@ import shutil
 import struct
 import tempfile
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -26,6 +26,7 @@ import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 import pytest
 
+import app.adapters.bundle as bundle_module
 from app.adapters.bundle import ZipBundleReader, _unique_names
 from app.core.config import get_settings
 from app.core.ports import JsonLine, ReadBundle, VectorRow
@@ -558,20 +559,35 @@ def test_file_inside_a_folder_is_not_the_file_named_at_the_top() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["data/scenes.jsonl", "./scenes.jsonl", "/scenes.jsonl"], ids=["folder", "dot", "root"]
+    ("kind", "name"),
+    [
+        pytest.param("scenes", "data/scenes.jsonl", id="folder"),
+        pytest.param("scenes", "./scenes.jsonl", id="dot"),
+        pytest.param("scenes", "/scenes.jsonl", id="root"),
+        pytest.param("embeddings", "data/x.parquet", id="vector-file-in-folder"),
+    ],
 )
 def test_file_name_with_a_folder_in_manifest_is_not_read(
-    name: str, opened_entries: list[str]
+    kind: str, name: str, opened_entries: list[str]
 ) -> None:
     """TC-3.2.13: manifest.json에 `/`가 든 이름을 적으면, zip에 그 이름의 항목이 있어도 열지 않는다.
 
     파일은 zip의 최상위에 두고 manifest.json에는 파일 이름만 적는다(AI_CONTRACT.md 2절, ADR-050).
-    나머지 파일은 읽는다.
+    나머지 파일은 읽는다. JSONL 파일과 벡터 파일에 똑같이 건다(4차 리뷰 TST-3).
     """
     draft = normal_bundle()
-    draft.manifest["files"]["scenes"] = name
     expected = to_read_bundle(normal_bundle())
+    if kind == "scenes":
+        draft.manifest["files"]["scenes"] = name
+        expected_jsonl = {SENTENCES: expected.jsonl_files[SENTENCES]}
+        expected_vectors = expected.vector_files
+    else:
+        draft.manifest["files"]["embeddings"]["muq-mulan"] = name
+        draft.vectors = {name: draft.vectors[VECTORS]}
+        expected_jsonl = expected.jsonl_files
+        expected_vectors = {}
     data = to_zip_bytes(draft)
+    assert name in zipfile.ZipFile(io.BytesIO(data)).namelist()
     opened_entries.clear()
 
     bundle = read(data)
@@ -579,8 +595,8 @@ def test_file_name_with_a_folder_in_manifest_is_not_read(
     assert error_keys(bundle) == [(name, None)]
     assert "최상위" in bundle.errors[0].reason
     assert name not in opened_entries
-    assert bundle.jsonl_files == {SENTENCES: expected.jsonl_files[SENTENCES]}
-    assert bundle.vector_files == expected.vector_files
+    assert bundle.jsonl_files == expected_jsonl
+    assert bundle.vector_files == expected_vectors
 
 
 # --- TC-3.2.6 JSONL의 줄 ---------------------------------------------------------
@@ -1218,6 +1234,72 @@ def test_missing_files_are_reported_without_scanning_every_entry_for_each(
     )
     assert large < 10 * 2 * count
     assert large < 6 * small
+
+
+class ScanCountingEntries(Mapping[str, zipfile.ZipInfo]):
+    """zip 항목의 표(_Entries.by_name). 처음부터 끝까지 훑을 때마다 센다.
+
+    keys(), values(), items(), list(), `for`처럼 항목을 훑는 것은 모두 __iter__를 거친다. `in`과
+    get은 이름으로 찾으므로 세지 않는다. 그래서 fnmatch나 re처럼 이름을 C에서 견주어
+    CountingEntryName에 흔적을 남기지 않는 구현도, 항목을 훑으면 세어진다(4차 리뷰 TST-1).
+    """
+
+    scans = 0
+    created = 0
+
+    def __init__(self, entries: Mapping[str, zipfile.ZipInfo]) -> None:
+        self._entries = dict(entries)
+        ScanCountingEntries.created += 1
+
+    def __getitem__(self, key: str) -> zipfile.ZipInfo:
+        return self._entries[key]
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def __iter__(self) -> Iterator[str]:
+        ScanCountingEntries.scans += 1
+        return iter(self._entries)
+
+
+def missing_files_scans(count: int, monkeypatch: pytest.MonkeyPatch) -> int:
+    """폴더 안의 항목 count개와 manifest.json에 적힌 없는 파일 count개를 읽으며 항목의 표를 훑은
+    횟수. 없는 파일마다 오류가 하나씩인지도 확인한다."""
+    draft = normal_bundle()
+    draft.manifest["files"]["embeddings"] = {
+        f"model-{n}": f"missing-{n}.parquet" for n in range(count)
+    }
+    data = to_zip_bytes(draft, extra={f"folder/entry-{n}.bin": b"" for n in range(count)})
+    original_entries = bundle_module._Entries
+
+    def counting_entries(
+        *, by_name: Mapping[str, zipfile.ZipInfo], names_in_folders: frozenset[str]
+    ) -> Any:
+        return original_entries(
+            by_name=ScanCountingEntries(by_name), names_in_folders=names_in_folders
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bundle_module, "_Entries", counting_entries)
+        ScanCountingEntries.scans = ScanCountingEntries.created = 0
+        bundle = read(data)
+
+    # 전제: 어댑터가 항목의 표를 실제로 이 표로 만들었다.
+    assert ScanCountingEntries.created == 1
+    assert error_keys(bundle) == [(f"missing-{n}.parquet", None) for n in range(count)]
+    return ScanCountingEntries.scans
+
+
+@pytest.mark.parametrize("count", [500, 2000])
+def test_missing_files_do_not_scan_the_entries_once_for_each(
+    count: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """없는 파일이 늘어도 항목의 표를 훑는 횟수는 한 번 이하다(4차 리뷰 TST-1, 1차 리뷰 SEC-4).
+
+    없는 파일마다 fnmatch나 re로 모든 항목을 견주면, 이름을 다루는 횟수는 세어지지 않아도 표를 n번
+    훑는다. 항목 4,000개에서 몇 초씩 걸린다.
+    """
+    assert missing_files_scans(count, monkeypatch) <= 1
 
 
 # --- 생성 -----------------------------------------------------------------------

@@ -679,6 +679,29 @@ def test_same_code_defined_differently_is_an_error() -> None:
         app.openapi()
 
 
+def test_error_schema_named_like_another_schema_is_an_error() -> None:
+    """오류의 스키마가 components의 다른 스키마와 이름이 같으면 덮지 않고 실패한다(4차 리뷰 TST-7).
+
+    code가 VALIDATION_ERROR인 오류를 raises로 실으면, 그 스키마의 이름이 검증 실패 400의
+    ValidationErrorResponse와 같다. 덮으면 400의 detail이 문서에서 사라진다.
+    """
+    app = FastAPI()
+    register_error_handlers(app)
+    clashing = ErrorKind(409, "VALIDATION_ERROR", "겹칩니다.", when="겹칠 때")
+
+    @app.post("/test/orders")
+    def create_order(order: Order) -> dict[str, int]:
+        return {"price": order.item.price}
+
+    @app.get("/test/clash")
+    @raises(clashing)
+    def clash() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    with pytest.raises(RuntimeError, match="ValidationErrorResponse"):
+        app.openapi()
+
+
 def test_error_kind_builds_the_error_and_response_from_the_same_values() -> None:
     error = CONFLICT.error(detail=[{"key": "a"}])
 

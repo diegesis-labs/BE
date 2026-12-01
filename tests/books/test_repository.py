@@ -19,6 +19,7 @@ from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from typing import Any, assert_type
 
 import pytest
 from sqlalchemy import event, select, text
@@ -327,7 +328,8 @@ async def test_chapter_model_reads_content_as_an_object_holding_paragraphs(
 
     챕터를 조회하는 경로는 모델(ChapterModel)로 읽은 content에서 paragraphs를 꺼낸다. 그래서 모델의
     타입이 그 모양을 가리켜야 한다. 값은 처음부터 객체였으므로 실행은 언제나 통과하고, 모델의 타입이
-    배열이면 pyright가 아래의 `content["paragraphs"]`를 거부한다.
+    배열이면 pyright가 아래의 `content["paragraphs"]`를 거부한다. 타입을 Any로 풀면 그 줄은
+    통과하므로, assert_type으로 타입 자체를 pyright에게 확인받는다(4차 리뷰 TST-8).
     """
     book = normal_book_to_store()
     await save_and_commit(db_session_factory, book)
@@ -335,6 +337,8 @@ async def test_chapter_model_reads_content_as_an_object_holding_paragraphs(
     async with db_session_factory() as session:
         chapters = await session.scalars(select(ChapterModel).order_by(ChapterModel.chapter_no))
         contents = [chapter.content for chapter in chapters]
+
+    assert_type(contents, list[dict[str, Any]])
 
     assert [set(content) for content in contents] == [{"paragraphs"}] * len(book.chapters)
     assert [content["paragraphs"] for content in contents] == [

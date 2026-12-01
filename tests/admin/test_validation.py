@@ -27,6 +27,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import subprocess
 import sys
 import time
@@ -1083,78 +1084,126 @@ def rename_vector(old: str, new: str) -> Mutation:
     return mutate
 
 
-# (file, line_no, 바꾼 곳, reason에 들어 있어야 하는 것). U+0000은 데이터베이스가 글자로 저장하지
-# 못하고, 짝이 없는 서로게이트는 UTF-8로 나타낼 수 없다(docs/AI_CONTRACT.md 2절). JSON의 \u0000과
-# \ud800 같은 이스케이프로 묶음에 들어올 수 있다.
+# (file, line_no, 바꾼 곳, 넣은 값, reason에 들어 있어야 하는 것). U+0000은 데이터베이스가 글자로
+# 저장하지 못하고, 짝이 없는 서로게이트는 UTF-8로 나타낼 수 없다(docs/AI_CONTRACT.md 2절). JSON의
+# \u0000과 \ud800 같은 이스케이프로 묶음에 들어올 수 있다. 넣은 값의 나머지 글자는 reason의
+# 문장에 없는 낱말로 둔다. reason에 값이 이스케이프되어 실려도 알아보기 위해서다.
 UNSTORABLE_CASES = [
     pytest.param(
-        MANIFEST, None, put("book.title", "견본\u0000소설"), ("book.title", "U+0000"), id="title"
-    ),
-    pytest.param(
-        MANIFEST, None, put("book.author", "견본\ud800"), ("book.author", "U+D800"), id="author"
-    ),
-    pytest.param(
-        MANIFEST, None, put("book.language", "k\u0000o"), ("book.language",), id="language"
+        MANIFEST,
+        None,
+        put("book.title", "견본\u0000소설"),
+        "견본\u0000소설",
+        ("book.title", "3번째 글자(U+0000)"),
+        id="title",
     ),
     pytest.param(
         MANIFEST,
         None,
-        put("book.chapters.1.title", "제2\udfff장"),
-        ("book.chapters.1.title", "U+DFFF"),
-        id="chapter-title",
+        put("book.author", "견본\ud800"),
+        "견본\ud800",
+        ("book.author", "3번째 글자(U+D800)"),
+        id="author",
     ),
     pytest.param(
-        SENTENCES, 4, put_field("sentences", 4, "text", "a\u0000b"), ("text",), id="text-nul"
+        MANIFEST,
+        None,
+        put("book.language", "ko\u0000kr"),
+        "ko\u0000kr",
+        ("book.language", "3번째 글자(U+0000)"),
+        id="language",
+    ),
+    pytest.param(
+        MANIFEST,
+        None,
+        put("book.chapters.1.title", "둘째\udfff장면"),
+        "둘째\udfff장면",
+        ("book.chapters.1.title", "3번째 글자(U+DFFF)"),
+        id="chapter-title",
     ),
     pytest.param(
         SENTENCES,
         4,
-        put_field("sentences", 4, "text", "a\ud800b"),
-        ("text", "U+D800"),
+        put_field("sentences", 4, "text", "문장의\u0000앞뒤"),
+        "문장의\u0000앞뒤",
+        ("text", "4번째 글자(U+0000)"),
+        id="text-nul",
+    ),
+    pytest.param(
+        SENTENCES,
+        4,
+        put_field("sentences", 4, "text", "문장의\ud800앞뒤"),
+        "문장의\ud800앞뒤",
+        ("text", "4번째 글자(U+D800)"),
         id="text-surrogate",
     ),
     pytest.param(
-        SCENES, 1, put_field("scenes", 1, "caption", "c\udfff"), ("caption",), id="caption"
+        SCENES,
+        1,
+        put_field("scenes", 1, "caption", "calm\udfff"),
+        "calm\udfff",
+        ("caption", "5번째 글자(U+DFFF)"),
+        id="caption",
     ),
     pytest.param(
         SCENES,
         1,
-        combine(put_field("scenes", 1, "id", "s\u00001"), rename_vector("s1", "s\u00001")),
-        ("id",),
+        combine(
+            put_field("scenes", 1, "id", "scene\u0000one"), rename_vector("s1", "scene\u0000one")
+        ),
+        "scene\u0000one",
+        ("id", "6번째 글자(U+0000)"),
         id="scene-id",
     ),
     pytest.param(
-        SCENES, 1, put_field("scenes", 1, "tags", ["calm", "a\u0000"]), ("tags",), id="tag"
+        SCENES,
+        1,
+        put_field("scenes", 1, "tags", ["calm", "sad\u0000ness"]),
+        "sad\u0000ness",
+        ("tags.1", "4번째 글자(U+0000)"),
+        id="tag",
     ),
     pytest.param(
         SCENES,
         1,
-        put_field("scenes", 1, "mentioned_tracks", [{"title": "곡\u0000", "artist": None}]),
-        ("mentioned_tracks.0.title",),
+        put_field("scenes", 1, "mentioned_tracks", [{"title": "곡명\u0000끝", "artist": None}]),
+        "곡명\u0000끝",
+        ("mentioned_tracks.0.title", "3번째 글자(U+0000)"),
         id="track-title",
     ),
     pytest.param(
         SCENES,
         1,
-        put_field("scenes", 1, "mentioned_tracks", [{"title": "곡", "artist": "가\ud800"}]),
-        ("mentioned_tracks.0.artist",),
+        put_field("scenes", 1, "mentioned_tracks", [{"title": "곡", "artist": "가수\ud800명"}]),
+        "가수\ud800명",
+        ("mentioned_tracks.0.artist", "3번째 글자(U+D800)"),
         id="track-artist",
     ),
 ]
 
 
-@pytest.mark.parametrize(("file", "line_no", "mutation", "in_reason"), UNSTORABLE_CASES)
+def readable_parts(value: str) -> list[str]:
+    """value에서 저장할 수 없는 글자를 뺀 나머지 가운데 두 글자 이상인 토막."""
+    return [part for part in re.split("[\x00\ud800-\udfff]", value) if len(part) >= 2]
+
+
+@pytest.mark.parametrize(("file", "line_no", "mutation", "value", "in_reason"), UNSTORABLE_CASES)
 def test_text_that_cannot_be_stored_is_one_error_on_that_field(
-    file: str, line_no: int | None, mutation: Mutation, in_reason: tuple[str, ...]
+    file: str, line_no: int | None, mutation: Mutation, value: str, in_reason: tuple[str, ...]
 ) -> None:
     """저장하는 문자열에 U+0000이나 짝이 없는 서로게이트가 있으면 그 자리의 오류 하나다.
 
-    검증을 통과시키면 저장하다가 데이터베이스의 오류로 위치 없는 500이 된다.
+    검증을 통과시키면 저장하다가 데이터베이스의 오류로 위치 없는 500이 된다. reason에는 받은 값
+    대신 그 글자의 위치와 코드 포인트가 있다(TC-3.3.14, 4차 리뷰 TST-4). 받은 값은 문장의 본문이나
+    캡션일 수 있고, 그 글자는 보이지 않거나 응답에 쓸 수 없다.
     """
     error = assert_single_error(validate_draft(changed(mutation)), file, line_no)
 
     for expected in in_reason:
         assert expected in error.reason, error.reason
+    assert value not in error.reason, error.reason
+    for part in readable_parts(value):
+        assert part not in error.reason, (part, error.reason)
 
 
 @pytest.mark.parametrize("scene_id", ["s1\u0000", "s1\ud800"], ids=["nul", "surrogate"])
@@ -1223,14 +1272,23 @@ def add_vector_row(row_id: str) -> Mutation:
     return mutate
 
 
-def test_scene_id_longer_than_200_bytes_adds_no_errors_for_vectors_under_the_old_id() -> None:
+@pytest.mark.parametrize(
+    "scene_id",
+    [
+        pytest.param(LONG_SCENE_ID, id="ascii-201-bytes"),
+        pytest.param("장" * 67, id="hangul-201-bytes"),
+    ],
+)
+def test_scene_id_longer_than_200_bytes_adds_no_errors_for_vectors_under_the_old_id(
+    scene_id: str,
+) -> None:
     """벡터 파일이 그 장면을 원래의 ID(s1)로 가리켜도 오류는 장면 줄의 것 하나다(4차 리뷰 TST-2).
 
     장면 ID를 200바이트 이하로 고치면 벡터 파일은 맞을 수 있다. 그래서 "없는 장면(s1)을
     가리킨다"와 "장면에 벡터가 없다"는 따라 나오는 오류다. 긴 ID를 장면의 ID로 받아 견주면 이
-    둘이 나온다.
+    둘이 나온다. 한글 67자는 201바이트이므로, 길이를 글자 수로 세면 이 둘이 나온다.
     """
-    result = validate_draft(changed(put_field("scenes", 1, "id", LONG_SCENE_ID)))
+    result = validate_draft(changed(put_field("scenes", 1, "id", scene_id)))
 
     error = assert_single_error(result, SCENES, 1)
     assert "200바이트" in error.reason, error.reason
