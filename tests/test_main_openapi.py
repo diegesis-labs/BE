@@ -26,6 +26,12 @@ READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 INTERNAL_ERROR = {500: {"INTERNAL_ERROR"}}
 # 사용자 관문(require_user)이 내는 오류와 500.
 USER_GATE_ERRORS = {401: {"NOT_AUTHENTICATED"}, 403: {"NOT_ALLOWED"}, **INTERNAL_ERROR}
+# 관리자 관문(require_admin)이 내는 오류와 500. 관리자 관문은 사용자 관문을 먼저 거친다.
+ADMIN_GATE_ERRORS = {
+    401: {"NOT_AUTHENTICATED"},
+    403: {"NOT_ALLOWED", "ADMIN_ONLY"},
+    **INTERNAL_ERROR,
+}
 # 지금 있는 경로마다 문서에 실려야 하는 오류. 상태 코드마다 그 code의 집합이다.
 EXPECTED_ERRORS: dict[tuple[str, str], dict[int, set[str]]] = {
     ("GET", "/api/health"): INTERNAL_ERROR,
@@ -46,6 +52,19 @@ EXPECTED_ERRORS: dict[tuple[str, str], dict[int, set[str]]] = {
     ("GET", "/api/books/{book_id}"): {**USER_GATE_ERRORS, 404: {"NOT_FOUND"}},
     ("GET", "/api/books/{book_id}/chapters/{chapter_no}"): {
         **USER_GATE_ERRORS,
+        400: {"VALIDATION_ERROR"},
+        404: {"NOT_FOUND"},
+    },
+    # 관리자용 책 조회(API.md 4.11절). 400은 version_no를 받는 두 경로에만 있다(ADR-057).
+    ("GET", "/api/admin/books"): ADMIN_GATE_ERRORS,
+    ("GET", "/api/admin/books/{book_id}"): {**ADMIN_GATE_ERRORS, 404: {"NOT_FOUND"}},
+    ("GET", "/api/admin/books/{book_id}/versions/{version_no}"): {
+        **ADMIN_GATE_ERRORS,
+        400: {"VALIDATION_ERROR"},
+        404: {"NOT_FOUND"},
+    },
+    ("GET", "/api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}"): {
+        **ADMIN_GATE_ERRORS,
         400: {"VALIDATION_ERROR"},
         404: {"NOT_FOUND"},
     },

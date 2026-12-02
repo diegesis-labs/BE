@@ -695,14 +695,15 @@ def admin_files_importing(package: str) -> set[str]:
 
 
 def test_only_the_router_imports_books_and_no_admin_file_imports_adapters() -> None:
-    """ADR-048: app/admin/에서 app/books/를 import하는 곳은 router.py뿐이다.
+    """ADR-048, ADR-056: app/admin/에서 app/books/를 import하는 곳은 적재 경로(router.py)와 조회
+    경로(books_router.py)뿐이다. 둘이 무엇을 가져오는지는 tests/admin/test_books_router.py가 본다.
 
     어댑터를 아는 곳은 app/main.py뿐이므로 app/admin/의 어느 파일도 어댑터를 import하지 않는다.
     """
     # 전제: 훑는 파일이 맞다. 하나도 읽지 못하면 아래 검사는 언제나 초록이다.
     assert "app.core.ports" in imported_modules(ADMIN_DIR / "service.py")
 
-    assert admin_files_importing("app.books") == {"router.py"}
+    assert admin_files_importing("app.books") == {"router.py", "books_router.py"}
     assert admin_files_importing("app.adapters") == set()
 
 
