@@ -4,8 +4,9 @@
 어댑터나 기능 폴더의 repository가 맡는다. 그 기능의 Epic이 필요한 포트만 여기에 더한다.
 
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
-로그인 service의 AuthStore, 묶음 적재 service의 BookStore, 독자용 조회 service의 BookReader)과 그
-약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
+로그인 service의 AuthStore, 묶음 적재 service의 BookStore, 독자용 조회 service의 BookReader,
+관리자용 조회 service의 BookInspector)과 그 약속이 주고받는 레코드도 포트이므로 여기에 둔다.
+Protocol은 이 파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
@@ -392,5 +393,195 @@ class BookReader(Protocol):
 
         그런 책이 없거나 그 책의 최신 버전에 chapter_no의 챕터가 없으면 None이다. 본문은 저장된
         chapters.content의 paragraphs 그대로이며, 문단이나 문장을 다시 나누지 않는다(ADR-012).
+        """
+        ...
+
+
+# --- 관리자용 책 조회 (ADR-053, ADR-056) ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class InspectedBookEntry:
+    """관리자용 책 목록의 항목 하나.
+
+    책 정보(제목, 저자, 언어, 두 시각)는 books의 값이다(ADR-047). current_version_no는 is_current인
+    버전의 번호이고, version_count는 저장된 버전의 수다. created_at은 처음 적재한 시각
+    (books.created_at), updated_at은 마지막으로 적재한 시각(books.updated_at)이며 시간대가 있다.
+    """
+
+    id: str
+    title: str
+    author: str | None
+    language: str
+    current_version_no: int
+    version_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class InspectedVersionEntry:
+    """책의 버전 하나. created_at은 그 버전을 적재한 시각(book_versions.created_at)이다."""
+
+    version_no: int
+    is_current: bool
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class InspectedBook:
+    """책 한 권의 정보와 버전의 목록. versions는 version_no의 내림차순이다.
+
+    책 정보는 books의 값이다(ADR-047). is_current인 버전은 versions에 하나뿐이다.
+    """
+
+    id: str
+    title: str
+    author: str | None
+    language: str
+    created_at: datetime
+    updated_at: datetime
+    versions: tuple[InspectedVersionEntry, ...]
+
+
+@dataclass(frozen=True)
+class InspectedChapterOutline:
+    """버전의 챕터 하나. 본문은 담지 않는다.
+
+    scene_count는 그 챕터의 문장 범위와 한 문장이라도 겹치는 장면, 곧 그 챕터에 걸친 장면의 수다.
+    "걸친다"의 뜻은 BookInspector의 docstring에 있다. 걸친 장면이 없으면 0이다.
+    """
+
+    chapter_no: int
+    title: str
+    first_sentence_idx: int
+    last_sentence_idx: int
+    scene_count: int
+
+
+@dataclass(frozen=True)
+class InspectedEmbeddingModel:
+    """그 버전의 장면 벡터가 저장된 모델 하나. scene_count는 그 모델의 벡터가 있는 장면의 수다.
+
+    벡터의 값은 담지 않는다(ADR-053).
+    """
+
+    name: str
+    dim: int
+    scene_count: int
+
+
+@dataclass(frozen=True)
+class InspectedVersion:
+    """버전 하나의 요약. chapters는 번호순, embedding_models는 이름의 오름차순이다.
+
+    - is_current와 created_at은 그 버전(book_versions)의 값이다.
+    - chapter_count, sentence_count, scene_count는 그 버전에 저장된 챕터, 문장, 장면의 수다.
+      sentence_count는 챕터들의 last_sentence_idx 가운데 가장 큰 값에 1을 더한 값이며, 본문을
+      읽어서 세지 않는다.
+    - chapters에는 장면이 걸치지 않은 챕터도 scene_count 0으로 든다. 경계를 넘는 장면은 걸친
+      챕터마다 세므로, 챕터들의 scene_count의 합은 버전의 scene_count보다 클 수 있다.
+    - embedding_models에는 그 버전의 장면에 벡터가 하나라도 저장된 모델만 든다(ADR-053).
+    """
+
+    book_id: str
+    version_no: int
+    is_current: bool
+    created_at: datetime
+    chapter_count: int
+    sentence_count: int
+    scene_count: int
+    chapters: tuple[InspectedChapterOutline, ...]
+    embedding_models: tuple[InspectedEmbeddingModel, ...]
+
+
+@dataclass(frozen=True)
+class InspectedScene:
+    """저장된 장면 하나. 벡터의 값은 담지 않는다(ADR-053).
+
+    - external_id는 묶음의 장면 ID(scenes.external_id)다. 데이터베이스의 scenes.id(UUID)가 아니다.
+    - 범위는 저장된 값 그대로이며 챕터에 맞춰 자르지 않는다(ADR-053).
+    - 평가 라벨 네 값은 저장되지 않았으면 None이다. 빈 목록이나 0으로 바꾸지 않는다(ADR-041).
+    - mentioned_tracks는 저장된 순서이며, 언급된 곡이 없으면 빈 튜플이다. 아티스트가 없으면 그
+      곡의 artist는 None이다. 빈 문자열로 바꾸지 않는다(ADR-042).
+    - embedding_models는 이 장면의 벡터가 저장된 모델의 이름이며 이름의 오름차순이다.
+    """
+
+    external_id: str
+    start_sentence_idx: int
+    end_sentence_idx: int
+    caption: str
+    valence: float | None
+    arousal: float | None
+    tags: tuple[str, ...] | None
+    gems: tuple[str, ...] | None
+    mentioned_tracks: tuple[MentionedTrack, ...]
+    embedding_models: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class InspectedChapter:
+    """버전의 챕터 하나의 본문과, 그 챕터에 걸친 장면. scenes는 start_sentence_idx의 오름차순이다.
+
+    paragraphs는 저장된 chapters.content의 paragraphs 그대로이며, docs/API.md 4.6절 응답의
+    paragraphs와 같은 모양이다. scenes에는 그 챕터에 걸친 장면이 모두 들며, 없으면 빈 튜플이다.
+    그 길이는 버전 요약에서 그 챕터의 scene_count와 같다.
+    """
+
+    book_id: str
+    version_no: int
+    chapter_no: int
+    title: str
+    first_sentence_idx: int
+    last_sentence_idx: int
+    paragraphs: Sequence[Mapping[str, object]]
+    scenes: tuple[InspectedScene, ...]
+
+
+class BookInspector(Protocol):
+    """관리자용 조회 service(app/admin/books_service.py)가 적재된 책을 읽는 곳(ADR-056).
+
+    app/books/repository.py의 repository가 BookReader와 함께 구조적으로 만족하며,
+    app/admin/books_router.py가 그 의존성 함수로 넣는다(ADR-033). 그래서 메서드의 이름은
+    BookReader의 것과 겹치지 않는다.
+
+    - 옛 버전을 포함해 모든 버전을 읽는다(ADR-053). 책 정보(제목, 저자, 언어, 두 시각)는 어느
+      버전을 읽든 books의 값이다(ADR-047).
+    - 순서: 책은 처음 적재한 순서(books.created_at의 오름차순, 같으면 id의 순서), 버전은
+      version_no의 내림차순, 챕터는 chapter_no의 오름차순, 장면은 start_sentence_idx의 오름차순,
+      임베딩 모델의 이름은 오름차순이다.
+    - 장면이 챕터에 걸쳤다는 것은 장면의 시작 문장이 챕터의 마지막 문장보다 뒤가 아니고, 장면의
+      끝 문장이 챕터의 첫 문장보다 앞이 아니라는 뜻이다(start_sentence_idx <= last_sentence_idx
+      이고 end_sentence_idx >= first_sentence_idx). 양 끝의 문장도 범위에 든다. 챕터별 장면의
+      수와 챕터 조회의 장면 목록은 이 같은 기준을 쓴다.
+    - 벡터의 값을 읽지 않는다. 벡터에 관해 읽는 것은 어느 장면에 어느 모델의 행이 있는지뿐이다
+      (ADR-053).
+    - 다른 책의 버전, 같은 책의 다른 버전의 챕터와 장면을 섞지 않는다.
+    - 없는 대상은 예외가 아니라 None으로 알린다. 404로 바꾸는 것은 service의 일이다. 데이터베이스가
+      담을 수 없는 값(32비트 정수를 넘는 번호, U+0000이 든 책 ID)도 데이터베이스의 오류를 올리지
+      않고 None이다(ADR-054).
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다.
+    """
+
+    async def inspect_books(self) -> list[InspectedBookEntry]:
+        """책을 모두 처음 적재한 순서로 돌려준다. 책이 없으면 빈 목록이다."""
+        ...
+
+    async def inspect_book(self, book_id: str) -> InspectedBook | None:
+        """책 한 권의 정보와 버전의 목록(version_no의 내림차순). 그런 책이 없으면 None이다."""
+        ...
+
+    async def inspect_version(self, book_id: str, version_no: int) -> InspectedVersion | None:
+        """버전 하나의 요약. 그런 책이 없거나 그 책에 version_no의 버전이 없으면 None이다."""
+        ...
+
+    async def inspect_chapter(
+        self, book_id: str, version_no: int, chapter_no: int
+    ) -> InspectedChapter | None:
+        """버전의 챕터 하나의 본문과 그 챕터에 걸친 장면.
+
+        그런 책이 없거나, 그 책에 version_no의 버전이 없거나, 그 버전에 chapter_no의 챕터가 없으면
+        None이다. 장면이 걸치지 않은 챕터는 None이 아니라 scenes가 빈 튜플인 값이다. 본문은
+        저장된 chapters.content의 paragraphs 그대로이며 다시 나누지 않는다(ADR-012).
         """
         ...

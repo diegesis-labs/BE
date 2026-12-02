@@ -1,7 +1,9 @@
-"""독자용 책 조회의 테스트가 함께 쓰는 도우미.
+"""독자용과 관리자용 책 조회의 테스트가 함께 쓰는 도우미.
 
 - FakeBookReader: BookReader 포트(app/core/ports.py)의 가짜. 넘겨받은 값으로 답하고, 불린 내용을
   기록한다.
+- FakeBookInspector: BookInspector 포트(app/core/ports.py)의 가짜. 넘겨받은 값으로 답하고, 불린
+  내용을 기록한다.
 - normal_book(), old_book(), another_book(): docs/backlog/epic-4/testcase.md 머리의 "정상 책",
   "옛 책", "다른 책"을 저장할 수 있는 BookToStore로 만든다. 부를 때마다 새 객체를 돌려준다.
 - sized_book(): 챕터와 장면의 수를 정해 만든 책. 질의의 수가 책의 크기에 따라 늘지 않는지 볼 때
@@ -24,6 +26,10 @@ from app.core.ports import (
     BookToStore,
     ChapterBody,
     ChapterToStore,
+    InspectedBook,
+    InspectedBookEntry,
+    InspectedChapter,
+    InspectedVersion,
     MentionedTrack,
     SceneToStore,
 )
@@ -80,6 +86,88 @@ class FakeBookReader:
             ),
             None,
         )
+
+
+class FakeBookInspector:
+    """BookInspector의 가짜. 넘겨받은 값으로 답하고, 불린 내용을 calls에 기록한다.
+
+    - books: inspect_book과 inspect_books가 답하는 책. inspect_books는 이 순서대로
+      InspectedBookEntry를 만들어 돌려준다. current_version_no는 그 책의 versions 가운데
+      is_current인 버전의 번호이고, version_count는 versions의 길이다. is_current인 버전이 하나가
+      아니면 그 책으로 항목을 만들 수 없으므로 ValueError를 올린다.
+    - versions: inspect_version이 답하는 버전 요약. book_id와 version_no가 모두 같은 것을 돌려준다.
+    - chapters: inspect_chapter가 답하는 챕터. book_id, version_no, chapter_no가 모두 같은 것을
+      돌려준다.
+    - calls: 불린 메서드와 받은 인자를 부른 순서대로 남긴다. 예: ("inspect_books",),
+      ("inspect_book", "sample-novel"), ("inspect_version", "sample-novel", 1),
+      ("inspect_chapter", "sample-novel", 2, 3). "불리지 않았다"는 calls == []로 확인한다.
+
+    inspect_book, inspect_version, inspect_chapter는 넘겨받은 객체를 그대로 돌려준다. 그래서
+    테스트는 돌려받은 값이 가짜가 돌려준 바로 그 값인지를 `is`로 볼 수 있다. 없으면 None이다. 책,
+    버전, 챕터는 따로 넘겨받으며 서로에게서 만들어 내지 않는다.
+    """
+
+    def __init__(
+        self,
+        books: Sequence[InspectedBook] = (),
+        versions: Sequence[InspectedVersion] = (),
+        chapters: Sequence[InspectedChapter] = (),
+    ) -> None:
+        self.books: tuple[InspectedBook, ...] = tuple(books)
+        self.versions: tuple[InspectedVersion, ...] = tuple(versions)
+        self.chapters: tuple[InspectedChapter, ...] = tuple(chapters)
+        self.calls: list[tuple[object, ...]] = []
+
+    async def inspect_books(self) -> list[InspectedBookEntry]:
+        self.calls.append(("inspect_books",))
+        return [_inspected_entry(book) for book in self.books]
+
+    async def inspect_book(self, book_id: str) -> InspectedBook | None:
+        self.calls.append(("inspect_book", book_id))
+        return next((book for book in self.books if book.id == book_id), None)
+
+    async def inspect_version(self, book_id: str, version_no: int) -> InspectedVersion | None:
+        self.calls.append(("inspect_version", book_id, version_no))
+        return next(
+            (
+                version
+                for version in self.versions
+                if version.book_id == book_id and version.version_no == version_no
+            ),
+            None,
+        )
+
+    async def inspect_chapter(
+        self, book_id: str, version_no: int, chapter_no: int
+    ) -> InspectedChapter | None:
+        self.calls.append(("inspect_chapter", book_id, version_no, chapter_no))
+        return next(
+            (
+                chapter
+                for chapter in self.chapters
+                if chapter.book_id == book_id
+                and chapter.version_no == version_no
+                and chapter.chapter_no == chapter_no
+            ),
+            None,
+        )
+
+
+def _inspected_entry(book: InspectedBook) -> InspectedBookEntry:
+    """책 한 권의 목록 항목. is_current인 버전이 하나가 아니면 ValueError를 올린다."""
+    current = [version.version_no for version in book.versions if version.is_current]
+    if len(current) != 1:
+        raise ValueError(f"{book.id}에 is_current인 버전이 {len(current)}개다. 하나여야 한다.")
+    return InspectedBookEntry(
+        id=book.id,
+        title=book.title,
+        author=book.author,
+        language=book.language,
+        current_version_no=current[0],
+        version_count=len(book.versions),
+        created_at=book.created_at,
+        updated_at=book.updated_at,
+    )
 
 
 # --- 저장할 책 (docs/backlog/epic-4/testcase.md 머리) ---------------------------------------

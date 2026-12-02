@@ -8,6 +8,7 @@
 여기서 본다.
 """
 
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
@@ -21,9 +22,15 @@ from app.core.ports import (
     ChapterBody,
     ChapterOutline,
     ChapterToStore,
+    InspectedBook,
+    InspectedBookEntry,
+    InspectedChapter,
+    InspectedVersion,
+    InspectedVersionEntry,
     MentionedTrack,
 )
 from tests.support.books import (
+    FakeBookInspector,
     FakeBookReader,
     another_book,
     normal_book,
@@ -153,6 +160,201 @@ async def test_fake_book_reader_does_not_answer_chapters_from_books_or_books_fro
     assert await only_book.get_chapter("sample-novel", 1) is None
     assert await only_chapter.get_book("sample-novel") is None
     assert await only_chapter.list_books() == []
+
+
+# --- FakeBookInspector ------------------------------------------------------------------
+
+
+def at(day: int) -> datetime:
+    return datetime(2026, 11, day, 2, 14, 7, tzinfo=UTC)
+
+
+def inspected_book(
+    book_id: str, *, author: str | None, versions: list[tuple[int, bool]]
+) -> InspectedBook:
+    return InspectedBook(
+        id=book_id,
+        title=f"{book_id}의 제목",
+        author=author,
+        language="ko",
+        created_at=at(1),
+        updated_at=at(max((no for no, _ in versions), default=1)),
+        versions=tuple(
+            InspectedVersionEntry(version_no=no, is_current=current, created_at=at(no))
+            for no, current in versions
+        ),
+    )
+
+
+def inspected_version(book_id: str, version_no: int) -> InspectedVersion:
+    return InspectedVersion(
+        book_id=book_id,
+        version_no=version_no,
+        is_current=False,
+        created_at=at(version_no),
+        chapter_count=0,
+        sentence_count=0,
+        scene_count=0,
+        chapters=(),
+        embedding_models=(),
+    )
+
+
+def inspected_chapter(book_id: str, version_no: int, chapter_no: int) -> InspectedChapter:
+    return InspectedChapter(
+        book_id=book_id,
+        version_no=version_no,
+        chapter_no=chapter_no,
+        title=f"{book_id} {version_no}의 제{chapter_no}장",
+        first_sentence_idx=0,
+        last_sentence_idx=0,
+        paragraphs=[{"paragraph_idx": 0, "sentences": [{"idx": 0, "text": "문장."}]}],
+        scenes=(),
+    )
+
+
+async def test_fake_book_inspector_answers_nothing_by_default() -> None:
+    inspector = FakeBookInspector()
+
+    assert await inspector.inspect_books() == []
+    assert await inspector.inspect_book("sample-novel") is None
+    assert await inspector.inspect_version("sample-novel", 1) is None
+    assert await inspector.inspect_chapter("sample-novel", 1, 1) is None
+    assert inspector.calls == [
+        ("inspect_books",),
+        ("inspect_book", "sample-novel"),
+        ("inspect_version", "sample-novel", 1),
+        ("inspect_chapter", "sample-novel", 1, 1),
+    ]
+
+
+async def test_fake_book_inspector_lists_entries_in_given_order_with_version_numbers() -> None:
+    # 받은 순서가 id의 순서와 다르게 둔다. 가짜가 정렬하면 이 테스트가 실패한다. 최신 버전이
+    # 가장 큰 번호도 첫 번호도 아닌 책을 두어, is_current가 아닌 것으로 고르면 실패하게 한다.
+    sample = inspected_book(
+        "sample-novel", author="견본 작가", versions=[(3, False), (2, True), (1, False)]
+    )
+    another = inspected_book("another-book", author=None, versions=[(1, True)])
+    inspector = FakeBookInspector(books=[sample, another])
+
+    entries = await inspector.inspect_books()
+
+    assert entries == [
+        InspectedBookEntry(
+            id="sample-novel",
+            title="sample-novel의 제목",
+            author="견본 작가",
+            language="ko",
+            current_version_no=2,
+            version_count=3,
+            created_at=at(1),
+            updated_at=at(3),
+        ),
+        InspectedBookEntry(
+            id="another-book",
+            title="another-book의 제목",
+            author=None,
+            language="ko",
+            current_version_no=1,
+            version_count=1,
+            created_at=at(1),
+            updated_at=at(1),
+        ),
+    ]
+    assert inspector.calls == [("inspect_books",)]
+
+
+@pytest.mark.parametrize("versions", [[], [(2, False), (1, False)], [(2, True), (1, True)]])
+async def test_fake_book_inspector_refuses_a_book_without_exactly_one_current_version(
+    versions: list[tuple[int, bool]],
+) -> None:
+    inspector = FakeBookInspector(
+        books=[inspected_book("sample-novel", author=None, versions=versions)]
+    )
+
+    with pytest.raises(ValueError, match="sample-novel"):
+        await inspector.inspect_books()
+
+
+async def test_fake_book_inspector_returns_the_given_book_itself_or_none() -> None:
+    sample = inspected_book("sample-novel", author="견본 작가", versions=[(2, True), (1, False)])
+    another = inspected_book("another-book", author=None, versions=[(1, True)])
+    inspector = FakeBookInspector(books=[sample, another])
+
+    assert await inspector.inspect_book("another-book") is another
+    assert await inspector.inspect_book("sample-novel") is sample
+    assert await inspector.inspect_book("no-such-book") is None
+    assert inspector.calls == [
+        ("inspect_book", "another-book"),
+        ("inspect_book", "sample-novel"),
+        ("inspect_book", "no-such-book"),
+    ]
+
+
+async def test_fake_book_inspector_matches_versions_by_both_book_id_and_version_no() -> None:
+    # 같은 번호의 버전이 다른 책에도 있다. 번호만 보거나 책만 보면 다른 버전을 돌려준다.
+    sample_1 = inspected_version("sample-novel", 1)
+    sample_2 = inspected_version("sample-novel", 2)
+    another_1 = inspected_version("another-book", 1)
+    inspector = FakeBookInspector(versions=[sample_2, another_1, sample_1])
+
+    assert await inspector.inspect_version("sample-novel", 1) is sample_1
+    assert await inspector.inspect_version("another-book", 1) is another_1
+    assert await inspector.inspect_version("sample-novel", 2) is sample_2
+    assert await inspector.inspect_version("another-book", 2) is None
+    assert await inspector.inspect_version("no-such-book", 1) is None
+    assert inspector.calls == [
+        ("inspect_version", "sample-novel", 1),
+        ("inspect_version", "another-book", 1),
+        ("inspect_version", "sample-novel", 2),
+        ("inspect_version", "another-book", 2),
+        ("inspect_version", "no-such-book", 1),
+    ]
+
+
+async def test_fake_book_inspector_matches_chapters_by_book_id_version_no_and_chapter_no() -> None:
+    # (2, 3)과 (3, 2)가 함께 있다. 두 번호를 바꿔 보면 다른 챕터를 돌려준다. 같은 번호의 챕터가
+    # 다른 책에도 있다.
+    v2_c3 = inspected_chapter("sample-novel", 2, 3)
+    v3_c2 = inspected_chapter("sample-novel", 3, 2)
+    v2_c1 = inspected_chapter("sample-novel", 2, 1)
+    another = inspected_chapter("another-book", 2, 3)
+    inspector = FakeBookInspector(chapters=[v3_c2, another, v2_c1, v2_c3])
+
+    assert await inspector.inspect_chapter("sample-novel", 2, 3) is v2_c3
+    assert await inspector.inspect_chapter("sample-novel", 3, 2) is v3_c2
+    assert await inspector.inspect_chapter("another-book", 2, 3) is another
+    assert await inspector.inspect_chapter("sample-novel", 2, 1) is v2_c1
+    assert await inspector.inspect_chapter("sample-novel", 1, 1) is None
+    assert await inspector.inspect_chapter("sample-novel", 2, 2) is None
+    assert await inspector.inspect_chapter("another-book", 3, 2) is None
+    assert inspector.calls == [
+        ("inspect_chapter", "sample-novel", 2, 3),
+        ("inspect_chapter", "sample-novel", 3, 2),
+        ("inspect_chapter", "another-book", 2, 3),
+        ("inspect_chapter", "sample-novel", 2, 1),
+        ("inspect_chapter", "sample-novel", 1, 1),
+        ("inspect_chapter", "sample-novel", 2, 2),
+        ("inspect_chapter", "another-book", 3, 2),
+    ]
+
+
+async def test_fake_book_inspector_does_not_answer_one_kind_from_another() -> None:
+    # 책, 버전, 챕터는 따로 넘겨받는다. 책만 있으면 버전과 챕터가 없고, 버전만 있으면 책과 챕터가
+    # 없고, 챕터만 있으면 책과 버전이 없다.
+    only_book = FakeBookInspector(
+        books=[inspected_book("sample-novel", author=None, versions=[(1, True)])]
+    )
+    only_version = FakeBookInspector(versions=[inspected_version("sample-novel", 1)])
+    only_chapter = FakeBookInspector(chapters=[inspected_chapter("sample-novel", 1, 1)])
+
+    assert await only_book.inspect_version("sample-novel", 1) is None
+    assert await only_book.inspect_chapter("sample-novel", 1, 1) is None
+    assert await only_version.inspect_books() == []
+    assert await only_version.inspect_book("sample-novel") is None
+    assert await only_version.inspect_chapter("sample-novel", 1, 1) is None
+    assert await only_chapter.inspect_book("sample-novel") is None
+    assert await only_chapter.inspect_version("sample-novel", 1) is None
 
 
 # --- 저장할 책 --------------------------------------------------------------------------
