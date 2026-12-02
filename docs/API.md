@@ -1137,7 +1137,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - `paragraphs`의 모양은 4.6절과 같습니다.
     - `scenes`에는 이 챕터의 문장 범위(`first_sentence_idx`부터 `last_sentence_idx`까지)와 한 문장이라도 겹치는 장면이 모두 담기며, 시작 문장의 순서대로 나옵니다. 장면의 `start_sentence_idx`와 `end_sentence_idx`는 챕터의 범위에 맞춰 자르지 않고 저장된 값 그대로입니다. 그래서 챕터의 경계를 넘는 장면은 두 챕터의 응답에 모두 나오고, 범위가 챕터의 범위 밖으로 나가 있습니다.
     - 장면은 모든 문장을 덮지 않아도 됩니다. 어느 장면에도 속하지 않는 문장은 따로 표시하지 않으며, 장면의 범위로 알 수 있습니다.
-    - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절). `mentioned_tracks`의 `artist`도 묶음에 적지 않았거나 `null`로 적었으면 `null`입니다.
+    - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절). `valence`와 `arousal`은 32비트 실수로 저장하므로, 32비트 실수가 담는 자릿수보다 길게 적은 값은 그 32비트 실수가 되는 가장 짧은 십진 표기로 나옵니다(예: `0.123456789`는 `0.12345679`). `mentioned_tracks`의 `artist`도 묶음에 적지 않았거나 `null`로 적었으면 `null`입니다.
     - 장면의 `embedding_models`는 그 장면의 벡터가 저장된 임베딩 모델의 이름이며, 이름의 오름차순으로 나옵니다.
   - **동작 순서**: 네 경로의 순서는 같으며, 조회하는 대상만 다릅니다.
 
