@@ -11,22 +11,25 @@
 import logging
 import re
 from collections.abc import Iterator
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Path
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.errors import (
+    NOT_FOUND,
     AppError,
     DetailItems,
     ErrorKind,
     document_app_errors,
     raises,
     register_error_handlers,
+    validation_error_openapi_response,
 )
+from app.core.schemas import PathInt
 from app.main import create_app
 from tests.support.openapi import documented_errors, resolve, response_schema
 from tests.support.settings import TEST_FRONTEND_URL
@@ -805,3 +808,169 @@ def test_error_kind_builds_the_error_and_response_from_the_same_values() -> None
     response = UNAUTHORIZED.response()
     assert response.status_code == 401
     assert response.body == '{"code":"TEST_UNAUTHORIZED","message":"로그인하세요."}'.encode()
+
+
+# --- TC-4.1.1 --------------------------------------------------------------------
+# 기능 코드가 내는 404와 없는 경로의 404는 프론트엔드가 같은 모양으로 받는다. 두 응답의 본문을 서로
+# 견주므로, NOT_FOUND의 문구를 상태별 표와 따로 적어 달라지면 실패한다.
+
+NOT_FOUND_ROUTE = "/api/_test/not-found"
+
+
+def not_found_app() -> FastAPI:
+    app = create_app()
+
+    @app.get(NOT_FOUND_ROUTE)
+    @raises(NOT_FOUND)
+    def missing() -> dict[str, str]:
+        raise NOT_FOUND.error()
+
+    return app
+
+
+def test_not_found_raised_by_code_answers_like_an_unknown_path() -> None:
+    with TestClient(not_found_app()) as client:
+        raised = client.get(NOT_FOUND_ROUTE)
+        unknown = client.get("/api/_test/no-such-path")
+
+    assert (raised.status_code, unknown.status_code) == (404, 404)
+    assert set(raised.json()) == {"code", "message"}
+    assert raised.json()["code"] == "NOT_FOUND"
+    assert raised.json() == unknown.json()
+
+
+def test_not_found_is_documented_on_the_route_that_raises_it() -> None:
+    with TestClient(not_found_app()) as client:
+        document = client.get("/api/openapi.json").json()
+
+    assert documented_errors(document, "GET", NOT_FOUND_ROUTE) == {
+        404: {"NOT_FOUND"},
+        500: {"INTERNAL_ERROR"},
+    }
+
+
+# --- TC-4.1.4 --------------------------------------------------------------------
+# 검증이 실패할 수 없는 경로, 곧 매개변수가 모두 제약 없는 문자열 경로 매개변수이고 요청 본문이 없는
+# 경로의 문서에는 400을 싣지 않는다(ADR-057). 판단은 경로의 이름이 아니라 매개변수의 모양으로
+# 하므로, 실제 앱에 없는 경로 이름으로 본다.
+
+STRING_PATH_ONLY = "/api/_test/shelves/{shelf_id}"
+NO_PARAMETER = "/api/_test/shelves"
+STRING_AND_PATH_INT = "/api/_test/shelves/{shelf_id}/rows/{row_no}"
+STRING_AND_QUERY = "/api/_test/shelves/{shelf_id}/search"
+CONSTRAINED_STRING = "/api/_test/labels/{label}"
+STRING_AND_BODY = "/api/_test/shelves/{shelf_id}/notes"
+
+
+class Note(BaseModel):
+    text: str
+
+
+def shelves_app() -> FastAPI:
+    """TC-4.1.4의 여섯 경로를 붙인 create_app()의 앱."""
+    app = create_app()
+
+    @app.get(STRING_PATH_ONLY)
+    def string_path_only(shelf_id: str) -> dict[str, str]:
+        return {"shelf_id": shelf_id}
+
+    @app.get(NO_PARAMETER)
+    def no_parameter() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    @app.get(STRING_AND_PATH_INT)
+    def string_and_path_int(shelf_id: str, row_no: PathInt) -> dict[str, str]:
+        return {"shelf_id": shelf_id}
+
+    @app.get(STRING_AND_QUERY)
+    def string_and_query(shelf_id: str, q: str) -> dict[str, str]:
+        return {"shelf_id": shelf_id}
+
+    @app.get(CONSTRAINED_STRING)
+    def constrained_string(label: Annotated[str, Path(max_length=8)]) -> dict[str, str]:
+        return {"label": label}
+
+    @app.post(STRING_AND_BODY)
+    def string_and_body(shelf_id: str, note: Note) -> dict[str, str]:
+        return {"shelf_id": shelf_id}
+
+    return app
+
+
+@pytest.fixture
+def shelves_document() -> dict[str, Any]:
+    with TestClient(shelves_app()) as client:
+        return client.get("/api/openapi.json").json()
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        pytest.param("GET", STRING_PATH_ONLY, id="string-path-only"),
+        pytest.param("GET", NO_PARAMETER, id="no-parameter"),
+    ],
+)
+def test_route_whose_validation_cannot_fail_documents_neither_400_nor_422(
+    shelves_document: dict[str, Any], method: str, path: str
+) -> None:
+    responses = shelves_document["paths"][path][method.lower()]["responses"]
+
+    assert "400" not in responses
+    assert "422" not in responses
+
+
+@pytest.mark.usefixtures("app_env")
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        pytest.param("GET", STRING_AND_PATH_INT, id="string-and-path-int"),
+        pytest.param("GET", STRING_AND_QUERY, id="string-and-query"),
+        pytest.param("GET", CONSTRAINED_STRING, id="constrained-string"),
+        pytest.param("POST", STRING_AND_BODY, id="string-and-body"),
+    ],
+)
+def test_route_whose_validation_can_fail_documents_validation_error_as_400(
+    shelves_document: dict[str, Any], method: str, path: str
+) -> None:
+    responses = shelves_document["paths"][path][method.lower()]["responses"]
+
+    assert documented_errors(shelves_document, method, path)[400] == {"VALIDATION_ERROR"}
+    assert "422" not in responses
+
+
+def test_document_with_routes_that_cannot_fail_has_no_fastapi_validation_schemas(
+    shelves_document: dict[str, Any],
+) -> None:
+    schemas = shelves_document["components"]["schemas"]
+
+    assert "HTTPValidationError" not in schemas
+    assert "ValidationError" not in schemas
+
+
+@pytest.mark.usefixtures("app_env")
+def test_route_that_documents_its_own_400_keeps_it() -> None:
+    # 묶음 적재는 본문을 직접 읽고 검증하므로 400을 responses에 직접 싣는다. 그대로 있어야 한다.
+    with TestClient(create_app()) as client:
+        document = client.get("/api/openapi.json").json()
+
+    assert documented_errors(document, "POST", "/api/admin/bundles")[400] == {"VALIDATION_ERROR"}
+
+
+def test_route_that_cannot_fail_but_documents_its_own_400_keeps_it() -> None:
+    """경로가 responses에 직접 실은 400은 매개변수의 모양과 상관없이 건드리지 않는다."""
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.post(
+        "/test/uploads/{upload_id}",
+        responses={400: validation_error_openapi_response()},
+    )
+    def upload(upload_id: str) -> dict[str, str]:
+        return {"upload_id": upload_id}
+
+    document = app.openapi()
+
+    responses = document["paths"]["/test/uploads/{upload_id}"]["post"]["responses"]
+    assert responses["400"] == validation_error_openapi_response()
+    assert "422" not in responses
+    assert "ValidationErrorResponse" in document["components"]["schemas"]
