@@ -10,8 +10,10 @@
 """
 
 import ast
+import dataclasses
+import inspect
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +21,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.bundle import ZipBundleReader
 from app.auth.repository import AuthRepository
 from app.books.repository import BooksRepository, get_books_repository
-from app.core.ports import AuthStore, BookStore, BundleReader, LoginLookup
+from app.core.ports import (
+    AuthStore,
+    BookListEntry,
+    BookOutline,
+    BookReader,
+    BookStore,
+    BundleReader,
+    ChapterBody,
+    ChapterOutline,
+    LoginLookup,
+)
+from tests.support.books import FakeBookReader
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -61,9 +74,14 @@ def test_protocol_class_detector(source: str, expected: list[str]) -> None:
 
 def test_ports_module_declares_store_ports() -> None:
     # 전제: 검출기가 ports.py의 포트를 실제로 찾는다.
-    assert {"AuthStore", "LoginLookup", "IdentityProvider", "BundleReader", "BookStore"} <= set(
-        protocol_classes(PORTS_PATH.read_text(encoding="utf-8"))
-    )
+    assert {
+        "AuthStore",
+        "LoginLookup",
+        "IdentityProvider",
+        "BundleReader",
+        "BookStore",
+        "BookReader",
+    } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
 def imported_top_modules(source: str) -> set[str]:
@@ -146,3 +164,86 @@ def test_zip_bundle_reader_satisfies_bundle_reader_port() -> None:
     reader: BundleReader = ZipBundleReader(max_uncompressed_bytes=1)
 
     assert isinstance(reader, ZipBundleReader)
+
+
+# --- BookReader (ADR-056) -------------------------------------------------------------
+
+
+def public_methods(protocol: type) -> dict[str, list[str]]:
+    """Protocol 클래스가 선언한 공개 메서드와 그 매개변수의 이름(self 포함)."""
+    return {
+        name: list(inspect.signature(value).parameters)
+        for name, value in vars(protocol).items()
+        if not name.startswith("_") and inspect.isfunction(value)
+    }
+
+
+def test_public_methods_detector() -> None:
+    # 아래 검사가 메서드를 놓치면 BookReader에 장면이나 버전을 읽는 메서드를 더해도 초록이 된다.
+    class Sample:
+        async def read(self, book_id: str) -> None: ...
+
+        def pick(self, book_id: str, version_no: int) -> None: ...
+
+        def _helper(self) -> None: ...
+
+    assert public_methods(Sample) == {
+        "read": ["self", "book_id"],
+        "pick": ["self", "book_id", "version_no"],
+    }
+
+
+def test_book_reader_has_only_the_three_reader_methods() -> None:
+    """독자용 읽기 포트에는 장면과 버전을 고르는 기능이 없다(ADR-005, ADR-013, ADR-056).
+
+    메서드는 책 목록, 책 한 권, 최신 버전의 챕터 하나뿐이며, version_no를 받는 메서드가 없다.
+    """
+    assert public_methods(BookReader) == {
+        "list_books": ["self"],
+        "get_book": ["self", "book_id"],
+        "get_chapter": ["self", "book_id", "chapter_no"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(BookReader, name))
+        for name in ("list_books", "get_book", "get_chapter")
+    )
+
+
+# 독자용 레코드의 필드. 장면의 범위, 캡션, 평가 라벨, 언급된 곡, 벡터, 읽은 위치(E6)를 담지 않는다.
+@pytest.mark.parametrize(
+    ("record", "field_names"),
+    [
+        (
+            BookListEntry(id="b", title="t", author=None, language="ko", chapter_count=1),
+            ["id", "title", "author", "language", "chapter_count"],
+        ),
+        (
+            ChapterOutline(chapter_no=1, title="t", first_sentence_idx=0, last_sentence_idx=0),
+            ["chapter_no", "title", "first_sentence_idx", "last_sentence_idx"],
+        ),
+        (
+            BookOutline(id="b", title="t", author=None, language="ko", version_no=1, chapters=()),
+            ["id", "title", "author", "language", "version_no", "chapters"],
+        ),
+        (
+            ChapterBody(book_id="b", version_no=1, chapter_no=1, title="t", paragraphs=[]),
+            ["book_id", "version_no", "chapter_no", "title", "paragraphs"],
+        ),
+    ],
+)
+def test_book_reader_records_are_frozen_and_carry_only_reader_fields(
+    record: Any, field_names: list[str]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == field_names
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, field_names[0], "changed")
+
+
+def test_fake_book_reader_satisfies_book_reader_port() -> None:
+    """FakeBookReader(tests/support/books.py)는 BookReader를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    """
+    reader: BookReader = FakeBookReader()
+
+    assert isinstance(reader, FakeBookReader)

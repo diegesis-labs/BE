@@ -4,8 +4,8 @@
 어댑터나 기능 폴더의 repository가 맡는다. 그 기능의 Epic이 필요한 포트만 여기에 더한다.
 
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
-로그인 service의 AuthStore, 묶음 적재 service의 BookStore)과 그 약속이 주고받는 레코드도 포트이므로
-여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
+로그인 service의 AuthStore, 묶음 적재 service의 BookStore, 독자용 조회 service의 BookReader)과 그
+약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
@@ -301,5 +301,96 @@ class BookStore(Protocol):
         처음 저장하는 책은 1이고, 같은 id의 책을 저장할 때마다 1씩 커진다. 이전 버전의 행은
         지우거나 고치지 않는다(ADR-013). 커밋하지 않는다. 트랜잭션의 경계는 요청의 데이터베이스
         세션이 정한다.
+        """
+        ...
+
+
+# --- 독자용 책 읽기 (ADR-056) -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BookListEntry:
+    """책 목록의 항목 하나. chapter_count는 최신 버전의 챕터 수다."""
+
+    id: str
+    title: str
+    author: str | None
+    language: str
+    chapter_count: int
+
+
+@dataclass(frozen=True)
+class ChapterOutline:
+    """챕터의 번호, 제목, 문장 범위. 본문은 담지 않는다."""
+
+    chapter_no: int
+    title: str
+    first_sentence_idx: int
+    last_sentence_idx: int
+
+
+@dataclass(frozen=True)
+class BookOutline:
+    """책 한 권의 정보와 최신 버전의 챕터 목록. chapters는 chapter_no의 오름차순이다."""
+
+    id: str
+    title: str
+    author: str | None
+    language: str
+    version_no: int
+    chapters: tuple[ChapterOutline, ...]
+
+
+@dataclass(frozen=True)
+class ChapterBody:
+    """최신 버전의 챕터 하나의 본문.
+
+    paragraphs는 저장된 chapters.content의 paragraphs 그대로이며, docs/API.md 4.6절 응답의
+    paragraphs와 같은 모양이다.
+    """
+
+    book_id: str
+    version_no: int
+    chapter_no: int
+    title: str
+    paragraphs: Sequence[Mapping[str, object]]
+
+
+class BookReader(Protocol):
+    """독자용 조회 service(app/books/service.py)가 책을 읽는 곳(ADR-056).
+
+    app/books/repository.py의 repository가 구조적으로 만족하며, app/books/router.py가 그 의존성
+    함수로 넣는다(ADR-033).
+
+    - 언제나 is_current인 버전만 읽는다. 버전을 고르는 기능은 없다. 독자에게는 최신 버전만
+      보인다(ADR-013).
+    - 장면을 읽는 기능이 없고, 레코드에도 장면의 범위, 캡션, 평가 라벨, 언급된 곡, 벡터를 담지
+      않는다. 어느 장면의 곡을 틀지는 백엔드가 판단하며 독자는 장면을 모른다(ADR-005).
+    - 없는 대상은 예외가 아니라 None으로 알린다. 404로 바꾸는 것은 service의 일이다. 데이터베이스가
+      담을 수 없는 값(32비트 정수를 넘는 번호, U+0000이 든 책 ID)도 데이터베이스의 오류를 올리지
+      않고 None이다(ADR-054).
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다.
+    """
+
+    async def list_books(self) -> list[BookListEntry]:
+        """책을 모두 처음 적재한 순서로 돌려준다.
+
+        순서는 books.created_at의 오름차순이고, 같으면 id의 순서다. 같은 책을 다시 적재해도 순서는
+        바뀌지 않는다(ADR-054). 책이 없으면 빈 목록이다.
+        """
+        ...
+
+    async def get_book(self, book_id: str) -> BookOutline | None:
+        """책 한 권의 정보와 최신 버전의 챕터 목록을 돌려준다. 그런 책이 없으면 None이다.
+
+        chapters는 chapter_no의 오름차순이다. 챕터의 본문은 읽지 않는다.
+        """
+        ...
+
+    async def get_chapter(self, book_id: str, chapter_no: int) -> ChapterBody | None:
+        """최신 버전의 챕터 하나를 본문과 함께 돌려준다.
+
+        그런 책이 없거나 그 책의 최신 버전에 chapter_no의 챕터가 없으면 None이다. 본문은 저장된
+        chapters.content의 paragraphs 그대로이며, 문단이나 문장을 다시 나누지 않는다(ADR-012).
         """
         ...
