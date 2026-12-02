@@ -9,8 +9,10 @@
 """
 
 import asyncio
+import struct
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, cast
 
 import pytest
@@ -33,6 +35,8 @@ from app.core.ports import (
     MentionedTrack,
 )
 from tests.support.books import (
+    BOOKS_LOADED_TOGETHER,
+    INEXACT_LABELS,
     FakeBookInspector,
     FakeBookReader,
     another_book,
@@ -641,3 +645,33 @@ def test_store_book_stores_each_book_in_its_own_committed_transaction(clean_db: 
         ("another-book", "등대지기"),
     ]
     assert books[0].created_at < books[1].created_at
+
+
+def test_books_loaded_together_are_saved_out_of_order_and_listed_in_code_point_order() -> None:
+    saved_orders: list[tuple[str, ...]] = []
+    for case in BOOKS_LOADED_TOGETHER:
+        saved_ids, expected_ids = case.values
+        assert isinstance(saved_ids, tuple) and isinstance(expected_ids, list)
+        saved = tuple(str(book_id) for book_id in cast(tuple[object, ...], saved_ids))
+        # 저장한 순서가 기대하는 순서가 아니고, 기대하는 순서는 글자의 코드 포인트 순서다.
+        assert list(saved) != expected_ids, case.id
+        assert expected_ids == sorted(saved), case.id
+        saved_orders.append(saved)
+    # 로캘의 순서(문장 부호를 건너뜀)와 코드 포인트 순서가 다른 경우가 있다.
+    assert ("ab", "a-c") in saved_orders
+
+
+def test_inexact_labels_are_not_float32_exact_and_need_one_to_eight_digits() -> None:
+    def as_float32(value: float) -> float:
+        (rounded,) = struct.unpack("f", struct.pack("f", value))
+        return rounded
+
+    values = [value for pair in INEXACT_LABELS for value in pair]
+    digits = {len(Decimal(repr(abs(value))).normalize().as_tuple().digits) for value in values}
+
+    assert all(-1 <= value <= 1 for value in values)
+    # REAL을 64비트로 넓힌 값을 그대로 내면 다른 값이 된다.
+    assert all(as_float32(value) != value for value in values)
+    # 3자리 이하만 있으면 자릿수를 줄여 반올림하는 구현도 같은 값을 낸다. 4자리부터 8자리까지 둔다.
+    assert {1, 4, 7, 8} <= digits
+    assert max(digits) <= 8

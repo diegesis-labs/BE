@@ -17,6 +17,7 @@ docs/backlog/epic-4/testcase.md의 TC-4.5.3 ~ TC-4.5.9, TC-4.5.13과 TC-4.5.11(�
   빼거나 계약에 없는 필드를 더하면 어긋난다.
 """
 
+import logging
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
@@ -31,6 +32,7 @@ from app.core.ports import BookToStore, ChapterToStore, SceneToStore
 from app.main import create_app
 from tests.admin.test_router_integration import add_admin_login, add_login, execute, upload
 from tests.support.books import (
+    INEXACT_LABELS,
     another_book,
     normal_book,
     old_book,
@@ -430,6 +432,35 @@ def test_chapter_scenes_are_in_start_sentence_order_not_id_order(
     assert second == chapter_body(book, 1, 2, ("m-middle", "a-last"))
 
 
+def test_chapter_text_and_captions_are_not_logged_on_the_way_from_the_database(
+    clean_db: str, client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """책의 본문과 캡션을 로그에 남기지 않는다(E4 "못 박을 것"). 200 챕터 응답의 로그를 본다.
+
+    경로의 단위 테스트(tests/admin/test_books_router.py)는 가짜 저장소를 끼우므로, 본문과 캡션을
+    실제로 읽는 repository가 남기는 로그를 보지 못한다. 여기서는 경로, service, repository를 한 번에
+    지난다.
+    """
+    token = add_admin_login(clean_db)
+    store_old_and_normal(clean_db)
+    texts = [
+        sentence["text"]
+        for paragraph in paragraphs_of(chapter_of(normal_book(), 1))
+        for sentence in cast(list[dict[str, Any]], paragraph["sentences"])
+    ]
+    captions = [body["caption"] for body in scenes_by_id(normal_book(), "s1", "s2")]
+    caplog.set_level(logging.DEBUG)
+
+    body = get_ok(client, token, f"{BOOK_URL}/versions/2/chapters/1")
+
+    # 전제: 응답에는 그 본문과 캡션이 모두 있다.
+    sent = [sentence["text"] for item in body["paragraphs"] for sentence in item["sentences"]]
+    assert texts and sent == texts
+    assert captions and [scene["caption"] for scene in body["scenes"]] == captions
+    for value in (*texts, *captions):
+        assert value not in caplog.text, value
+
+
 # --- TC-4.5.8 -----------------------------------------------------------------
 
 
@@ -508,25 +539,31 @@ def test_scene_labels_tracks_and_models_are_stored_values_with_nulls_and_no_vect
     assert "embedding" not in keys_of(body)
 
 
+@pytest.mark.parametrize(("valence", "arousal"), INEXACT_LABELS)
 def test_scene_labels_are_the_values_written_in_the_bundle_even_when_real_cannot_hold_them(
-    clean_db: str, client: TestClient
+    clean_db: str, client: TestClient, valence: float, arousal: float
 ) -> None:
     """TC-4.5.8. 32비트 실수로 정확하지 않은 라벨도 묶음에 적은 값 그대로 응답에 담긴다.
 
-    예시 묶음과 docs/AI_CONTRACT.md 4.3절의 예가 쓰는 -0.6과 -0.35를 저장한다. REAL을 64비트로 넓힌
-    값(-0.6000000238418579, -0.3499999940395355)을 내면 실패한다.
+    예시 묶음과 docs/AI_CONTRACT.md 4.3절의 예가 쓰는 -0.6과 -0.35, 그리고 유효 숫자 4자리부터
+    8자리까지의 값을 저장한다. REAL을 64비트로 넓힌 값(-0.6000000238418579)을 내거나, 자릿수를 줄여
+    반올림한 값(0.1234567을 0.123457로)을 내면 실패한다.
     """
     token = add_admin_login(clean_db)
     normal = normal_book()
-    labeled = replace(normal.scenes[0], valence=-0.6, arousal=-0.35)
+    labeled = replace(normal.scenes[0], valence=valence, arousal=arousal)
     # 전제: 바꾼 장면은 1챕터에 걸치는 s1이다.
     assert labeled.external_id == "s1"
     assert store_book(clean_db, replace(normal, scenes=(labeled, *normal.scenes[1:]))) == 1
 
-    body = get_ok(client, token, f"{BOOK_URL}/versions/1/chapters/1")
+    response = get(client, token, f"{BOOK_URL}/versions/1/chapters/1")
 
-    s1 = body["scenes"][0]
-    assert (s1["id"], s1["valence"], s1["arousal"]) == ("s1", -0.6, -0.35)
+    assert response.status_code == 200, response.text
+    s1 = response.json()["scenes"][0]
+    assert (s1["id"], s1["valence"], s1["arousal"]) == ("s1", valence, arousal)
+    # JSON에도 묶음에 적은 표기 그대로 실린다.
+    assert f'"valence":{valence!r}' in response.text.replace(" ", "")
+    assert f'"arousal":{arousal!r}' in response.text.replace(" ", "")
 
 
 # --- TC-4.5.9 -----------------------------------------------------------------

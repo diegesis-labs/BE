@@ -10,6 +10,10 @@
   쓴다(TC-4.2.8, TC-4.4.10).
 - with_reversed_scene_ids(): 장면 ID의 사전 순서가 시작 문장의 순서와 반대가 되게 바꾼 책. 장면을
   ID 순으로 내는 구현을 가려낸다(TC-4.4.5, TC-4.5.7).
+- BOOKS_LOADED_TOGETHER: 한 트랜잭션에서 저장해 created_at이 같은 책들의 ID와 목록에 나올 순서.
+  독자용과 관리자용 목록이 같은 순서인지 본다(TC-4.2.3, TC-4.4.1, ADR-054).
+- INEXACT_LABELS: 32비트 실수로 정확히 나타나지 않는 평가 라벨 값. 라벨을 묶음에 적은 값으로
+  돌려주는지 본다(TC-4.4.7, TC-4.5.8).
 - save_and_commit(): 새 세션에서 책을 BooksRepository.save_book_version으로 저장하고 커밋한다.
 - store_book(): save_and_commit을 앱과 다른 엔진으로 부른다. TestClient로 경로를 부르는 동기
   테스트가 쓴다.
@@ -23,6 +27,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.books.repository import BooksRepository
@@ -430,6 +435,38 @@ def with_reversed_scene_ids(book: BookToStore) -> BookToStore:
             for scene in book.scenes
         ),
     )
+
+
+# 한 트랜잭션에서 이 순서로 저장한 책들의 ID와, 목록에 나올 ID의 순서. 저장한 순서는 기대하는
+# 순서와 다르므로, 순서를 정하지 않아 넣은 순서대로 나와도 드러난다.
+BOOKS_LOADED_TOGETHER = [
+    pytest.param(("b-book", "a-book"), ["a-book", "b-book"], id="a-book-b-book"),
+    # ID의 순서는 글자의 코드 포인트 순서다(`-`가 영소문자보다 앞). 데이터베이스의 로캘에 따라
+    # 문장 부호를 건너뛰고 비교하면 `ab`가 먼저 나온다. 운영과 테스트의 로캘이 달라도 순서는
+    # 같아야 한다.
+    pytest.param(("ab", "a-c"), ["a-c", "ab"], id="code-point-order"),
+    # 두 권으로는 순서를 정하지 않은 구현이 우연히 맞을 수 있다(집계의 해시 순서 등). 여러 권을
+    # 섞인 순서로 저장해 우연히 맞을 가능성을 없앤다.
+    pytest.param(
+        ("d-book", "b-book", "f-book", "a-book", "e-book", "c-book"),
+        ["a-book", "b-book", "c-book", "d-book", "e-book", "f-book"],
+        id="six-books",
+    ),
+]
+
+# 32비트 실수(REAL)로 정확히 나타나지 않는 평가 라벨 값의 (valence, arousal). 예시 묶음
+# (scripts/make_sample_bundles.py)과 docs/AI_CONTRACT.md 4.3절의 예가 이런 값을 쓴다. 정상 책의
+# 0.25와 -0.5는 32비트 실수로 정확하므로, REAL을 64비트로 넓힌 값을 그대로 내도 같아 보인다. 유효
+# 숫자가 3자리 이하인 값만 쓰면 소수 셋째 자리나 유효 숫자 6자리, 7자리로 반올림하는 구현도 같은
+# 값을 내므로, 32비트 실수가 담는 자릿수 안에서 4자리부터 8자리까지의 값도 둔다.
+INEXACT_LABELS = [
+    (-0.6, -0.35),
+    (0.4, 0.7),
+    (-0.2, 0.1),
+    (0.333, -0.999),
+    (0.1234, 0.1234567),
+    (0.12345679, 0.99999994),
+]
 
 
 async def save_and_commit(

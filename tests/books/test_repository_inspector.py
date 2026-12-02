@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -42,6 +42,8 @@ from app.core.ports import (
     SceneToStore,
 )
 from tests.support.books import (
+    BOOKS_LOADED_TOGETHER,
+    INEXACT_LABELS,
     another_book,
     normal_book,
     old_book,
@@ -231,6 +233,36 @@ async def test_inspect_books_reads_version_1_as_current_before_the_book_is_loade
 
     assert (entry.title, entry.author) == ("견본 소설 초고", None)
     assert (entry.current_version_no, entry.version_count) == (1, 1)
+
+
+@pytest.mark.parametrize(("saved_ids", "expected_ids"), BOOKS_LOADED_TOGETHER)
+async def test_inspect_books_orders_books_loaded_at_the_same_time_by_id(
+    db_engine: AsyncEngine,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    saved_ids: tuple[str, ...],
+    expected_ids: list[str],
+) -> None:
+    """TC-4.4.1: 관리자의 책 목록도 독자용 목록과 같은 순서다(ADR-054, TC-4.2.3의 세 경우).
+
+    한 트랜잭션 안에서 책들을 저장해 created_at을 같게 만든다. 저장한 순서는 기대하는 순서와
+    다르므로, 순서를 정하지 않거나 created_at만으로 정렬하거나 로캘의 순서로 ID를 견주면 실패한다.
+    """
+    async with db_session_factory() as session:
+        repository = BooksRepository(session)
+        for book_id in saved_ids:
+            await repository.save_book_version(replace(another_book(), id=book_id))
+        await session.commit()
+    # 전제: 책들의 created_at이 모두 같고, 저장한 순서가 기대하는 순서가 아니다.
+    async with db_engine.connect() as connection:
+        rows = (await connection.execute(text("SELECT id, created_at FROM books"))).all()
+    assert sorted(row.id for row in rows) == sorted(saved_ids)
+    assert len({row.created_at for row in rows}) == 1
+    assert list(saved_ids) != expected_ids
+
+    async with db_session_factory() as session:
+        entries = await BooksRepository(session).inspect_books()
+
+    assert [entry.id for entry in entries] == expected_ids
 
 
 # --- TC-4.4.2 ------------------------------------------------------------------------
@@ -565,12 +597,6 @@ async def test_inspect_chapter_returns_scene_values_as_stored_without_vectors(
     assert all(isinstance(name, str) for scene in chapter.scenes for name in scene.embedding_models)
 
 
-# 32비트 실수(REAL)로 정확히 나타나지 않는 평가 라벨 값의 (valence, arousal). 예시 묶음
-# (scripts/make_sample_bundles.py)과 docs/AI_CONTRACT.md 4.3절의 예가 이런 값을 쓴다. 정상 책의
-# 0.25와 -0.5는 32비트 실수로 정확하므로, REAL을 64비트로 넓힌 값을 그대로 내도 같아 보인다.
-INEXACT_LABELS = [(-0.6, -0.35), (0.4, 0.7), (-0.2, 0.1), (0.333, -0.999)]
-
-
 def as_float32(value: float) -> float:
     """REAL 컬럼이 담는 32비트 실수를 64비트로 넓힌 값."""
     (rounded,) = struct.unpack("f", struct.pack("f", value))
@@ -742,9 +768,12 @@ async def test_values_the_database_cannot_hold_are_not_sent(
 
 # --- TC-4.4.10 -----------------------------------------------------------------------
 
-# 벡터의 값을 담은 컬럼을 고르는 글자. embedding_model_id는 같은 글자로 시작하지만 다른 컬럼이다.
-# SQLAlchemy가 aliased()에 붙이는 별칭(scene_embeddings_1 등)으로 고른 것도 잡는다.
-_EMBEDDING_COLUMN = re.compile(r"\bscene_embeddings(?:_\d+)?\.embedding\b")
+# 벡터의 값을 담은 컬럼(scene_embeddings.embedding)을 가리키는 글자. 앞에 붙는 테이블 이름이나
+# 별칭과 따옴표를 따지지 않고, 식별자 embedding이 홀로 쓰인 자리를 모두 잡는다. 그래서 SQLAlchemy의
+# 별칭(scene_embeddings_1), 이름을 준 별칭(aliased(..., name="vec")), 따옴표 친 식별자, 테이블을
+# 붙이지 않은 컬럼도 잡는다. embedding_model_id, embedding_models, scene_embeddings는 앞이나 뒤에
+# 글자가 이어지므로 잡지 않는다. 지금의 스키마에서 이 이름의 컬럼은 벡터의 컬럼뿐이다.
+_EMBEDDING_COLUMN = re.compile(r"(?<!\w)embedding(?!\w)")
 
 
 def reads_vectors(statement: str) -> bool:
@@ -762,6 +791,17 @@ def reads_vectors(statement: str) -> bool:
         (
             "SELECT scene_embeddings_1.embedding_model_id "
             "FROM scene_embeddings AS scene_embeddings_1",
+            False,
+        ),
+        ("SELECT vec.embedding FROM scene_embeddings AS vec", True),
+        ("SELECT count(v.embedding) AS count_1 FROM scene_embeddings AS v", True),
+        ('SELECT "scene_embeddings"."embedding" FROM "scene_embeddings"', True),
+        ('SELECT e."embedding" FROM public.scene_embeddings e', True),
+        ("SELECT embedding FROM scene_embeddings", True),
+        ("SELECT vec.embedding_model_id FROM scene_embeddings AS vec", False),
+        (
+            "SELECT embedding_models.name, count(scene_embeddings.scene_id) FROM scene_embeddings "
+            "JOIN embedding_models ON embedding_models.id = scene_embeddings.embedding_model_id",
             False,
         ),
     ],
@@ -855,7 +895,8 @@ async def test_the_vector_check_finds_a_statement_that_reads_vectors(
 ) -> None:
     """TC-4.4.10의 검사가 실제로 보낸 문장에서 벡터의 컬럼을 찾아내는지 본다.
 
-    장면의 벡터를 ORM 객체로 통째로 읽거나 컬럼으로 고르면 그 문장이 잡혀야 한다.
+    장면의 벡터를 ORM 객체로 통째로 읽거나 컬럼으로 고르면, 별칭에 이름을 주거나 식별자에 따옴표를
+    쳐도 그 문장이 잡혀야 한다.
     """
     await save_and_commit(db_session_factory, normal_book())
 
@@ -866,10 +907,25 @@ async def test_the_vector_check_finds_a_statement_that_reads_vectors(
             await session.execute(select(SceneEmbeddingModel.embedding).limit(1))
         async with recorded_statements(db_engine) as aliased_vector_column:
             await session.execute(select(aliased(SceneEmbeddingModel).embedding).limit(1))
+        named = aliased(SceneEmbeddingModel, name="vec")
+        async with recorded_statements(db_engine) as named_whole_rows:
+            assert (await session.scalars(select(named))).all() != []
+        async with recorded_statements(db_engine) as named_vector_count:
+            counted = aliased(SceneEmbeddingModel, name="v")
+            vectors = select(func.count(counted.embedding)).scalar_subquery()
+            await session.execute(select(SceneEmbeddingModel.scene_id, vectors).limit(1))
+        async with recorded_statements(db_engine) as quoted_vector_column:
+            await session.execute(text('SELECT "embedding" FROM "scene_embeddings" LIMIT 1'))
         async with recorded_statements(db_engine) as model_column:
             await session.execute(select(SceneEmbeddingModel.embedding_model_id).limit(1))
+            await session.execute(select(named.embedding_model_id).limit(1))
 
     assert any(reads_vectors(statement) for statement in whole_rows)
     assert any(reads_vectors(statement) for statement in vector_column)
     assert any(reads_vectors(statement) for statement in aliased_vector_column)
-    assert not any(reads_vectors(statement) for statement in model_column)
+    assert any(reads_vectors(statement) for statement in named_whole_rows)
+    assert any(reads_vectors(statement) for statement in named_vector_count)
+    assert any(reads_vectors(statement) for statement in quoted_vector_column)
+    # 전제: 이름을 준 별칭은 테이블 이름 대신 그 이름으로 컬럼을 고른다.
+    assert not any("scene_embeddings.embedding" in statement for statement in named_whole_rows)
+    assert model_column and not any(reads_vectors(statement) for statement in model_column)

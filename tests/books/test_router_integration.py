@@ -14,6 +14,7 @@ docs/API.md 4.5절과 4.6절이다.
 """
 
 import asyncio
+import logging
 from collections.abc import Iterator, Mapping
 from datetime import timedelta
 from typing import Any, cast
@@ -265,6 +266,34 @@ def test_chapter_is_the_current_version_without_scenes(clean_db: str, client: Te
         assert f'"{key}"' not in response.text, key
     for scene in (*normal_book().scenes, *old_book().scenes):
         assert scene.caption not in response.text, scene.external_id
+
+
+def test_chapter_text_is_not_logged_on_the_way_from_the_database(
+    clean_db: str, client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """책의 본문을 로그에 남기지 않는다(E4 "못 박을 것"). 200 챕터 응답을 내는 동안의 로그를 본다.
+
+    경로의 단위 테스트(tests/books/test_router.py)는 가짜 저장소를 끼우므로, 본문을 실제로 읽는
+    repository가 남기는 로그를 보지 못한다. 여기서는 경로, service, repository를 한 번에 지난다.
+    """
+    token = add_login(clean_db)
+    store_book(clean_db, normal_book())
+    [chapter] = [chapter for chapter in normal_book().chapters if chapter.chapter_no == 1]
+    texts = [
+        sentence["text"]
+        for paragraph in paragraphs_of(chapter)
+        for sentence in cast(list[dict[str, Any]], paragraph["sentences"])
+    ]
+    caplog.set_level(logging.DEBUG)
+
+    response = get(client, token, f"{BOOK_URL}/chapters/1")
+
+    assert response.status_code == 200, response.text
+    # 전제: 응답에는 그 본문이 모두 있다.
+    sent = [s["text"] for p in response.json()["paragraphs"] for s in p["sentences"]]
+    assert texts and sent == texts
+    for sentence in texts:
+        assert sentence not in caplog.text, sentence
 
 
 # --- TC-4.3.5 -----------------------------------------------------------------

@@ -32,6 +32,7 @@ from app.core.ports import (
     ChapterToStore,
 )
 from tests.support.books import (
+    BOOKS_LOADED_TOGETHER,
     another_book,
     normal_book,
     old_book,
@@ -183,23 +184,7 @@ async def test_list_books_orders_by_first_load_and_counts_current_chapters(
 # --- TC-4.2.3 ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("saved_ids", "expected_ids"),
-    [
-        (("b-book", "a-book"), ["a-book", "b-book"]),
-        # ID의 순서는 글자의 코드 포인트 순서다(`-`가 영소문자보다 앞). 데이터베이스의 로캘에 따라
-        # 문장 부호를 건너뛰고 비교하면 `ab`가 먼저 나온다. 운영과 테스트의 로캘이 달라도 순서는
-        # 같아야 한다.
-        (("ab", "a-c"), ["a-c", "ab"]),
-        # 두 권으로는 순서를 정하지 않은 구현이 우연히 맞을 수 있다(집계의 해시 순서 등). 여러 권을
-        # 섞인 순서로 저장해 우연히 맞을 가능성을 없앤다.
-        (
-            ("d-book", "b-book", "f-book", "a-book", "e-book", "c-book"),
-            ["a-book", "b-book", "c-book", "d-book", "e-book", "f-book"],
-        ),
-    ],
-    ids=["a-book-b-book", "code-point-order", "six-books"],
-)
+@pytest.mark.parametrize(("saved_ids", "expected_ids"), BOOKS_LOADED_TOGETHER)
 async def test_list_books_orders_books_loaded_at_the_same_time_by_id(
     db_engine: AsyncEngine,
     db_session_factory: async_sessionmaker[AsyncSession],
