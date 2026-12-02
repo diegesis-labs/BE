@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from app.adapters.bundle import ZipBundleReader
 from app.adapters.google import GoogleIdentityProvider
+from app.admin.books_router import router as admin_books_router
 from app.admin.router import router as admin_router
 from app.admin.router import set_bundle_reader_factory
 from app.auth.repository import AuthRepository
@@ -61,6 +62,10 @@ def create_app() -> FastAPI:
     # 아니라 적재 경로가 app/books/의 의존성 함수로 받는다(ADR-033, ADR-048).
     app.include_router(admin_router)
     set_bundle_reader_factory(app, ZipBundleReader.from_settings)
+    # 관리자용 적재된 책 조회 경로(관리자만). 묶음 적재와 따로 등록한다. 책을 읽는 repository는 이
+    # 파일이 아니라 경로가 app/books/의 의존성 함수로 받으므로 더 잇는 어댑터가 없다(ADR-033,
+    # ADR-056).
+    app.include_router(admin_books_router)
     return app
 
 

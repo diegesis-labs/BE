@@ -53,7 +53,10 @@
     {
       "step": 6,
       "name": "inspector-router",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-02T18:05:05+0900",
+      "summary": "app/admin/books_router.py에 관리자용 네 경로 GET /api/admin/books(list_books), GET /api/admin/books/{book_id}(get_book, @raises(NOT_FOUND)), GET /api/admin/books/{book_id}/versions/{version_no}(get_version, version_no: PathInt, @raises(NOT_FOUND)), GET /api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}(get_chapter, version_no·chapter_no: PathInt, @raises(NOT_FOUND))를 두었다 — router = APIRouter(prefix=\"/api/admin/books\", tags=[\"admin\"], dependencies=[Depends(require_admin)])로 관문이 저장소와 번호 검사보다 먼저이고, service는 의존성 함수 get_book_inspection_service(inspector: Annotated[BooksRepository, Depends(get_books_repository)]) -> BookInspectionService로 만들며, 경로는 레코드를 응답 형식으로 바꾸기만 한다(장면의 id는 external_id, tags/gems/embedding_models는 list로, paragraphs는 Paragraph.model_validate). 응답 형식은 app/admin/books_schemas.py의 AdminBookListItem, AdminBookListResponse, AdminBookVersionItem, AdminBookResponse, AdminVersionChapterItem, AdminVersionEmbeddingModel, AdminVersionResponse, AdminMentionedTrack, AdminScene, AdminChapterResponse(시각은 UtcDateTime, paragraphs는 app.core.schemas.Paragraph, null이 될 수 있는 필드도 기본값 없음)이고, app/main.py가 admin_books_router로 따로 등록한다. 테스트는 tests/admin/test_books_router.py(unit, TC-4.5.2·4.5.10·4.5.11 문서·4.5.12)와 tests/admin/test_books_router_integration.py(integration, TC-4.5.3~4.5.9·4.5.13·4.5.11 응답 대조)이며, tests/test_main_routes.py의 EXPECTED_ROUTES와 tests/test_main_openapi.py의 EXPECTED_ERRORS에 네 경로를 더했다. tests/support/openapi.py의 mismatches가 type number·boolean과 format date-time(시간대가 있는 ISO 8601)을 대조하게 했다. ADR-056에 맞춰 tests/admin/test_router.py의 기존 단언(app.books를 import하는 파일이 router.py뿐)을 {router.py, books_router.py}로 고쳤다",
+      "completed_at": "2026-12-02T18:18:26+0900"
     }
   ],
   "created_at": "2026-12-02T16:33:20+0900"
