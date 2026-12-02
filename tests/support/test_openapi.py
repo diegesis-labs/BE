@@ -120,6 +120,23 @@ def test_value_matching_no_branch_of_any_of_is_reported() -> None:
     assert mismatches(DOCUMENT, schema["schema"], {"code": "C"}) != []
 
 
+NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+
+
+def test_null_type_accepts_only_null() -> None:
+    """type이 null인 스키마는 null만 받는다. 값이 없으면 null로 담는 필드를 대조할 때 쓴다."""
+    assert mismatches(DOCUMENT, {"type": "null"}, None) == []
+    for value in ("", 0, False, [], {}):
+        found = mismatches(DOCUMENT, {"type": "null"}, value)
+        assert any("null이 아니다" in problem for problem in found), (value, found)
+
+
+def test_nullable_field_accepts_its_type_or_null_but_nothing_else() -> None:
+    assert mismatches(DOCUMENT, NULLABLE_STRING, "견본 작가") == []
+    assert mismatches(DOCUMENT, NULLABLE_STRING, None) == []
+    assert mismatches(DOCUMENT, NULLABLE_STRING, 1) != []
+
+
 def test_unknown_keyword_is_an_error_rather_than_skipped() -> None:
     with pytest.raises(ValueError, match="minimum"):
         mismatches(DOCUMENT, {"type": "integer", "minimum": 1}, 0)

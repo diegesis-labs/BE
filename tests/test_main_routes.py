@@ -51,8 +51,9 @@ PATH_PARAMETER_VALUE = "1"
 
 EVIL_ORIGIN = "https://evil.example"
 
-# Epic 1의 네 경로와 헬스체크, Epic 3의 묶음 적재. 경로를 뽑는 함수가 적어도 이것들은 뽑아야
-# 한다. 묶음 적재는 PUBLIC_ROUTES에 없으므로 아래 두 검사가 관문과 출처 확인을 본다(TC-3.5.11).
+# Epic 1의 네 경로와 헬스체크, Epic 3의 묶음 적재, Epic 4의 독자용 책 조회. 경로를 뽑는 함수가
+# 적어도 이것들은 뽑아야 한다. 묶음 적재와 책 조회는 PUBLIC_ROUTES에 없으므로 아래 두 검사가 관문과
+# 출처 확인을 본다(TC-3.5.11, TC-4.3.8).
 EXPECTED_ROUTES = frozenset(
     {
         ("GET", "/api/health"),
@@ -61,6 +62,9 @@ EXPECTED_ROUTES = frozenset(
         ("POST", "/api/auth/logout"),
         ("GET", "/api/me"),
         ("POST", "/api/admin/bundles"),
+        ("GET", "/api/books"),
+        ("GET", "/api/books/{book_id}"),
+        ("GET", "/api/books/{book_id}/chapters/{chapter_no}"),
     }
 )
 

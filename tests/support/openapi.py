@@ -4,7 +4,8 @@
 그것을 쓰는 테스트가 모두 초록이 되기 때문이다.
 
 - 문서의 스키마는 FastAPI가 만드는 모양(JSON Schema의 일부)만 다룬다. $ref, anyOf, const,
-  type(object, array, string, integer), properties, required, items다. 모르는 키워드를 만나면
+  type(object, array, string, integer, null), properties, required, items다. 값이 없으면 null로
+  담는 필드(str | None)는 FastAPI가 anyOf에 type이 null인 갈래를 더해 싣는다. 모르는 키워드를 만나면
   건너뛰지 않고 예외를 낸다. 조용히 건너뛰면 그 부분을 대조하지 않은 채 초록이 된다. 같은
   이유로 type 없이 properties·required·items를 적은 스키마에도 예외를 낸다.
 - 객체는 문서가 적지 않은 키를 가지면 어긋난 것으로 본다. 프론트엔드가 문서로 만든 타입에 그 키가
@@ -106,6 +107,8 @@ def _type_mismatches(document: Document, schema: Schema, value: object, where: s
     if kind == "integer":
         is_integer = isinstance(value, int) and not isinstance(value, bool)
         return [] if is_integer else [f"{label}: 정수가 아니다 ({value!r})"]
+    if kind == "null":
+        return [] if value is None else [f"{label}: null이 아니다 ({value!r})"]
     if kind == "array":
         if not isinstance(value, list):
             return [f"{label}: 목록이 아니다 ({value!r})"]
