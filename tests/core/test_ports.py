@@ -239,6 +239,24 @@ def test_book_reader_records_are_frozen_and_carry_only_reader_fields(
         setattr(record, field_names[0], "changed")
 
 
+def test_books_repository_satisfies_book_reader_port() -> None:
+    """BooksRepository는 독자용 조회 service의 BookReader를 만족하고, 의존성 함수가 그것을 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    session = cast(AsyncSession, object())
+    reader: BookReader = BooksRepository(session)
+    from_dependency: BookReader = get_books_repository(session)
+
+    assert isinstance(reader, BooksRepository)
+    assert isinstance(from_dependency, BooksRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(BooksRepository, name))
+        for name in public_methods(BookReader)
+    )
+
+
 def test_fake_book_reader_satisfies_book_reader_port() -> None:
     """FakeBookReader(tests/support/books.py)는 BookReader를 구조적으로 만족한다.
 

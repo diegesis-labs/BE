@@ -1,11 +1,36 @@
-"""독자용 책 조회의 도우미(tests/support/books.py)가 지키는 약속.
+"""책 조회의 도우미(tests/support/books.py)가 지키는 약속.
 
 가짜가 틀리면 그 가짜를 끼운 service와 경로의 테스트가 함께 틀려도 초록이 된다. 그래서 가짜가
 넘겨받은 값으로만 답하는지, 불린 내용을 빠짐없이 남기는지를 여기서 본다.
+
+저장할 책이 testcase.md 머리의 책과 다르면, 그 책으로 기대하는 값을 꺼내는 repository와 경로의
+테스트가 testcase.md와 다른 것을 확인하게 된다. 그래서 책이 머리에 적힌 값과 수를 그대로 갖는지도
+여기서 본다.
 """
 
-from app.core.ports import BookListEntry, BookOutline, ChapterBody, ChapterOutline
-from tests.support.books import FakeBookReader
+from typing import Any, cast
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.core.ports import (
+    BookListEntry,
+    BookOutline,
+    BookToStore,
+    ChapterBody,
+    ChapterOutline,
+    ChapterToStore,
+    MentionedTrack,
+)
+from tests.support.books import (
+    FakeBookReader,
+    another_book,
+    normal_book,
+    old_book,
+    save_and_commit,
+    sized_book,
+)
 
 
 def outline(book_id: str, *, author: str | None, chapter_count: int) -> BookOutline:
@@ -128,3 +153,239 @@ async def test_fake_book_reader_does_not_answer_chapters_from_books_or_books_fro
     assert await only_book.get_chapter("sample-novel", 1) is None
     assert await only_chapter.get_book("sample-novel") is None
     assert await only_chapter.list_books() == []
+
+
+# --- 저장할 책 --------------------------------------------------------------------------
+
+
+def paragraphs_of(chapter: ChapterToStore) -> list[dict[str, Any]]:
+    return cast(list[dict[str, Any]], chapter.content["paragraphs"])
+
+
+def sentence_idxs_by_paragraph(chapter: ChapterToStore) -> list[list[int]]:
+    """챕터의 문단마다 그 문단의 문장 인덱스 목록."""
+    return [
+        [sentence["idx"] for sentence in paragraph["sentences"]]
+        for paragraph in paragraphs_of(chapter)
+    ]
+
+
+def sentence_texts(book: BookToStore) -> dict[int, str]:
+    """책의 모든 문장. 문장 인덱스에서 본문으로."""
+    return {
+        sentence["idx"]: sentence["text"]
+        for chapter in book.chapters
+        for paragraph in paragraphs_of(chapter)
+        for sentence in paragraph["sentences"]
+    }
+
+
+def overlapping_scene_counts(book: BookToStore) -> list[int]:
+    """챕터마다 그 챕터에 걸친 장면의 수. 양 끝의 문장도 범위에 든다(E4 S4.4)."""
+    return [
+        sum(
+            1
+            for scene in book.scenes
+            if scene.start_sentence_idx <= chapter.last_sentence_idx
+            and scene.end_sentence_idx >= chapter.first_sentence_idx
+        )
+        for chapter in book.chapters
+    ]
+
+
+def assert_well_formed(book: BookToStore) -> None:
+    """적재 경로가 저장할 수 있는 모양인지 본다.
+
+    챕터 번호는 1부터 이어지고 챕터의 문장 범위는 0부터 빈틈없이 이어진다. 문단의 번호는 챕터마다
+    0부터 세고, 문단의 문장은 그 챕터의 범위를 차례대로 덮는다. 장면은 책의 문장 안에 있고 ID가
+    겹치지 않는다. 장면의 벡터는 모두 512차원이다.
+    """
+    assert [chapter.chapter_no for chapter in book.chapters] == list(
+        range(1, len(book.chapters) + 1)
+    )
+    next_idx = 0
+    for chapter in book.chapters:
+        assert chapter.first_sentence_idx == next_idx
+        assert [paragraph["paragraph_idx"] for paragraph in paragraphs_of(chapter)] == list(
+            range(len(paragraphs_of(chapter)))
+        )
+        assert [idx for idxs in sentence_idxs_by_paragraph(chapter) for idx in idxs] == list(
+            range(chapter.first_sentence_idx, chapter.last_sentence_idx + 1)
+        )
+        assert all(
+            set(paragraph) == {"paragraph_idx", "sentences"} for paragraph in paragraphs_of(chapter)
+        )
+        next_idx = chapter.last_sentence_idx + 1
+    assert len({scene.external_id for scene in book.scenes}) == len(book.scenes)
+    for scene in book.scenes:
+        assert 0 <= scene.start_sentence_idx <= scene.end_sentence_idx < next_idx
+        assert all(len(values) == 512 for values in scene.embeddings.values())
+
+
+def test_normal_book_is_the_normal_book_of_the_testcase_header() -> None:
+    book = normal_book()
+
+    assert_well_formed(book)
+    assert (book.id, book.title, book.author, book.language) == (
+        "sample-novel",
+        "견본 소설",
+        "견본 작가",
+        "ko",
+    )
+    assert [
+        (chapter.chapter_no, chapter.title, chapter.first_sentence_idx, chapter.last_sentence_idx)
+        for chapter in book.chapters
+    ] == [(1, "제1장", 0, 5), (2, "제2장", 6, 9), (3, "제3장", 10, 11)]
+    assert [sentence_idxs_by_paragraph(chapter) for chapter in book.chapters] == [
+        [[0, 1, 2], [3, 4, 5]],
+        [[6, 7], [8, 9]],
+        [[10, 11]],
+    ]
+    # testcase.md가 이 책으로 기대하는 수: 챕터 3, 문장 12, 장면 3, 챕터별 장면 2, 2, 0.
+    assert len(book.chapters) == 3
+    assert sorted(sentence_texts(book)) == list(range(12))
+    assert len(set(sentence_texts(book).values())) == 12
+    assert len(book.scenes) == 3
+    assert overlapping_scene_counts(book) == [2, 2, 0]
+
+
+def test_normal_book_scenes_carry_the_labels_tracks_and_vectors_of_the_header() -> None:
+    s1, s2, s3 = normal_book().scenes
+
+    assert [
+        (scene.external_id, scene.start_sentence_idx, scene.end_sentence_idx)
+        for scene in (s1, s2, s3)
+    ] == [
+        ("s1", 0, 2),
+        ("s2", 4, 7),
+        ("s3", 8, 9),
+    ]
+    assert (s1.valence, s1.arousal, s1.tags, s1.gems, s1.mentioned_tracks) == (
+        0.25,
+        -0.5,
+        ("calm", "nostalgic"),
+        ("nostalgia",),
+        (),
+    )
+    assert (s2.valence, s2.arousal, s2.tags, s2.gems) == (None, None, None, None)
+    assert s2.mentioned_tracks == (
+        MentionedTrack(title="Norwegian Wood (This Bird Has Flown)", artist="The Beatles"),
+        MentionedTrack(title="Michelle", artist=None),
+    )
+    assert (s3.valence, s3.arousal, s3.tags, s3.gems, s3.mentioned_tracks) == (
+        None,
+        None,
+        None,
+        None,
+        (),
+    )
+    # 캡션은 장면마다 다른 영어 문장이다.
+    captions = [scene.caption for scene in (s1, s2, s3)]
+    assert len(set(captions)) == 3
+    assert all(caption.isascii() and " " in caption for caption in captions)
+    # 벡터는 장면마다 두 모델이 하나씩이고 test-random을 먼저 넣으며, 값은 장면과 모델마다 다르다.
+    assert [list(scene.embeddings) for scene in (s1, s2, s3)] == [["test-random", "muq-mulan"]] * 3
+    vectors = [tuple(values) for scene in (s1, s2, s3) for values in scene.embeddings.values()]
+    assert len(set(vectors)) == 6
+
+
+def test_old_book_shares_the_id_but_differs_in_title_chapters_texts_and_scenes() -> None:
+    old, normal = old_book(), normal_book()
+
+    assert_well_formed(old)
+    assert (old.id, old.title, old.author, old.language) == (
+        "sample-novel",
+        "견본 소설 초고",
+        None,
+        "ko",
+    )
+    assert [
+        (chapter.chapter_no, chapter.title, chapter.first_sentence_idx, chapter.last_sentence_idx)
+        for chapter in old.chapters
+    ] == [(1, "첫 장", 0, 5), (2, "둘째 장", 6, 9)]
+    # 같은 인덱스의 문장이라도 본문은 정상 책과 모두 다르다. 옛 버전의 본문을 읽으면 드러나야 한다.
+    old_texts, normal_texts = sentence_texts(old), sentence_texts(normal)
+    assert sorted(old_texts) == list(range(10))
+    assert all(old_texts[idx] != normal_texts[idx] for idx in old_texts)
+    assert set(old_texts.values()).isdisjoint(normal_texts.values())
+    [scene] = old.scenes
+    assert (scene.external_id, scene.start_sentence_idx, scene.end_sentence_idx) == ("old1", 0, 1)
+    assert list(scene.embeddings) == ["muq-mulan"]
+    assert overlapping_scene_counts(old) == [1, 0]
+
+
+def test_another_book_has_one_chapter_and_one_scene_and_no_author() -> None:
+    book = another_book()
+
+    assert_well_formed(book)
+    assert (book.id, book.author) == ("another-book", None)
+    assert [
+        (chapter.chapter_no, chapter.first_sentence_idx, chapter.last_sentence_idx)
+        for chapter in book.chapters
+    ] == [(1, 0, 1)]
+    assert len(book.scenes) == 1
+    assert set(sentence_texts(book).values()).isdisjoint(sentence_texts(normal_book()).values())
+
+
+def test_stored_books_are_new_objects_on_every_call() -> None:
+    # 한 테스트가 받은 책의 본문을 고쳐도 다음에 받는 책은 그대로여야 한다.
+    for make in (normal_book, old_book, another_book):
+        first, second = make(), make()
+        assert first == second
+        assert first.chapters[0].content is not second.chapters[0].content
+
+
+@pytest.mark.parametrize(
+    ("chapter_count", "scene_count", "per_chapter"),
+    [(3, 3, 2), (40, 40, 2), (40, 400, 10), (2, 0, 2)],
+)
+def test_sized_book_has_the_given_numbers_of_chapters_and_scenes(
+    chapter_count: int, scene_count: int, per_chapter: int
+) -> None:
+    book = sized_book("big-book", chapter_count=chapter_count, scene_count=scene_count)
+
+    assert_well_formed(book)
+    assert book.id == "big-book"
+    assert len(book.chapters) == chapter_count
+    assert len(book.scenes) == scene_count
+    texts = sentence_texts(book)
+    assert sorted(texts) == list(range(chapter_count * per_chapter))
+    assert len(set(texts.values())) == len(texts)
+    assert all(len(paragraphs_of(chapter)) == 1 for chapter in book.chapters)
+    assert sum(overlapping_scene_counts(book)) == scene_count
+    assert all(list(scene.embeddings) == ["test-random", "muq-mulan"] for scene in book.scenes)
+
+
+@pytest.mark.integration
+async def test_save_and_commit_stores_each_book_in_its_own_committed_transaction(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    # 저장한 것이 다른 연결에서 보여야 커밋한 것이다. 따로 저장한 책은 created_at이 서로 다르다.
+    assert await save_and_commit(db_session_factory, old_book()) == 1
+    assert await save_and_commit(db_session_factory, another_book()) == 1
+    assert await save_and_commit(db_session_factory, normal_book()) == 2
+
+    async with db_engine.connect() as connection:
+        books = (
+            await connection.execute(
+                text("SELECT id, title, created_at FROM books ORDER BY created_at")
+            )
+        ).all()
+        versions = (
+            await connection.execute(
+                text(
+                    "SELECT book_id, version_no, is_current FROM book_versions "
+                    "ORDER BY book_id, version_no"
+                )
+            )
+        ).all()
+    assert [(row.id, row.title) for row in books] == [
+        ("sample-novel", "견본 소설"),
+        ("another-book", "등대지기"),
+    ]
+    assert books[0].created_at < books[1].created_at
+    assert [tuple(row) for row in versions] == [
+        ("another-book", 1, True),
+        ("sample-novel", 1, False),
+        ("sample-novel", 2, True),
+    ]
