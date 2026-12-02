@@ -122,8 +122,13 @@ esac
 #   app/__main__.py — `python -m app`으로 uvicorn을 띄우기만 하는 진입점이다. 설정 클래스에서
 #                     포트와 로그 레벨을 읽어 넘길 뿐 판정하는 로직이 없고, 서버가 실제로 뜨는지는
 #                     compose 스모크가 확인한다(Epic 0, phases/0-project-setup/step0.md).
+#   app/admin/books_schemas.py — 관리자용 책 조회의 응답 형식 선언이다. app/admin/에는 묶음 적재의
+#                     schemas.py가 이미 있어 조회의 형식을 이 이름으로 따로 둔다(ADR-056). 위의
+#                     */schemas.py와 같은 선언 파일이며, 판정하는 함수를 넣지 않는다. 응답이 이
+#                     형식대로 나가는지는 tests/admin/test_books_router*.py가 확인한다
+#                     (Epic 4, phases/4-books-reader/step6.md).
 case "$REL" in
-  app/__main__.py) exit 0 ;;
+  app/__main__.py | app/admin/books_schemas.py) exit 0 ;;
 esac
 
 # --- 대응 테스트 찾기 ---

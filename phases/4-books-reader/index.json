@@ -1,0 +1,41 @@
+{
+  "project": "Diegesis BE",
+  "phase": "4-books-reader",
+  "steps": [
+    {
+      "step": 0,
+      "name": "core-prep",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "reader-service",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "reader-repository",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "reader-router",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "inspector-service",
+      "status": "pending"
+    },
+    {
+      "step": 5,
+      "name": "inspector-repository",
+      "status": "pending"
+    },
+    {
+      "step": 6,
+      "name": "inspector-router",
+      "status": "pending"
+    }
+  ]
+}
