@@ -26,7 +26,7 @@ description: 프론트엔드가 백엔드를 호출할 때 지켜야 하는 공�
 ### 2.1 요청과 응답의 형식
 
 - 요청과 응답의 본문은 JSON이며, 필드 이름은 `snake_case`로 씁니다.
-- 시각은 UTC 기준의 ISO 8601 문자열로 표현합니다. 예를 들면 `"2026-12-01T12:05:00Z"`와 같습니다.
+- 시각은 UTC 기준의 ISO 8601 문자열로 표현합니다. 예를 들면 `"2026-12-01T12:05:00Z"`와 같습니다. 응답의 시각은 초 단위까지 담고 `Z`로 끝나며, 초보다 작은 값은 버립니다([ADR-055](ADR.md#adr-055-응답에-담는-시각의-정밀도)).
 - 길이와 위치는 밀리초 단위의 정수로 표현하며, 필드 이름 끝에 `_ms`를 붙입니다.
 - 번호에는 필드 이름 끝에 `_no`를, 인덱스에는 `_idx`를 붙입니다. 예를 들어 `chapter_no`는 1부터 세고, `first_sentence_idx`는 0부터 셉니다. 다만 목록의 항목이 자기 자신의 인덱스를 담을 때에는 `idx`라고만 씁니다. 번호와 인덱스의 뜻은 [GLOSSARY.md](GLOSSARY.md#표기와-관련된-용어)에, 이렇게 정한 이유는 [ADR-017](ADR.md#adr-017-번호와-인덱스의-구분)에 있습니다.
 
@@ -1066,7 +1066,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | --- | --- |
     | `chapter_count`, `sentence_count`, `scene_count` | 이 버전에 저장된 챕터, 문장, 장면의 수입니다. |
     | `chapters` | 챕터의 목록이며, 모양은 4.5절의 `chapters`에 `scene_count`를 더한 것입니다. 챕터의 `scene_count`는 그 챕터의 문장 범위와 한 문장이라도 겹치는 장면의 수이며, 그 챕터를 조회했을 때의 `scenes`의 길이와 같습니다. `0`이면 그 챕터에 걸친 장면이 없습니다. 챕터의 경계를 넘는 장면은 걸친 챕터마다 세므로, 챕터들의 `scene_count`를 더한 값은 버전의 `scene_count`보다 클 수 있습니다. |
-    | `embedding_models` | 이 버전의 장면 벡터가 저장된 임베딩 모델의 목록입니다. `scene_count`는 그 모델의 벡터가 저장된 장면의 수입니다. 묶음은 모든 장면의 벡터를 모델마다 담아야 하므로([AI_CONTRACT.md](AI_CONTRACT.md) 5절), 이 값은 위의 `scene_count`와 같아야 합니다. |
+    | `embedding_models` | 이 버전의 장면 벡터가 저장된 임베딩 모델의 목록입니다. `scene_count`는 그 모델의 벡터가 저장된 장면의 수입니다. 묶음은 모든 장면의 벡터를 모델마다 담아야 하므로([AI_CONTRACT.md](AI_CONTRACT.md) 5절), 이 값은 위의 `scene_count`와 같아야 합니다. 목록은 모델 이름의 오름차순입니다. |
 
 - **`GET /api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}`**: 버전 하나의 챕터 본문과 그 챕터에 걸친 장면을 조회합니다.
   - **Request Header**
@@ -1138,7 +1138,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - `scenes`에는 이 챕터의 문장 범위(`first_sentence_idx`부터 `last_sentence_idx`까지)와 한 문장이라도 겹치는 장면이 모두 담기며, 시작 문장의 순서대로 나옵니다. 장면의 `start_sentence_idx`와 `end_sentence_idx`는 챕터의 범위에 맞춰 자르지 않고 저장된 값 그대로입니다. 그래서 챕터의 경계를 넘는 장면은 두 챕터의 응답에 모두 나오고, 범위가 챕터의 범위 밖으로 나가 있습니다.
     - 장면은 모든 문장을 덮지 않아도 됩니다. 어느 장면에도 속하지 않는 문장은 따로 표시하지 않으며, 장면의 범위로 알 수 있습니다.
     - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절). `mentioned_tracks`의 `artist`도 묶음에 적지 않았거나 `null`로 적었으면 `null`입니다.
-    - 장면의 `embedding_models`는 그 장면의 벡터가 저장된 임베딩 모델의 이름입니다.
+    - 장면의 `embedding_models`는 그 장면의 벡터가 저장된 임베딩 모델의 이름이며, 이름의 오름차순으로 나옵니다.
   - **동작 순서**: 네 경로의 순서는 같으며, 조회하는 대상만 다릅니다.
 
     ```mermaid
