@@ -13,14 +13,12 @@ docs/ARCHITECTURE.md 6절에, 응답의 대상과 순서는 docs/API.md 4.5절�
 """
 
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import event, func, select, text
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.books.models import ChapterModel, SceneEmbeddingModel, SceneModel
@@ -40,6 +38,7 @@ from tests.support.books import (
     save_and_commit,
     sized_book,
 )
+from tests.support.statements import locks_rows, recorded_commits, recorded_statements
 
 pytestmark = pytest.mark.integration
 
@@ -115,41 +114,6 @@ async def updated_at_by_id(engine: AsyncEngine) -> dict[str, Any]:
     async with engine.connect() as connection:
         rows = await connection.execute(text("SELECT id, updated_at FROM books"))
         return {row.id: row.updated_at for row in rows}
-
-
-@asynccontextmanager
-async def recorded_statements(engine: AsyncEngine) -> AsyncIterator[list[str]]:
-    """블록 안에서 엔진이 데이터베이스에 보낸 SQL 문장을 차례대로 담는 목록.
-
-    엔진이 처음 접속할 때의 준비 문장이 섞이지 않게, 기록을 시작하기 전에 한 번 접속해 둔다.
-    """
-    async with engine.connect() as connection:
-        await connection.execute(text("SELECT 1"))
-    statements: list[str] = []
-
-    def record(*args: object) -> None:
-        statements.append(str(args[2]))  # (connection, cursor, statement, parameters, ...)
-
-    event.listen(engine.sync_engine, "before_cursor_execute", record)
-    try:
-        yield statements
-    finally:
-        event.remove(engine.sync_engine, "before_cursor_execute", record)
-
-
-@asynccontextmanager
-async def recorded_commits(engine: AsyncEngine) -> AsyncIterator[list[object]]:
-    """블록 안에서 엔진의 연결이 커밋한 횟수만큼 항목이 쌓이는 목록."""
-    commits: list[object] = []
-
-    def record(connection: object) -> None:
-        commits.append(connection)
-
-    event.listen(engine.sync_engine, "commit", record)
-    try:
-        yield commits
-    finally:
-        event.remove(engine.sync_engine, "commit", record)
 
 
 async def read_with_new_session[T](
@@ -518,46 +482,13 @@ async def test_book_ids_the_database_cannot_hold_are_not_sent(
 
 # --- TC-4.2.8 ------------------------------------------------------------------------
 
-# 행을 잠그는 SELECT의 네 세기. FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE, FOR KEY SHARE다.
-# "FOR UPDATE"와 "FOR SHARE"라는 글자만 찾으면 FOR NO KEY UPDATE와 FOR KEY SHARE를 놓친다.
-_ROW_LOCK = re.compile(
-    r"\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b", re.IGNORECASE
-)
-
 # 장면의 테이블을 가리키는 글자. SQLAlchemy가 붙이는 별칭(scenes_1 등)도 잡는다. 독자용 읽기는
 # 장면을 조회하지 않는다(E4 "못 박을 것", ADR-005).
 _SCENE_TABLE = re.compile(r"\b(?:scenes|scene_embeddings)(?:_\d+)?\b")
 
 
-def locks_rows(statement: str) -> bool:
-    return _ROW_LOCK.search(statement) is not None
-
-
 def reads_scenes(statement: str) -> bool:
     return _SCENE_TABLE.search(statement) is not None
-
-
-@pytest.mark.parametrize(
-    ("read", "key_share", "clause"),
-    [
-        (False, False, "FOR UPDATE"),
-        (False, True, "FOR NO KEY UPDATE"),
-        (True, False, "FOR SHARE"),
-        (True, True, "FOR KEY SHARE"),
-    ],
-    ids=["update", "no-key-update", "share", "key-share"],
-)
-def test_row_lock_detector_finds_every_lock_strength(
-    read: bool, key_share: bool, clause: str
-) -> None:
-    # 아래 검사가 잠금의 세기 하나라도 놓치면, 그 세기로 행을 잠그는 읽기도 초록이 된다.
-    plain = select(ChapterModel.chapter_no)
-    locked = plain.with_for_update(read=read, key_share=key_share)
-    statement = str(locked.compile(dialect=postgresql.dialect()))
-    # 전제: SQLAlchemy가 그 세기의 절을 붙였다.
-    assert clause in statement
-    assert locks_rows(statement)
-    assert not locks_rows(str(plain.compile(dialect=postgresql.dialect())))
 
 
 @pytest.mark.parametrize(

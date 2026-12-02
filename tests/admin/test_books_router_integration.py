@@ -4,7 +4,7 @@ docs/backlog/epic-4/testcase.md의 TC-4.5.3 ~ TC-4.5.9, TC-4.5.13과 TC-4.5.11(�
 계약은 docs/API.md 4.11절이다.
 
 - 앱은 create_app()으로 만들고, 책 읽기(BooksRepository)와 트랜잭션(DbSession)은 실제의 것을 쓴다.
-- 책은 store_book()이 앱과 다른 엔진으로 넣고 커밋한다(tests/books/test_router_integration.py).
+- 책은 store_book()이 앱과 다른 엔진으로 넣고 커밋한다(tests/support/books.py).
   넣는 것은 BooksRepository의 저장 기능이다. 기대하는 값은 그 도우미가 만든 책(normal_book() 등)
   에서 꺼낸다. 테스트에 값을 따로 적으면 저장한 책과 기대가 어긋나도 모른다. testcase.md가 적은 수
   (챕터, 문장, 장면의 수)는 그대로 적는다.
@@ -30,9 +30,13 @@ from fastapi.testclient import TestClient
 from app.core.ports import BookToStore, ChapterToStore, SceneToStore
 from app.main import create_app
 from tests.admin.test_router_integration import add_admin_login, add_login, execute, upload
-from tests.books.test_repository_inspector import with_reversed_scene_ids
-from tests.books.test_router_integration import store_book
-from tests.support.books import another_book, normal_book, old_book
+from tests.support.books import (
+    another_book,
+    normal_book,
+    old_book,
+    store_book,
+    with_reversed_scene_ids,
+)
 from tests.support.bundles import normal_bundle, to_zip_bytes
 from tests.support.openapi import mismatches, operation, response_schema
 

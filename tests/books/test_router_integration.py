@@ -4,9 +4,9 @@ docs/backlog/epic-4/testcase.md의 TC-4.3.2 ~ TC-4.3.5와 TC-4.3.8(응답 대조
 docs/API.md 4.5절과 4.6절이다.
 
 - 앱은 create_app()으로 만들고, 책 읽기(BooksRepository)와 트랜잭션(DbSession)은 실제의 것을 쓴다.
-- 책은 store_book()이 앱과 다른 엔진으로 넣고 커밋한다. 넣는 것은 BooksRepository의 저장 기능이다
-  (tests/support/books.py의 save_and_commit). 기대하는 값은 그 도우미가 만든 책(normal_book() 등)
-  에서 꺼낸다. 테스트에 값을 따로 적으면 저장한 책과 기대가 어긋나도 모른다.
+- 책은 store_book()이 앱과 다른 엔진으로 넣고 커밋한다(tests/support/books.py). 넣는 것은
+  BooksRepository의 저장 기능이다. 기대하는 값은 그 도우미가 만든 책(normal_book() 등)에서
+  꺼낸다. 테스트에 값을 따로 적으면 저장한 책과 기대가 어긋나도 모른다.
 - 로그인 상태는 add_login()이 테이블에 직접 넣는다. 로그인 경로는 Epic 1의 테스트가 확인했으므로,
   여기서는 관문이 읽는 행만 만든다. 독자용 경로는 역할이 user인 사람의 쿠키로 부른다.
 - 응답의 본문은 키까지 정확히 견준다. 딕셔너리의 같음은 키의 집합까지 견주므로, 값이 없는 필드를
@@ -24,10 +24,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.core import security
-from app.core.database import create_engine, create_session_factory
+from app.core.database import create_engine
 from app.core.ports import BookToStore, ChapterToStore
 from app.main import create_app
-from tests.support.books import another_book, normal_book, old_book, save_and_commit
+from tests.support.books import another_book, normal_book, old_book, store_book
 from tests.support.openapi import mismatches, operation, response_schema
 
 pytestmark = pytest.mark.integration
@@ -103,22 +103,6 @@ def add_login(url: str, email: str = READER, *, role: str = "user") -> str:
         expires_in=SESSION_TTL,
     )
     return token
-
-
-def store_book(url: str, book: BookToStore) -> int:
-    """book을 앱과 다른 엔진의 새 세션에서 저장하고 커밋한 뒤 그 version_no를 돌려준다.
-
-    부를 때마다 트랜잭션이 따로이므로, 따로 넣은 두 책의 books.created_at은 서로 다르다.
-    """
-
-    async def run() -> int:
-        engine = create_engine(url)
-        try:
-            return await save_and_commit(create_session_factory(engine), book)
-        finally:
-            await engine.dispose()
-
-    return asyncio.run(run())
 
 
 @pytest.fixture

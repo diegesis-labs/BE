@@ -41,18 +41,15 @@ from app.core.ports import (
     MentionedTrack,
     SceneToStore,
 )
-from tests.books.test_repository_reader import (
-    locks_rows,
-    recorded_commits,
-    recorded_statements,
-)
 from tests.support.books import (
     another_book,
     normal_book,
     old_book,
     save_and_commit,
     sized_book,
+    with_reversed_scene_ids,
 )
+from tests.support.statements import locks_rows, recorded_commits, recorded_statements
 
 pytestmark = pytest.mark.integration
 
@@ -437,22 +434,6 @@ async def test_inspect_chapter_returns_scenes_spanning_the_chapter_uncut(
     )
     assert sentence_idxs(first.paragraphs) == [[0, 1, 2], [3, 4, 5]]
     assert sentence_idxs(second.paragraphs) == [[6, 7], [8, 9]]
-
-
-# 정상 책의 장면 ID를 바꿀 이름. 사전 순서(a < m < z)가 시작 문장의 순서(s1 < s2 < s3)와 반대다.
-# 정상 책의 s1, s2, s3은 두 순서가 같아서, 장면을 ID 순으로 내는 구현도 초록이 된다.
-REVERSED_SCENE_IDS = {"s1": "z-first", "s2": "m-middle", "s3": "a-last"}
-
-
-def with_reversed_scene_ids(book: BookToStore) -> BookToStore:
-    """장면 ID를 REVERSED_SCENE_IDS로 바꾼 책. 범위와 그 밖의 값은 그대로다."""
-    return replace(
-        book,
-        scenes=tuple(
-            replace(scene, external_id=REVERSED_SCENE_IDS[scene.external_id])
-            for scene in book.scenes
-        ),
-    )
 
 
 async def test_inspect_chapter_orders_scenes_by_start_sentence_not_by_id(

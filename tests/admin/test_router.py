@@ -16,7 +16,6 @@ docs/backlog/epic-3/testcase.md의 TC-3.5.5, TC-3.5.6, TC-3.5.11과, 관문이 �
   직접 붙인다.
 """
 
-import ast
 import dataclasses
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -45,6 +44,7 @@ from tests.support.bundles import (
     to_zip_bytes,
     vector_file_name,
 )
+from tests.support.imports import imported_modules
 from tests.support.openapi import conforms_to_documented_error
 from tests.support.settings import TEST_FRONTEND_URL
 
@@ -672,20 +672,6 @@ def test_file_name_and_field_with_lone_surrogates_are_escaped_in_ignored_fields(
 # --- 의존 방향 ------------------------------------------------------------------
 
 
-def imported_modules(path: Path) -> set[str]:
-    """파일이 import하는 모듈의 전체 이름. `from a.b import c`는 a.b.c로도 센다."""
-    found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            found.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            assert node.level == 0, f"{path}: 상대 import는 쓰지 않는다"
-            assert node.module is not None
-            found.add(node.module)
-            found.update(f"{node.module}.{alias.name}" for alias in node.names)
-    return found
-
-
 def admin_files_importing(package: str) -> set[str]:
     return {
         path.name
@@ -705,21 +691,3 @@ def test_only_the_router_imports_books_and_no_admin_file_imports_adapters() -> N
 
     assert admin_files_importing("app.books") == {"router.py", "books_router.py"}
     assert admin_files_importing("app.adapters") == set()
-
-
-@pytest.mark.parametrize(
-    ("source", "expected"),
-    [
-        ("import app.books.repository", {"app.books.repository"}),
-        ("from app.books import repository", {"app.books", "app.books.repository"}),
-        (
-            "def f():\n    from app.adapters.bundle import ZipBundleReader\n",
-            {"app.adapters.bundle", "app.adapters.bundle.ZipBundleReader"},
-        ),
-    ],
-)
-def test_import_detector(tmp_path: Path, source: str, expected: set[str]) -> None:
-    path = tmp_path / "module.py"
-    path.write_text(source, encoding="utf-8")
-
-    assert imported_modules(path) == expected

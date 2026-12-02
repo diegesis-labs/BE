@@ -8,18 +8,25 @@
   "옛 책", "다른 책"을 저장할 수 있는 BookToStore로 만든다. 부를 때마다 새 객체를 돌려준다.
 - sized_book(): 챕터와 장면의 수를 정해 만든 책. 질의의 수가 책의 크기에 따라 늘지 않는지 볼 때
   쓴다(TC-4.2.8, TC-4.4.10).
+- with_reversed_scene_ids(): 장면 ID의 사전 순서가 시작 문장의 순서와 반대가 되게 바꾼 책. 장면을
+  ID 순으로 내는 구현을 가려낸다(TC-4.4.5, TC-4.5.7).
 - save_and_commit(): 새 세션에서 책을 BooksRepository.save_book_version으로 저장하고 커밋한다.
+- store_book(): save_and_commit을 앱과 다른 엔진으로 부른다. TestClient로 경로를 부르는 동기
+  테스트가 쓴다.
 
 독자용과 관리자용 조회의 service, 경로, repository의 테스트가 이 도우미를 쓴다. 도우미가 지키는
 약속은 tests/support/test_books.py가 본다.
 """
 
+import asyncio
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.books.repository import BooksRepository
+from app.core.database import create_engine, create_session_factory
 from app.core.ports import (
     BookListEntry,
     BookOutline,
@@ -408,6 +415,23 @@ def sized_book(book_id: str, *, chapter_count: int, scene_count: int) -> BookToS
     )
 
 
+# with_reversed_scene_ids가 정상 책의 장면 ID를 바꿀 이름. 사전 순서(a < m < z)가 시작 문장의
+# 순서(s1 < s2 < s3)와 반대다. 정상 책의 s1, s2, s3은 두 순서가 같아서, 장면을 ID 순으로 내는 구현도
+# 초록이 된다.
+REVERSED_SCENE_IDS = {"s1": "z-first", "s2": "m-middle", "s3": "a-last"}
+
+
+def with_reversed_scene_ids(book: BookToStore) -> BookToStore:
+    """장면 ID를 REVERSED_SCENE_IDS로 바꾼 책. 범위와 그 밖의 값은 그대로다."""
+    return replace(
+        book,
+        scenes=tuple(
+            replace(scene, external_id=REVERSED_SCENE_IDS[scene.external_id])
+            for scene in book.scenes
+        ),
+    )
+
+
 async def save_and_commit(
     session_factory: async_sessionmaker[AsyncSession], book: BookToStore
 ) -> int:
@@ -420,3 +444,19 @@ async def save_and_commit(
         version_no = await BooksRepository(session).save_book_version(book)
         await session.commit()
     return version_no
+
+
+def store_book(url: str, book: BookToStore) -> int:
+    """book을 앱과 다른 엔진의 새 세션에서 저장하고 커밋한 뒤 그 version_no를 돌려준다.
+
+    부를 때마다 트랜잭션이 따로이므로, 따로 넣은 두 책의 books.created_at은 서로 다르다.
+    """
+
+    async def run() -> int:
+        engine = create_engine(url)
+        try:
+            return await save_and_commit(create_session_factory(engine), book)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())

@@ -9,7 +9,7 @@ tests/admin/test_books_router_integration.py가 본다.
 - 책 읽기는 app.dependency_overrides[get_books_repository]로 FakeBookInspector를, 관문이 로그인
   상태를 찾는 곳(get_login_lookup)에는 FakeAuthStore를 끼운다. 그래서 데이터베이스에 닿지 않는다.
   닿으면 app_env의 닿지 않는 DATABASE_URL 때문에 연결 오류로 드러난다.
-- 가짜가 답하는 책은 tests/admin/test_books_service.py의 full_inspector()다. sample-novel의 버전 1과
+- 가짜가 답하는 책은 tests/support/inspected_books.py의 full_inspector()다. sample-novel의 버전 1과
   2, 그 챕터들이 있으므로, 정수가 아닌 표기를 1로 잘못 받는 구현은 400이 아니라 200을 응답해
   드러난다. 관문 테스트의 주소는 가짜에 없는 책(no-such-book)이며, 관리자가 부르면 404다.
 - "가짜가 불리지 않았다"는 inspector.calls == []로 확인한다. 관리자가 부르면 calls에 그 호출이
@@ -34,10 +34,10 @@ from app.books.repository import get_books_repository
 from app.core import security
 from app.core.gate import get_login_lookup
 from app.main import create_app
-from tests.admin.test_books_service import full_inspector, sample_chapter, sample_version
-from tests.admin.test_router import imported_modules
 from tests.support.auth_fakes import FakeAuthStore
 from tests.support.books import FakeBookInspector
+from tests.support.imports import imported_modules
+from tests.support.inspected_books import full_inspector, sample_chapter, sample_version
 from tests.support.openapi import (
     SCHEMA_PREFIX,
     conforms_to_documented_error,

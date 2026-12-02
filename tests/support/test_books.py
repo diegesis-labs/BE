@@ -8,6 +8,8 @@
 여기서 본다.
 """
 
+import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -15,6 +17,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.core.database import create_engine
 from app.core.ports import (
     BookListEntry,
     BookOutline,
@@ -37,6 +40,8 @@ from tests.support.books import (
     old_book,
     save_and_commit,
     sized_book,
+    store_book,
+    with_reversed_scene_ids,
 )
 
 
@@ -591,3 +596,48 @@ async def test_save_and_commit_stores_each_book_in_its_own_committed_transaction
         ("sample-novel", 1, False),
         ("sample-novel", 2, True),
     ]
+
+
+def test_with_reversed_scene_ids_only_renames_scenes_so_ids_sort_against_start_order() -> None:
+    normal = normal_book()
+    book = with_reversed_scene_ids(normal)
+
+    # 장면 ID만 바뀌고, 범위와 그 밖의 값, 챕터와 책 정보는 그대로다.
+    assert replace(book, scenes=normal.scenes) == normal
+    assert [
+        replace(scene, external_id=original.external_id)
+        for scene, original in zip(book.scenes, normal.scenes, strict=True)
+    ] == list(normal.scenes)
+    # 시작 문장의 순서로 놓은 ID가 사전 순서의 반대다.
+    by_start = [
+        scene.external_id for scene in sorted(book.scenes, key=lambda s: s.start_sentence_idx)
+    ]
+    assert by_start == ["z-first", "m-middle", "a-last"]
+    assert by_start == sorted(by_start, reverse=True)
+
+
+@pytest.mark.integration
+def test_store_book_stores_each_book_in_its_own_committed_transaction(clean_db: str) -> None:
+    # 동기 테스트에서 부른다. 저장한 것이 다른 엔진에서 보여야 커밋한 것이고, 따로 저장한 책은
+    # created_at이 서로 다르다.
+    assert store_book(clean_db, old_book()) == 1
+    assert store_book(clean_db, another_book()) == 1
+    assert store_book(clean_db, normal_book()) == 2
+
+    async def read_books() -> list[Any]:
+        engine = create_engine(clean_db)
+        try:
+            async with engine.connect() as connection:
+                rows = await connection.execute(
+                    text("SELECT id, title, created_at FROM books ORDER BY created_at")
+                )
+                return list(rows.all())
+        finally:
+            await engine.dispose()
+
+    books = asyncio.run(read_books())
+    assert [(row.id, row.title) for row in books] == [
+        ("sample-novel", "견본 소설"),
+        ("another-book", "등대지기"),
+    ]
+    assert books[0].created_at < books[1].created_at
