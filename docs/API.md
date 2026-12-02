@@ -1053,8 +1053,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       "sentence_count": 1041,
       "scene_count": 96,
       "chapters": [
-        { "chapter_no": 1, "title": "제1장", "first_sentence_idx": 0, "last_sentence_idx": 511 },
-        { "chapter_no": 2, "title": "제2장", "first_sentence_idx": 512, "last_sentence_idx": 1040 }
+        { "chapter_no": 1, "title": "제1장", "first_sentence_idx": 0, "last_sentence_idx": 511, "scene_count": 50 },
+        { "chapter_no": 2, "title": "제2장", "first_sentence_idx": 512, "last_sentence_idx": 1040, "scene_count": 47 }
       ],
       "embedding_models": [
         { "name": "muq-mulan", "dim": 512, "scene_count": 96 }
@@ -1065,7 +1065,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | 응답 필드 | 설명 |
     | --- | --- |
     | `chapter_count`, `sentence_count`, `scene_count` | 이 버전에 저장된 챕터, 문장, 장면의 수입니다. |
-    | `chapters` | 챕터의 목록이며, 모양은 4.5절의 `chapters`와 같습니다. |
+    | `chapters` | 챕터의 목록이며, 모양은 4.5절의 `chapters`에 `scene_count`를 더한 것입니다. 챕터의 `scene_count`는 그 챕터의 문장 범위와 한 문장이라도 겹치는 장면의 수이며, 그 챕터를 조회했을 때의 `scenes`의 길이와 같습니다. `0`이면 그 챕터에 걸친 장면이 없습니다. 챕터의 경계를 넘는 장면은 걸친 챕터마다 세므로, 챕터들의 `scene_count`를 더한 값은 버전의 `scene_count`보다 클 수 있습니다. |
     | `embedding_models` | 이 버전의 장면 벡터가 저장된 임베딩 모델의 목록입니다. `scene_count`는 그 모델의 벡터가 저장된 장면의 수입니다. 묶음은 모든 장면의 벡터를 모델마다 담아야 하므로([AI_CONTRACT.md](AI_CONTRACT.md) 5절), 이 값은 위의 `scene_count`와 같아야 합니다. |
 
 - **`GET /api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}`**: 버전 하나의 챕터 본문과 그 챕터에 걸친 장면을 조회합니다.
