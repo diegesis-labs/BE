@@ -16,7 +16,7 @@
       "status": "completed",
       "started_at": "2026-12-02T16:45:54+0900",
       "summary": "app/core/ports.py에 독자용 읽기 포트 BookReader(list_books() -> list[BookListEntry], get_book(book_id) -> BookOutline | None, get_chapter(book_id, chapter_no) -> ChapterBody | None; is_current 버전만, 없으면 None, 장면·버전 선택·읽은 위치 없음)와 frozen 레코드 BookListEntry(id, title, author, language, chapter_count), ChapterOutline(chapter_no, title, first_sentence_idx, last_sentence_idx), BookOutline(id, title, author, language, version_no, chapters: tuple[ChapterOutline, ...]), ChapterBody(book_id, version_no, chapter_no, title, paragraphs: Sequence[Mapping[str, object]])를 선언하고, app/books/service.py에 BookReadService(reader)의 list_books/get_book/get_chapter(포트가 None이면 NOT_FOUND.error(), 아니면 받은 값 그대로; app.core만 import)를 두었으며, tests/support/books.py에 FakeBookReader(books: Sequence[BookOutline] = (), chapters: Sequence[ChapterBody] = ())를 두었다 — list_books는 books 순서대로 chapter_count=len(chapters)인 항목을, get_book/get_chapter는 넘겨받은 객체 그대로나 None을 돌려주고, calls: list[tuple[object, ...]]에 (\"list_books\",), (\"get_book\", id), (\"get_chapter\", id, no)를 남긴다",
-      "completed_at": "2026-12-02T16:52:33+0900"
+      "completed_at": "2026-12-02T16:54:32+0900"
     },
     {
       "step": 2,
