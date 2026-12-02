@@ -25,9 +25,11 @@
 ORM 객체가 아니라 문장을 실행하고, 포트의 레코드(app/core/ports.py)를 받고 돌려준다(ADR-029).
 """
 
+import math
 import re
 import struct
 import uuid
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 
 from sqlalchemy import ARRAY, Text, and_, bindparam, func, insert, null, select, update
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
@@ -689,15 +691,21 @@ def _from_real(value: float | None) -> float | None:
     _as_real의 짝이다. asyncpg는 REAL을 64비트 실수로 넓혀 돌려주므로, 묶음에 -0.6으로 적은 값이
     -0.6000000238418579가 된다. 유효 숫자를 한 자리씩 늘려 같은 32비트 실수로 돌아오는 첫 표기를
     고르므로, 32비트 실수가 담는 자릿수 안에서 적은 값은 적은 그대로 나온다(docs/API.md 4.11절).
-    None은 그대로다.
+
+    자릿수마다 읽은 값을 사이에 둔 두 표기(내림과 올림)를 가까운 것부터 시험한다. 2의 거듭제곱에서는
+    아래쪽 반올림 구간이 위쪽의 절반이라, 가장 가까운 표기만 시험하면 반대쪽의 더 짧은 표기를
+    놓친다(2^-96). 0은 부호와 함께, None과 유한하지 않은 값은 그대로 돌려준다.
     """
-    if value is None:
-        return None
+    if value is None or value == 0 or not math.isfinite(value):
+        return value
     stored = struct.pack("f", value)
-    for digits in range(1, _REAL_ROUND_TRIP_DIGITS):
-        candidate = float(f"{value:.{digits}g}")
-        if struct.pack("f", candidate) == stored:
-            return candidate
+    exact = Decimal(value)
+    for digits in range(1, _REAL_ROUND_TRIP_DIGITS + 1):
+        unit = Decimal(1).scaleb(exact.adjusted() - digits + 1)
+        for rounding in (ROUND_HALF_EVEN, ROUND_FLOOR, ROUND_CEILING):
+            candidate = float(exact.quantize(unit, rounding))
+            if struct.pack("f", candidate) == stored:
+                return candidate
     return float(f"{value:.{_REAL_ROUND_TRIP_DIGITS}g}")
 
 
