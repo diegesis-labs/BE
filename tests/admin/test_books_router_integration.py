@@ -19,6 +19,7 @@ docs/backlog/epic-4/testcase.md의 TC-4.5.3 ~ TC-4.5.9, TC-4.5.13과 TC-4.5.11(�
 
 import re
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -481,6 +482,27 @@ def test_scene_labels_tracks_and_models_are_stored_values_with_nulls_and_no_vect
     ]
     assert number_lists_of_length(body, VECTOR_DIM) == []
     assert "embedding" not in keys_of(body)
+
+
+def test_scene_labels_are_the_values_written_in_the_bundle_even_when_real_cannot_hold_them(
+    clean_db: str, client: TestClient
+) -> None:
+    """TC-4.5.8. 32비트 실수로 정확하지 않은 라벨도 묶음에 적은 값 그대로 응답에 담긴다.
+
+    예시 묶음과 docs/AI_CONTRACT.md 4.3절의 예가 쓰는 -0.6과 -0.35를 저장한다. REAL을 64비트로 넓힌
+    값(-0.6000000238418579, -0.3499999940395355)을 내면 실패한다.
+    """
+    token = add_admin_login(clean_db)
+    normal = normal_book()
+    labeled = replace(normal.scenes[0], valence=-0.6, arousal=-0.35)
+    # 전제: 바꾼 장면은 1챕터에 걸치는 s1이다.
+    assert labeled.external_id == "s1"
+    assert store_book(clean_db, replace(normal, scenes=(labeled, *normal.scenes[1:]))) == 1
+
+    body = get_ok(client, token, f"{BOOK_URL}/versions/1/chapters/1")
+
+    s1 = body["scenes"][0]
+    assert (s1["id"], s1["valence"], s1["arousal"]) == ("s1", -0.6, -0.35)
 
 
 # --- TC-4.5.9 -----------------------------------------------------------------

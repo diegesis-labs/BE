@@ -13,6 +13,7 @@ docs/ARCHITECTURE.md 6절에, 응답 필드의 뜻은 docs/API.md 4.11절에 있
 """
 
 import re
+import struct
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import fields, replace
@@ -536,6 +537,42 @@ async def test_inspect_chapter_returns_scene_values_as_stored_without_vectors(
         "embedding_models",
     ]
     assert all(isinstance(name, str) for scene in chapter.scenes for name in scene.embedding_models)
+
+
+# 32비트 실수(REAL)로 정확히 나타나지 않는 평가 라벨 값의 (valence, arousal). 예시 묶음
+# (scripts/make_sample_bundles.py)과 docs/AI_CONTRACT.md 4.3절의 예가 이런 값을 쓴다. 정상 책의
+# 0.25와 -0.5는 32비트 실수로 정확하므로, REAL을 64비트로 넓힌 값을 그대로 내도 같아 보인다.
+INEXACT_LABELS = [(-0.6, -0.35), (0.4, 0.7), (-0.2, 0.1), (0.333, -0.999)]
+
+
+def as_float32(value: float) -> float:
+    """REAL 컬럼이 담는 32비트 실수를 64비트로 넓힌 값."""
+    (rounded,) = struct.unpack("f", struct.pack("f", value))
+    return rounded
+
+
+@pytest.mark.parametrize(("valence", "arousal"), INEXACT_LABELS)
+async def test_inspect_chapter_returns_labels_as_written_in_the_bundle(
+    db_session_factory: async_sessionmaker[AsyncSession], valence: float, arousal: float
+) -> None:
+    """TC-4.4.7: 32비트 실수로 정확하지 않은 라벨 값도 묶음에 적은 값 그대로 돌려준다.
+
+    API.md 4.11절이 정한 값이다. REAL을 64비트로 넓힌 값(-0.6이면 -0.6000000238418579)을 그대로
+    돌려주면 실패한다.
+    """
+    # 전제: 두 값 모두 32비트 실수로 정확하지 않다. 정확하면 넓힌 값을 내도 초록이다.
+    assert as_float32(valence) != valence
+    assert as_float32(arousal) != arousal
+    normal = normal_book()
+    labeled = replace(scene_of(normal, "s1"), valence=valence, arousal=arousal)
+    await save_and_commit(db_session_factory, replace(normal, scenes=(labeled, *normal.scenes[1:])))
+
+    async with db_session_factory() as session:
+        chapter = await BooksRepository(session).inspect_chapter(BOOK_ID, 1, 1)
+
+    assert chapter is not None
+    [s1] = [scene for scene in chapter.scenes if scene.external_id == "s1"]
+    assert (s1.valence, s1.arousal) == (valence, arousal)
 
 
 # --- TC-4.4.8 ------------------------------------------------------------------------
