@@ -18,10 +18,11 @@ tests/admin/test_books_router_integration.py가 본다.
 """
 
 import ast
-from collections.abc import Iterator, Mapping
+import logging
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -389,6 +390,34 @@ def test_chapter_scenes_carry_the_bundle_scene_id_and_nulls(client: TestClient) 
     [_, second] = response.json()["scenes"]
     assert second["valence"] is None and second["tags"] is None
     assert second["mentioned_tracks"][1] == {"title": "Michelle", "artist": None}
+
+
+def test_chapter_route_does_not_log_the_text_or_captions(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """책의 본문과 캡션을 로그에 남기지 않는다(E4 "못 박을 것"). 200 챕터 응답의 로그를 본다.
+
+    service의 같은 검사(tests/admin/test_books_service.py)는 경로가 남기는 로그를 보지 못한다.
+    """
+    record = sample_chapter(2, 1)
+    texts = [
+        cast(Mapping[str, str], sentence)["text"]
+        for paragraph in record.paragraphs
+        for sentence in cast(Sequence[object], paragraph["sentences"])
+    ]
+    captions = [scene.caption for scene in record.scenes]
+    caplog.set_level(logging.DEBUG)
+
+    response = get(client, f"{SAMPLE_URL}/versions/2/chapters/1")
+
+    assert response.status_code == 200, response.text
+    # 전제: 응답에는 그 본문과 캡션이 모두 있다.
+    body = response.json()
+    sent = [sentence["text"] for item in body["paragraphs"] for sentence in item["sentences"]]
+    assert texts and sent == texts
+    assert captions and [scene["caption"] for scene in body["scenes"]] == captions
+    for value in (*texts, *captions):
+        assert value not in caplog.text, value
 
 
 # --- TC-4.5.11 (문서) ------------------------------------------------------------

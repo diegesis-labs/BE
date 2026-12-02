@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient
 from app.core.ports import BookToStore, ChapterToStore, SceneToStore
 from app.main import create_app
 from tests.admin.test_router_integration import add_admin_login, add_login, execute, upload
+from tests.books.test_repository_inspector import with_reversed_scene_ids
 from tests.books.test_router_integration import store_book
 from tests.support.books import another_book, normal_book, old_book
 from tests.support.bundles import normal_bundle, to_zip_bytes
@@ -404,6 +405,25 @@ def test_chapters_carry_every_scene_spanning_them_with_uncut_ranges(
     assert [len(chapter["scenes"]) for chapter in chapters] == [
         item["scene_count"] for item in summary["chapters"]
     ]
+
+
+def test_chapter_scenes_are_in_start_sentence_order_not_id_order(
+    clean_db: str, client: TestClient
+) -> None:
+    """TC-4.5.7. 장면은 시작 문장의 순서다.
+
+    장면 ID의 사전 순서가 시작 문장의 순서와 반대인 책에서 ID 순으로 내면 실패한다. 정상 책의 s1,
+    s2, s3은 두 순서가 같아서 위 테스트로는 가려지지 않는다.
+    """
+    token = add_admin_login(clean_db)
+    book = with_reversed_scene_ids(normal_book())
+    assert store_book(clean_db, book) == 1
+
+    first = get_ok(client, token, f"{BOOK_URL}/versions/1/chapters/1")
+    second = get_ok(client, token, f"{BOOK_URL}/versions/1/chapters/2")
+
+    assert first == chapter_body(book, 1, 1, ("z-first", "m-middle"))
+    assert second == chapter_body(book, 1, 2, ("m-middle", "a-last"))
 
 
 # --- TC-4.5.8 -----------------------------------------------------------------

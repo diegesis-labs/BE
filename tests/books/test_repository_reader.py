@@ -12,15 +12,18 @@ docs/ARCHITECTURE.md 6절에, 응답의 대상과 순서는 docs/API.md 4.5절�
   같은 세션의 뒤 호출이 실패하므로 드러난다.
 """
 
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event, func, select, text
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.books.models import ChapterModel, SceneEmbeddingModel, SceneModel
 from app.books.repository import BooksRepository
 from app.core.ports import (
     BookListEntry,
@@ -297,6 +300,27 @@ async def test_get_book_reads_version_1_before_the_book_is_loaded_again(
     assert book == expected_outline(old_book(), version_no=1)
 
 
+async def test_get_book_orders_chapters_by_number_whatever_order_they_were_stored_in(
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """TC-4.2.4: 챕터를 3, 2, 1의 순서로 저장한 책도 챕터 목록은 번호순이다.
+
+    다른 테스트의 책은 챕터를 번호순으로 저장하므로, 순서를 정하지 않아 저장한 순서대로 내는
+    구현도 초록이 된다.
+    """
+    normal = normal_book()
+    stored = replace(normal, chapters=tuple(reversed(normal.chapters)))
+    # 전제: 저장하는 순서가 번호순이 아니다.
+    assert [chapter.chapter_no for chapter in stored.chapters] == [3, 2, 1]
+    await save_and_commit(db_session_factory, stored)
+
+    book = await read_with_new_session(db_session_factory, lambda r: r.get_book(BOOK_ID))
+
+    assert book == expected_outline(normal, version_no=1)
+    assert book is not None
+    assert [chapter.chapter_no for chapter in book.chapters] == [1, 2, 3]
+
+
 # --- TC-4.2.5 ------------------------------------------------------------------------
 
 
@@ -494,6 +518,86 @@ async def test_book_ids_the_database_cannot_hold_are_not_sent(
 
 # --- TC-4.2.8 ------------------------------------------------------------------------
 
+# 행을 잠그는 SELECT의 네 세기. FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE, FOR KEY SHARE다.
+# "FOR UPDATE"와 "FOR SHARE"라는 글자만 찾으면 FOR NO KEY UPDATE와 FOR KEY SHARE를 놓친다.
+_ROW_LOCK = re.compile(
+    r"\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b", re.IGNORECASE
+)
+
+# 장면의 테이블을 가리키는 글자. SQLAlchemy가 붙이는 별칭(scenes_1 등)도 잡는다. 독자용 읽기는
+# 장면을 조회하지 않는다(E4 "못 박을 것", ADR-005).
+_SCENE_TABLE = re.compile(r"\b(?:scenes|scene_embeddings)(?:_\d+)?\b")
+
+
+def locks_rows(statement: str) -> bool:
+    return _ROW_LOCK.search(statement) is not None
+
+
+def reads_scenes(statement: str) -> bool:
+    return _SCENE_TABLE.search(statement) is not None
+
+
+@pytest.mark.parametrize(
+    ("read", "key_share", "clause"),
+    [
+        (False, False, "FOR UPDATE"),
+        (False, True, "FOR NO KEY UPDATE"),
+        (True, False, "FOR SHARE"),
+        (True, True, "FOR KEY SHARE"),
+    ],
+    ids=["update", "no-key-update", "share", "key-share"],
+)
+def test_row_lock_detector_finds_every_lock_strength(
+    read: bool, key_share: bool, clause: str
+) -> None:
+    # 아래 검사가 잠금의 세기 하나라도 놓치면, 그 세기로 행을 잠그는 읽기도 초록이 된다.
+    plain = select(ChapterModel.chapter_no)
+    locked = plain.with_for_update(read=read, key_share=key_share)
+    statement = str(locked.compile(dialect=postgresql.dialect()))
+    # 전제: SQLAlchemy가 그 세기의 절을 붙였다.
+    assert clause in statement
+    assert locks_rows(statement)
+    assert not locks_rows(str(plain.compile(dialect=postgresql.dialect())))
+
+
+@pytest.mark.parametrize(
+    ("statement", "expected"),
+    [
+        ("SELECT scenes.caption FROM scenes", True),
+        ("SELECT scenes_1.caption FROM scenes AS scenes_1", True),
+        ("SELECT count(*) FROM scene_embeddings", True),
+        ("SELECT chapters.content FROM chapters JOIN book_versions ON x", False),
+        ("SELECT chapters.first_sentence_idx, chapters.last_sentence_idx FROM chapters", False),
+    ],
+)
+def test_scene_table_detector(statement: str, expected: bool) -> None:
+    # 아래 검사가 장면의 테이블을 놓치면 독자용 읽기가 장면을 조회해도 초록이 된다.
+    assert reads_scenes(statement) is expected
+
+
+async def test_the_scene_check_finds_a_statement_that_reads_scenes(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """TC-4.2.8의 장면 검사가 실제로 보낸 문장에서 장면의 테이블을 찾아내는지 본다.
+
+    장면의 캡션을 부질의로 고르거나 벡터의 행을 세는 문장은 잡히고, 챕터만 읽는 문장은 잡히지 않아야
+    한다.
+    """
+    await save_and_commit(db_session_factory, normal_book())
+
+    async with db_session_factory() as session:
+        async with recorded_statements(db_engine) as caption_subquery:
+            caption = select(SceneModel.caption).limit(1).scalar_subquery()
+            await session.execute(select(ChapterModel.chapter_no, caption).limit(1))
+        async with recorded_statements(db_engine) as embedding_rows:
+            await session.execute(select(func.count()).select_from(SceneEmbeddingModel))
+        async with recorded_statements(db_engine) as chapters_only:
+            await session.execute(select(ChapterModel.chapter_no, ChapterModel.content).limit(1))
+
+    assert any(reads_scenes(statement) for statement in caption_subquery)
+    assert any(reads_scenes(statement) for statement in embedding_rows)
+    assert chapters_only and not any(reads_scenes(statement) for statement in chapters_only)
+
 
 async def test_reads_send_the_same_select_statements_whatever_the_number_of_chapters(
     db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
@@ -501,8 +605,8 @@ async def test_reads_send_the_same_select_statements_whatever_the_number_of_chap
     """TC-4.2.8: 챕터가 3개인 책과 40개인 책에서 세 기능이 보내는 SQL 문장을 센다.
 
     목록은 책이 하나일 때와 둘일 때를 센다. 책 한 권과 챕터 하나는 두 책을 각각 읽는다. 보낸 문장은
-    모두 SELECT이고 행을 잠그지 않으며, 책 한 권을 읽는 문장에는 본문(content)이 없다. 읽기만 하므로
-    연결은 커밋하지 않는다.
+    모두 SELECT이고 행을 잠그지 않으며 장면의 테이블을 읽지 않는다. 책 한 권을 읽는 문장에는
+    본문(content)이 없다. 읽기만 하므로 연결은 커밋하지 않는다.
     """
     small = normal_book()
     large = sized_book("large-book", chapter_count=40, scene_count=40)
@@ -542,8 +646,8 @@ async def test_reads_send_the_same_select_statements_whatever_the_number_of_chap
     assert len(chapter_small) == len(chapter_large) > 0
     every_statement = list_one + list_two + book_small + book_large + chapter_small + chapter_large
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in every_statement)
-    assert all("FOR UPDATE" not in statement.upper() for statement in every_statement)
-    assert all("FOR SHARE" not in statement.upper() for statement in every_statement)
+    assert not any(locks_rows(statement) for statement in every_statement)
+    assert not any(reads_scenes(statement) for statement in every_statement)
     assert all("content" not in statement.lower() for statement in book_small + book_large)
     # 전제: 본문을 읽는 문장에는 content가 보인다. 검사가 컬럼 이름을 놓치지 않는지 본다.
     assert all("content" in statement.lower() for statement in chapter_small)

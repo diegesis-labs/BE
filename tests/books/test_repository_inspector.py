@@ -23,6 +23,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from app.books.models import SceneEmbeddingModel
 from app.books.repository import BooksRepository
@@ -40,7 +41,11 @@ from app.core.ports import (
     MentionedTrack,
     SceneToStore,
 )
-from tests.books.test_repository_reader import recorded_commits, recorded_statements
+from tests.books.test_repository_reader import (
+    locks_rows,
+    recorded_commits,
+    recorded_statements,
+)
 from tests.support.books import (
     another_book,
     normal_book,
@@ -434,6 +439,46 @@ async def test_inspect_chapter_returns_scenes_spanning_the_chapter_uncut(
     assert sentence_idxs(second.paragraphs) == [[6, 7], [8, 9]]
 
 
+# 정상 책의 장면 ID를 바꿀 이름. 사전 순서(a < m < z)가 시작 문장의 순서(s1 < s2 < s3)와 반대다.
+# 정상 책의 s1, s2, s3은 두 순서가 같아서, 장면을 ID 순으로 내는 구현도 초록이 된다.
+REVERSED_SCENE_IDS = {"s1": "z-first", "s2": "m-middle", "s3": "a-last"}
+
+
+def with_reversed_scene_ids(book: BookToStore) -> BookToStore:
+    """장면 ID를 REVERSED_SCENE_IDS로 바꾼 책. 범위와 그 밖의 값은 그대로다."""
+    return replace(
+        book,
+        scenes=tuple(
+            replace(scene, external_id=REVERSED_SCENE_IDS[scene.external_id])
+            for scene in book.scenes
+        ),
+    )
+
+
+async def test_inspect_chapter_orders_scenes_by_start_sentence_not_by_id(
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """TC-4.4.5: 장면은 시작 문장의 순서다.
+
+    장면 ID의 사전 순서가 시작 문장의 순서와 반대인 책에서 ID 순으로 내면 실패한다.
+    """
+    book = with_reversed_scene_ids(normal_book())
+    # 전제: 시작 문장의 순서로 놓은 ID가 사전 순서의 반대다.
+    by_start = [
+        scene.external_id for scene in sorted(book.scenes, key=lambda s: s.start_sentence_idx)
+    ]
+    assert by_start == sorted(by_start, reverse=True)
+    await save_and_commit(db_session_factory, book)
+
+    async with db_session_factory() as session:
+        repository = BooksRepository(session)
+        first = await repository.inspect_chapter(BOOK_ID, 1, 1)
+        second = await repository.inspect_chapter(BOOK_ID, 1, 2)
+
+    assert first == expected_chapter(book, 1, 1, ["z-first", "m-middle"])
+    assert second == expected_chapter(book, 1, 2, ["m-middle", "a-last"])
+
+
 async def test_inspect_chapter_of_an_old_version_reads_that_version(
     db_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
@@ -717,7 +762,8 @@ async def test_values_the_database_cannot_hold_are_not_sent(
 # --- TC-4.4.10 -----------------------------------------------------------------------
 
 # 벡터의 값을 담은 컬럼을 고르는 글자. embedding_model_id는 같은 글자로 시작하지만 다른 컬럼이다.
-_EMBEDDING_COLUMN = re.compile(r"\bscene_embeddings\.embedding\b")
+# SQLAlchemy가 aliased()에 붙이는 별칭(scene_embeddings_1 등)으로 고른 것도 잡는다.
+_EMBEDDING_COLUMN = re.compile(r"\bscene_embeddings(?:_\d+)?\.embedding\b")
 
 
 def reads_vectors(statement: str) -> bool:
@@ -731,6 +777,12 @@ def reads_vectors(statement: str) -> bool:
         ("SELECT scene_embeddings.scene_id, scene_embeddings.embedding\nFROM x", True),
         ("SELECT scene_embeddings.embedding_model_id FROM scene_embeddings", False),
         ("SELECT count(*) FROM scene_embeddings JOIN scenes ON x", False),
+        ("SELECT scene_embeddings_1.embedding FROM scene_embeddings AS scene_embeddings_1", True),
+        (
+            "SELECT scene_embeddings_1.embedding_model_id "
+            "FROM scene_embeddings AS scene_embeddings_1",
+            False,
+        ),
     ],
 )
 def test_vector_column_detector(statement: str, expected: bool) -> None:
@@ -807,8 +859,7 @@ async def test_inspections_send_the_same_select_statements_whatever_the_size_of_
         + chapter_large
     )
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in every_statement)
-    assert all("FOR UPDATE" not in statement.upper() for statement in every_statement)
-    assert all("FOR SHARE" not in statement.upper() for statement in every_statement)
+    assert not any(locks_rows(statement) for statement in every_statement)
     assert not any(reads_vectors(statement) for statement in every_statement)
     assert all("content" not in statement.lower() for statement in version_small + version_large)
     # 전제: 본문을 읽는 문장에는 content가 보이고, 모델을 세는 문장에는 scene_embeddings가 보인다.
@@ -832,9 +883,12 @@ async def test_the_vector_check_finds_a_statement_that_reads_vectors(
             assert (await session.scalars(select(SceneEmbeddingModel))).all() != []
         async with recorded_statements(db_engine) as vector_column:
             await session.execute(select(SceneEmbeddingModel.embedding).limit(1))
+        async with recorded_statements(db_engine) as aliased_vector_column:
+            await session.execute(select(aliased(SceneEmbeddingModel).embedding).limit(1))
         async with recorded_statements(db_engine) as model_column:
             await session.execute(select(SceneEmbeddingModel.embedding_model_id).limit(1))
 
     assert any(reads_vectors(statement) for statement in whole_rows)
     assert any(reads_vectors(statement) for statement in vector_column)
+    assert any(reads_vectors(statement) for statement in aliased_vector_column)
     assert not any(reads_vectors(statement) for statement in model_column)

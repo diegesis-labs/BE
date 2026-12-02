@@ -15,6 +15,7 @@ docs/backlog/epic-4/testcase.md의 TC-4.3.6, TC-4.3.7, TC-4.3.8(문서)을 확�
 - 쿠키는 Cookie 헤더로 직접 붙인다. 세 경로 모두 GET이므로 Origin을 붙이지 않는다.
 """
 
+import logging
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -299,6 +300,34 @@ def test_missing_book_and_chapter_are_not_found(client: TestClient, reader: Fake
         ("get_chapter", BOOK_ID, 0),
         ("get_chapter", BOOK_ID, -1),
     ]
+
+
+def sentence_texts(paragraphs: Sequence[Mapping[str, object]]) -> list[str]:
+    """문단들의 문장 본문."""
+    return [
+        cast(Mapping[str, str], sentence)["text"]
+        for paragraph in paragraphs
+        for sentence in cast(Sequence[object], paragraph["sentences"])
+    ]
+
+
+def test_chapter_route_does_not_log_the_text(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """책의 본문을 로그에 남기지 않는다(E4 "못 박을 것"). 200 챕터 응답을 내는 동안의 로그를 본다.
+
+    service의 같은 검사(tests/books/test_service.py)는 경로가 남기는 로그를 보지 못한다.
+    """
+    texts = sentence_texts(NORMAL_CHAPTER_1.paragraphs)
+    caplog.set_level(logging.DEBUG)
+
+    response = get(client, CHAPTER_URL)
+
+    assert response.status_code == 200, response.text
+    # 전제: 응답에는 그 본문이 모두 있다.
+    assert texts and sentence_texts(response.json()["paragraphs"]) == texts
+    for text in texts:
+        assert text not in caplog.text, text
 
 
 # --- TC-4.3.8 (문서) -------------------------------------------------------------
