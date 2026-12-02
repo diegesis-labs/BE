@@ -1,7 +1,8 @@
 """검증을 마친 책을 저장하고, 등록된 임베딩 모델과 저장된 책을 읽는 repository.
 
 스키마는 docs/ARCHITECTURE.md 6절에, 저장의 순서는 docs/API.md 4.9절의 동작 순서에, 독자용 읽기의
-대상과 순서는 docs/API.md 4.5절과 4.6절에 있다. 이 모듈이 지키는 것은 다음과 같다.
+대상과 순서는 docs/API.md 4.5절과 4.6절에, 관리자용 읽기의 대상과 순서는 docs/API.md 4.11절에 있다.
+이 모듈이 지키는 것은 다음과 같다.
 
 - 커밋하지 않는다. 트랜잭션의 경계는 get_db_session(app/core/database.py)이 정한다. 책의 정보, 새
   버전, 챕터, 장면, 벡터가 한 트랜잭션이어야 저장 중에 문제가 생겼을 때 전부 되돌려진다(ADR-019).
@@ -11,9 +12,11 @@
 - 등록된 모델을 담아 두지 않는다. SQL로 넣거나 뺀 모델이 다음 적재부터 반영되어야 한다(ADR-043).
 - 묶음의 규격을 검사하지 않는다. 그것은 검증 로직(app/admin/)의 일이고, 데이터베이스의 제약이
   마지막 방어선이다. 그 제약의 위반은 삼키지 않고 그대로 올린다.
-- 읽기는 SELECT만 보내고 행을 잠그지 않는다. 독자용 읽기는 is_current인 버전만 읽고, 한 기능이
-  보내는 질의의 수는 책의 크기와 상관없이 같다. 읽은 결과를 담아 두지 않는다. 다시 적재한 책이
-  다음 요청부터 보여야 하기 때문이다.
+- 읽기는 SELECT만 보내고 행을 잠그지 않는다. 독자용 읽기는 is_current인 버전만 읽고, 관리자용
+  읽기는 요청한 version_no의 버전을 읽는다. 한 기능이 보내는 질의의 수는 책의 크기와 상관없이
+  같다. 읽은 결과를 담아 두지 않는다. 다시 적재한 책이 다음 요청부터 보여야 하기 때문이다.
+- 벡터의 값(scene_embeddings.embedding)은 읽지 않는다. 벡터에 관해 읽는 것은 어느 장면에 어느
+  모델의 행이 있는지뿐이다. 그래서 ORM 객체를 통째로 읽지 않고 필요한 컬럼만 고른다(ADR-053).
 - 데이터베이스가 담을 수 없는 값(32비트를 넘는 번호, U+0000이나 짝이 없는 서로게이트가 든
   문자열)은 질의를 보내기 전에 가려 "없음"으로 돌려준다. 질의의 예외를 잡아 바꾸지 않는다. 실패한
   문장은 그 트랜잭션의 뒤 문장을 모두 실패시키고, 예외를 넓게 잡으면 다른 오류까지 숨기기
@@ -26,8 +29,8 @@ import re
 import struct
 import uuid
 
-from sqlalchemy import and_, bindparam, func, insert, select, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import ARRAY, Text, and_, bindparam, func, insert, null, select, update
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -47,6 +50,15 @@ from app.core.ports import (
     ChapterBody,
     ChapterOutline,
     EmbeddingModelInfo,
+    InspectedBook,
+    InspectedBookEntry,
+    InspectedChapter,
+    InspectedChapterOutline,
+    InspectedEmbeddingModel,
+    InspectedScene,
+    InspectedVersion,
+    InspectedVersionEntry,
+    MentionedTrack,
     SceneToStore,
 )
 
@@ -97,12 +109,31 @@ _CURRENT_VERSION_OF_BOOK = and_(
     BookVersionModel.book_id == BookModel.id, BookVersionModel.is_current.is_(True)
 )
 
+# 책을 처음 적재한 순서. books.created_at의 오름차순이고, 같으면 id의 코드 포인트 순서다(ADR-054).
+# id는 COLLATE "C"로 비교한다. 데이터베이스의 로캘이 문장 부호를 건너뛰고 비교하면 운영과 테스트의
+# 순서가 달라지기 때문이다. 독자용 목록과 관리자용 목록이 이 순서를 함께 쓴다.
+_FIRST_LOADED_ORDER = (BookModel.created_at, BookModel.id.collate("C"))
+
+# 장면이 챕터에 걸쳤다는 조건. 같은 버전의 장면이고, 장면의 시작 문장이 챕터의 마지막 문장보다 뒤가
+# 아니며, 장면의 끝 문장이 챕터의 첫 문장보다 앞이 아니다. 양 끝의 문장도 범위에 든다. 버전 요약의
+# 챕터별 장면 수와 챕터 조회의 장면 목록이 이 조건 하나를 함께 쓴다. 두 곳에 따로 적으면 요약의 수와
+# 조회의 목록 길이가 어긋날 수 있기 때문이다(docs/API.md 4.11절).
+_SCENE_SPANS_CHAPTER = and_(
+    SceneModel.book_version_id == ChapterModel.book_version_id,
+    SceneModel.start_sentence_idx <= ChapterModel.last_sentence_idx,
+    SceneModel.end_sentence_idx >= ChapterModel.first_sentence_idx,
+)
+
+# 임베딩 모델의 이름을 비교하는 방식. 책의 id와 같은 까닭으로 코드 포인트 순서로 비교한다.
+_MODEL_NAME_ORDER = EmbeddingModelModel.name.collate("C")
+
 
 class BooksRepository:
-    """BookStore와 BookReader(app/core/ports.py)를 구조적으로 만족한다.
+    """BookStore, BookReader, BookInspector(app/core/ports.py)를 구조적으로 만족한다.
 
     책이나 버전을 지우고 임베딩 모델을 넣고 빼는 메서드는 두지 않는다. 그 일은 SQL로만 한다
-    (ADR-043, D-58). 장면과 옛 버전을 읽는 기능은 독자용 포트에 없다(ADR-056).
+    (ADR-043, D-58). 장면과 옛 버전을 읽는 기능은 독자용 포트에 없고 관리자용 포트에만 있다
+    (ADR-056).
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -154,10 +185,8 @@ class BooksRepository:
     async def list_books(self) -> list[BookListEntry]:
         """책과 현재 버전의 챕터 수를 처음 적재한 순서로 모두 돌려준다. 질의 하나로 읽는다.
 
-        순서는 books.created_at의 오름차순이고, 같으면 id의 코드 포인트 순서다(ADR-054). id는
-        COLLATE "C"로 비교한다. 데이터베이스의 로캘이 문장 부호를 건너뛰고 비교하면 운영과 테스트의
-        순서가 달라지기 때문이다. updated_at으로 정렬하지 않는다. 다시 적재해도 순서가 그대로여야
-        한다.
+        순서는 처음 적재한 순서(_FIRST_LOADED_ORDER)다. updated_at으로 정렬하지 않는다. 다시
+        적재해도 순서가 그대로여야 한다.
         """
         rows = await self._session.execute(
             select(
@@ -170,7 +199,7 @@ class BooksRepository:
             .join(BookVersionModel, _CURRENT_VERSION_OF_BOOK)
             .outerjoin(ChapterModel, ChapterModel.book_version_id == BookVersionModel.id)
             .group_by(BookModel.id)
-            .order_by(BookModel.created_at, BookModel.id.collate("C"))
+            .order_by(*_FIRST_LOADED_ORDER)
         )
         return [
             BookListEntry(
@@ -237,7 +266,7 @@ class BooksRepository:
         본문은 chapters.content의 paragraphs 그대로이며, 문단이나 문장을 다시 나누거나 세지 않는다
         (ADR-012). 0, 음수, 마지막 번호보다 큰 번호는 그런 챕터가 없으므로 None이다.
         """
-        if not _storable_text(book_id) or not _INTEGER_MIN <= chapter_no <= _INTEGER_MAX:
+        if not _storable_text(book_id) or not _storable_integer(chapter_no):
             return None
         row = (
             await self._session.execute(
@@ -264,6 +293,279 @@ class BooksRepository:
             chapter_no=row.chapter_no,
             title=row.title,
             paragraphs=row.content["paragraphs"],
+        )
+
+    async def inspect_books(self) -> list[InspectedBookEntry]:
+        """책마다 책 정보, 최신 버전의 번호, 버전의 수를 처음 적재한 순서로 질의 하나로 읽는다.
+
+        순서는 독자용 목록과 같다(_FIRST_LOADED_ORDER). 책 정보와 두 시각은 books의 값이다(ADR-047).
+        """
+        rows = await self._session.execute(
+            select(
+                BookModel.id,
+                BookModel.title,
+                BookModel.author,
+                BookModel.language,
+                BookModel.created_at,
+                BookModel.updated_at,
+                func.max(BookVersionModel.version_no)
+                .filter(BookVersionModel.is_current.is_(True))
+                .label("current_version_no"),
+                func.count(BookVersionModel.id).label("version_count"),
+            )
+            .join(BookVersionModel, BookVersionModel.book_id == BookModel.id)
+            .group_by(BookModel.id)
+            .order_by(*_FIRST_LOADED_ORDER)
+        )
+        return [
+            InspectedBookEntry(
+                id=row.id,
+                title=row.title,
+                author=row.author,
+                language=row.language,
+                current_version_no=row.current_version_no,
+                version_count=row.version_count,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+            )
+            for row in rows
+        ]
+
+    async def inspect_book(self, book_id: str) -> InspectedBook | None:
+        """책 한 권의 정보와 버전의 목록을 질의 하나로 읽는다. 없으면 None이다.
+
+        버전은 version_no의 내림차순이다. 책 정보와 두 시각은 books의 값이다(ADR-047).
+        """
+        if not _storable_text(book_id):
+            return None
+        rows = (
+            await self._session.execute(
+                select(
+                    BookModel.id,
+                    BookModel.title,
+                    BookModel.author,
+                    BookModel.language,
+                    BookModel.created_at,
+                    BookModel.updated_at,
+                    BookVersionModel.version_no,
+                    BookVersionModel.is_current,
+                    BookVersionModel.created_at.label("version_created_at"),
+                )
+                .join(BookVersionModel, BookVersionModel.book_id == BookModel.id)
+                .where(BookModel.id == book_id)
+                .order_by(BookVersionModel.version_no.desc())
+            )
+        ).all()
+        if not rows:
+            return None
+        first = rows[0]
+        return InspectedBook(
+            id=first.id,
+            title=first.title,
+            author=first.author,
+            language=first.language,
+            created_at=first.created_at,
+            updated_at=first.updated_at,
+            versions=tuple(
+                InspectedVersionEntry(
+                    version_no=row.version_no,
+                    is_current=row.is_current,
+                    created_at=row.version_created_at,
+                )
+                for row in rows
+            ),
+        )
+
+    async def inspect_version(self, book_id: str, version_no: int) -> InspectedVersion | None:
+        """버전 하나의 요약을 질의 셋으로 읽는다. 없으면 None이다.
+
+        1. 그 버전과 그 버전의 장면 수를 읽는다. 없으면 여기에서 None을 돌려준다.
+        2. 1이 읽은 버전의 id로 챕터와, 챕터마다 걸친 장면의 수(_SCENE_SPANS_CHAPTER)를 읽는다.
+           장면이 걸치지 않은 챕터도 0으로 나오도록 장면을 바깥 조인한다. 본문은 읽지 않는다.
+        3. 1이 읽은 버전의 id로, 그 버전의 장면에 벡터가 있는 모델과 그 장면의 수를 읽는다. 벡터가
+           없는 모델은 나오지 않는다. 벡터의 값은 읽지 않는다(ADR-053).
+
+        챕터 수는 2의 행 수이고, 문장 수는 2의 last_sentence_idx 가운데 가장 큰 값에 1을 더한
+        값이다. 본문을 읽어서 세지 않는다.
+        """
+        if not _storable_text(book_id) or not _storable_integer(version_no):
+            return None
+        version = (
+            await self._session.execute(
+                select(
+                    BookVersionModel.id,
+                    BookVersionModel.book_id,
+                    BookVersionModel.version_no,
+                    BookVersionModel.is_current,
+                    BookVersionModel.created_at,
+                    select(func.count())
+                    .select_from(SceneModel)
+                    .where(SceneModel.book_version_id == BookVersionModel.id)
+                    .scalar_subquery()
+                    .label("scene_count"),
+                ).where(
+                    BookVersionModel.book_id == book_id,
+                    BookVersionModel.version_no == version_no,
+                )
+            )
+        ).one_or_none()
+        if version is None:
+            return None
+        chapters = (
+            await self._session.execute(
+                select(
+                    ChapterModel.chapter_no,
+                    ChapterModel.title,
+                    ChapterModel.first_sentence_idx,
+                    ChapterModel.last_sentence_idx,
+                    func.count(SceneModel.id).label("scene_count"),
+                )
+                .outerjoin(SceneModel, _SCENE_SPANS_CHAPTER)
+                .where(ChapterModel.book_version_id == version.id)
+                .group_by(ChapterModel.book_version_id, ChapterModel.chapter_no)
+                .order_by(ChapterModel.chapter_no)
+            )
+        ).all()
+        models = await self._session.execute(
+            select(
+                EmbeddingModelModel.name,
+                EmbeddingModelModel.dim,
+                func.count().label("scene_count"),
+            )
+            .select_from(SceneEmbeddingModel)
+            .join(SceneModel, SceneModel.id == SceneEmbeddingModel.scene_id)
+            .join(
+                EmbeddingModelModel,
+                EmbeddingModelModel.id == SceneEmbeddingModel.embedding_model_id,
+            )
+            .where(SceneModel.book_version_id == version.id)
+            .group_by(EmbeddingModelModel.id)
+            .order_by(_MODEL_NAME_ORDER)
+        )
+        return InspectedVersion(
+            book_id=version.book_id,
+            version_no=version.version_no,
+            is_current=version.is_current,
+            created_at=version.created_at,
+            chapter_count=len(chapters),
+            sentence_count=max(row.last_sentence_idx for row in chapters) + 1,
+            scene_count=version.scene_count,
+            chapters=tuple(
+                InspectedChapterOutline(
+                    chapter_no=row.chapter_no,
+                    title=row.title,
+                    first_sentence_idx=row.first_sentence_idx,
+                    last_sentence_idx=row.last_sentence_idx,
+                    scene_count=row.scene_count,
+                )
+                for row in chapters
+            ),
+            embedding_models=tuple(
+                InspectedEmbeddingModel(name=row.name, dim=row.dim, scene_count=row.scene_count)
+                for row in models
+            ),
+        )
+
+    async def inspect_chapter(
+        self, book_id: str, version_no: int, chapter_no: int
+    ) -> InspectedChapter | None:
+        """버전의 챕터 하나의 본문과 그 챕터에 걸친 장면을 질의 둘로 읽는다. 없으면 None이다.
+
+        1. 그 버전의 챕터를 본문과 함께 읽는다. 없으면 여기에서 None을 돌려준다.
+        2. 1이 읽은 버전의 id와 챕터 번호로, 그 챕터에 걸친 장면(_SCENE_SPANS_CHAPTER)과 장면마다
+           벡터가 있는 모델의 이름을 읽는다. 장면은 start_sentence_idx의 오름차순이고, 범위는 챕터에
+           맞춰 자르지 않는다(ADR-053). 모델의 이름은 장면마다 이름의 오름차순으로 모으며, 벡터의
+           값은 읽지 않는다. 벡터가 없는 장면도 빠지지 않도록 벡터를 바깥 조인하고, 그때 생기는
+           NULL은 이름의 목록에서 뺀다.
+
+        장면이 걸치지 않은 챕터는 None이 아니라 scenes가 빈 튜플이다.
+        """
+        if (
+            not _storable_text(book_id)
+            or not _storable_integer(version_no)
+            or not _storable_integer(chapter_no)
+        ):
+            return None
+        chapter = (
+            await self._session.execute(
+                select(
+                    BookVersionModel.id.label("version_id"),
+                    BookVersionModel.book_id,
+                    BookVersionModel.version_no,
+                    ChapterModel.chapter_no,
+                    ChapterModel.title,
+                    ChapterModel.first_sentence_idx,
+                    ChapterModel.last_sentence_idx,
+                    ChapterModel.content,
+                )
+                .join(ChapterModel, ChapterModel.book_version_id == BookVersionModel.id)
+                .where(
+                    BookVersionModel.book_id == book_id,
+                    BookVersionModel.version_no == version_no,
+                    ChapterModel.chapter_no == chapter_no,
+                )
+            )
+        ).one_or_none()
+        if chapter is None:
+            return None
+        model_names = func.array_remove(
+            func.array_agg(aggregate_order_by(EmbeddingModelModel.name, _MODEL_NAME_ORDER)),
+            null(),
+            type_=ARRAY(Text),
+        )
+        scenes = await self._session.execute(
+            select(
+                SceneModel.external_id,
+                SceneModel.start_sentence_idx,
+                SceneModel.end_sentence_idx,
+                SceneModel.caption,
+                SceneModel.valence,
+                SceneModel.arousal,
+                SceneModel.tags,
+                SceneModel.gems,
+                SceneModel.mentioned_tracks,
+                model_names.label("model_names"),
+            )
+            .select_from(ChapterModel)
+            .join(SceneModel, _SCENE_SPANS_CHAPTER)
+            .outerjoin(SceneEmbeddingModel, SceneEmbeddingModel.scene_id == SceneModel.id)
+            .outerjoin(
+                EmbeddingModelModel,
+                EmbeddingModelModel.id == SceneEmbeddingModel.embedding_model_id,
+            )
+            .where(
+                ChapterModel.book_version_id == chapter.version_id,
+                ChapterModel.chapter_no == chapter.chapter_no,
+            )
+            .group_by(SceneModel.id)
+            .order_by(SceneModel.start_sentence_idx, SceneModel.external_id.collate("C"))
+        )
+        return InspectedChapter(
+            book_id=chapter.book_id,
+            version_no=chapter.version_no,
+            chapter_no=chapter.chapter_no,
+            title=chapter.title,
+            first_sentence_idx=chapter.first_sentence_idx,
+            last_sentence_idx=chapter.last_sentence_idx,
+            paragraphs=chapter.content["paragraphs"],
+            scenes=tuple(
+                InspectedScene(
+                    external_id=row.external_id,
+                    start_sentence_idx=row.start_sentence_idx,
+                    end_sentence_idx=row.end_sentence_idx,
+                    caption=row.caption,
+                    valence=row.valence,
+                    arousal=row.arousal,
+                    tags=None if row.tags is None else tuple(row.tags),
+                    gems=None if row.gems is None else tuple(row.gems),
+                    mentioned_tracks=tuple(
+                        MentionedTrack(title=track["title"], artist=track.get("artist"))
+                        for track in row.mentioned_tracks
+                    ),
+                    embedding_models=tuple(row.model_names),
+                )
+                for row in scenes
+            ),
         )
 
     async def _upsert_and_lock_book(self, book: BookToStore) -> None:
@@ -358,6 +660,11 @@ class BooksRepository:
 def _storable_text(value: str) -> bool:
     """데이터베이스의 text에 담을 수 있는 문자열인지. 담을 수 없으면 그 값의 행도 있을 수 없다."""
     return _UNSTORABLE_CHARACTER.search(value) is None
+
+
+def _storable_integer(value: int) -> bool:
+    """데이터베이스의 integer(32비트)에 담을 수 있는 번호인지. 담을 수 없으면 그 행도 없다."""
+    return _INTEGER_MIN <= value <= _INTEGER_MAX
 
 
 def _as_real(value: float | None) -> float | None:

@@ -133,10 +133,30 @@ def sentence_idxs(paragraphs: Any) -> list[list[int]]:
     return [[sentence["idx"] for sentence in paragraph["sentences"]] for paragraph in paragraphs]
 
 
+async def reverse_model_ids(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """muq-mulan의 id를 test-random의 id보다 크게 바꾼다. 벡터를 넣기 전에 부른다.
+
+    마이그레이션은 muq-mulan을 먼저 넣으므로 그대로 두면 모델의 id 순서와 이름의 순서가 같다. 그러면
+    모델을 id 순서로 내는 틀린 구현도 초록이 된다. 정상 책은 벡터를 test-random부터 넣으므로, 이것을
+    부른 뒤에는 넣은 순서와 id 순서가 모두 이름의 순서와 반대다.
+    """
+    async with session_factory() as session:
+        await session.execute(text("UPDATE embedding_models SET id = 100 WHERE name = 'muq-mulan'"))
+        await session.commit()
+        names_by_id = (
+            await session.scalars(text("SELECT name FROM embedding_models ORDER BY id"))
+        ).all()
+    assert list(names_by_id) == ["test-random", "muq-mulan"]
+
+
 async def store_old_normal_and_another(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """옛 책(버전 1), 정상 책(버전 2), 다른 책을 이 순서로 따로 커밋해 저장한다."""
+    """옛 책(버전 1), 정상 책(버전 2), 다른 책을 이 순서로 따로 커밋해 저장한다.
+
+    그 전에 모델의 id 순서를 이름의 순서와 반대로 만든다(reverse_model_ids).
+    """
+    await reverse_model_ids(session_factory)
     assert await save_and_commit(session_factory, old_book()) == 1
     assert await save_and_commit(session_factory, normal_book()) == 2
     assert await save_and_commit(session_factory, another_book()) == 1
