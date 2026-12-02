@@ -91,7 +91,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 - 챕터나 장면의 수만큼 질의하지 않습니다. 한 요청이 보내는 질의의 수는 책의 크기와 상관없이 같아야 합니다. 이유는 장편은 챕터가 수십 개, 장면이 수천 개이기 때문입니다.
 - 응답의 시각을 경로마다 따로 다듬지 않고, 공통 층의 타입 하나로 냅니다. 이유는 모든 응답의 시각이 같은 모양이어야 하기 때문입니다(ADR-055).
 - 경로의 번호(`chapter_no`, `version_no`)를 경로마다 따로 검사하지 않고, 공통 층의 타입 하나로 받습니다. 이유는 무엇이 정수인지가 모든 경로에서 같아야 하기 때문입니다(ADR-058).
-- `service`는 SQLAlchemy, `app/adapters/`를 import하지 않고 읽기 포트에만 기댑니다. `app/admin/`의 조회 `service`는 `app/books/`도 import하지 않으며, `app/admin/`에서 `app/books/`를 import하는 곳은 조회 경로가 의존성 함수 `get_books_repository`를 가져오는 한 곳입니다. 이유는 가짜 저장소로 데이터베이스 없이 테스트하기 위해서입니다(ADR-056).
+- `service`는 SQLAlchemy, `app/adapters/`를 import하지 않고 읽기 포트에만 기댑니다. `app/admin/`의 조회 `service`는 `app/books/`도 import하지 않으며, `app/admin/`에서 `app/books/`를 import하는 곳은 적재 경로(`router.py`)와 조회 경로(`books_router.py`)가 `app/books/repository.py`의 저장소와 의존성 함수 `get_books_repository`를 가져오는 것뿐입니다. 이유는 가짜 저장소로 데이터베이스 없이 테스트하기 위해서입니다(ADR-056).
 - 새 경로를 관문 없이 열지 않고, 공개 경로의 목록(Epic 1의 S1.5)에 더하지 않습니다. 관리자용 경로에는 `require_admin`을, 독자용 경로에는 `require_user`를 겁니다. 이유는 책의 본문이 허용된 사람에게만 보여야 하고, 장면과 옛 버전은 관리자만 봐야 하기 때문입니다([API.md 2.2절](../../API.md#22-로그인-상태)).
 - 응답의 필드를 계약에 없는 이름으로 더하거나, 값이 없는 필드를 빼지 않습니다. `null`이 될 수 있는 필드(`author`, `last_position`, 평가 라벨 네 필드, `mentioned_tracks`의 `artist`)는 `null`로 담고, 빈 목록은 빈 목록으로 담습니다. 이유는 프론트엔드가 OpenAPI 문서에서 타입을 만들고, 목이 계약의 예시를 그대로 옮긴 것이기 때문입니다([DEVELOPMENT.md 6.4절](../../DEVELOPMENT.md#64-프론트엔드와의-협업)).
 - 책의 본문과 캡션을 로그에 남기지 않습니다. 이유는 로그가 책의 본문으로 채워지면 안 되기 때문입니다.

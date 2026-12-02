@@ -26,7 +26,9 @@
 - 데이터베이스에 쓰지 않는다. 읽기만 한다.
 - 설정은 요청을 받았을 때 관문이 읽는다. 모듈의 import와 create_app()은 설정을 읽지 않는다
   (tests/test_main.py).
-- 책의 본문과 책 ID를 로그에 남기지 않는다.
+- 책의 본문을 로그에 남기지 않는다(E4 "못 박을 것"). 책 ID는 가릴 대상이 아니다. uvicorn의 접근
+  로그가 요청의 경로를 남기므로(쿼리만 뗀다, app/core/log_config.py) 경로의 책 ID와 번호는 거기에
+  남는다.
 """
 
 from typing import Annotated

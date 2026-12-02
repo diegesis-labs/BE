@@ -156,10 +156,10 @@ A5의 장면은 다음과 같아야 한다. 평가 라벨은 `valence`, `arousal
 | 장면 | 문장 범위 | 평가 라벨 | `mentioned_tracks` |
 | --- | --- | --- | --- |
 | `scene_0001` | 1~11 | 넷 모두 `null` | `Gymnopédies: No. 1`(`Erik Satie`) |
-| `scene_0002` | 12~19 | 넷 모두 값이 있음 | `[]` |
+| `scene_0002` | 12~19 | `valence` `-0.6`, `arousal` `-0.35`, `tags` `["sad", "quiet"]`, `gems` `["sadness", "nostalgia"]` | `[]` |
 | `scene_0003` | 20~31 | 넷 모두 `null` | `[]` |
 | `scene_0004` | 32~41 | 넷 모두 `null` | `Clair de lune`(`Claude Debussy`), `Arirang`(`artist`가 `null`) |
-| `scene_0005` | 42~51 | 넷 모두 값이 있음 | `[]` |
+| `scene_0005` | 42~51 | `valence` `0.5`, `arousal` `0.4`, `tags` `["warm", "hopeful"]`, `gems` `["tenderness", "joyful_activation"]` | `[]` |
 | `scene_0006` | 52~65 | 넷 모두 `null` | `[]` |
 | `scene_0007` | 66~68 | 넷 모두 `null` | `Gymnopédies: No. 1`(`Erik Satie`) |
 
