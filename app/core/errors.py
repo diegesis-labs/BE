@@ -77,6 +77,14 @@ NOT_AUTHENTICATED = ErrorKind(
     "로그인이 필요합니다.",
     when="로그인하지 않았거나 로그인 상태가 만료됐을 때",
 )
+# 주소가 가리키는 대상(책, 버전, 챕터 등)이 없을 때 기능 코드가 내는 404(ADR-054). 없는 경로의 404도
+# 이 값을 쓴다. 프론트엔드가 두 404를 같은 모양으로 받아야 하기 때문이다.
+NOT_FOUND = ErrorKind(
+    404,
+    "NOT_FOUND",
+    "요청한 대상을 찾을 수 없습니다.",
+    when="요청한 대상이 없을 때",
+)
 
 # docs/API.md 2.3절의 표에서 상태만으로 code가 하나로 정해지는 HTTP 예외의 code와 message.
 # 403은 NOT_ALLOWED, ADMIN_ONLY, ORIGIN_MISMATCH 여럿이라서 상태만으로 고를 수 없다. 그 오류를 내는
@@ -85,7 +93,7 @@ NOT_AUTHENTICATED = ErrorKind(
 _HTTP_ERRORS: dict[int, tuple[str, str]] = {
     400: ("VALIDATION_ERROR", _VALIDATION_ERROR_MESSAGE),
     401: (NOT_AUTHENTICATED.code, NOT_AUTHENTICATED.message),
-    404: ("NOT_FOUND", "요청한 대상을 찾을 수 없습니다."),
+    404: (NOT_FOUND.code, NOT_FOUND.message),
     405: ("METHOD_NOT_ALLOWED", "이 경로에서는 쓸 수 없는 메서드입니다."),
     500: (INTERNAL_ERROR.code, INTERNAL_ERROR.message),
 }
@@ -230,10 +238,14 @@ def _openapi_with_error_format(
 def _replace_fastapi_validation_responses(document: dict[str, Any]) -> None:
     """FastAPI가 실은 검증 실패의 422를 공통 에러 형식의 400으로 바꾼다.
 
+    검증이 실패할 수 없는 경로(_validation_cannot_fail)에서는 422를 400으로 바꾸지 않고 지우기만
+    한다(ADR-057). 경로가 responses에 직접 실은 400은 어느 경우에도 건드리지 않는다.
+
     두 가지를 따로 정한다. 422를 하나라도 지웠으면 그것이 가리키던 FastAPI의 스키마를 지운다. 공통
     형식의 400을 가리키는 경로(바꾼 경로나 400을 직접 실은 경로)가 하나라도 있으면 그 스키마를
-    components에 넣는다. 경로가 400에 다른 모델을 실었으면 공통 형식의 400은 그 경로에 들어가지
-    않으므로, 둘 가운데 하나만 일어날 수 있다. 지우는 422는 FastAPI의 스키마를 가리키는 것뿐이다.
+    components에 넣는다. 경로가 400에 다른 모델을 실었거나 검증이 실패할 수 없는 경로뿐이면 공통
+    형식의 400은 들어가지 않으므로, 둘 가운데 하나만 일어날 수 있다. 지우는 422는 FastAPI의 스키마를
+    가리키는 것뿐이다.
     """
     removed_422 = False
     refers_to_error_format = False
@@ -242,7 +254,8 @@ def _replace_fastapi_validation_responses(document: dict[str, Any]) -> None:
             responses = operation.get("responses", {})
             if _refers_to(responses.get("422"), _FASTAPI_VALIDATION_SCHEMAS[0]):
                 del responses["422"]
-                responses.setdefault("400", validation_error_openapi_response())
+                if not _validation_cannot_fail(operation):
+                    responses.setdefault("400", validation_error_openapi_response())
                 removed_422 = True
             if _refers_to(responses.get("400"), _VALIDATION_ERROR_SCHEMA):
                 refers_to_error_format = True
@@ -253,6 +266,33 @@ def _replace_fastapi_validation_responses(document: dict[str, Any]) -> None:
                 schemas.pop(name, None)
         if refers_to_error_format:
             schemas.update(_OPENAPI_SCHEMAS)
+
+
+def _validation_cannot_fail(operation: Mapping[str, Any]) -> bool:
+    """문서의 operation 하나가 요청 검증에 실패할 수 없는지(ADR-057).
+
+    요청 본문이 없고 매개변수가 모두 제약 없는 문자열 경로 매개변수이면, 어떤 요청이든 검증을
+    통과한다. 경로의 이름이 아니라 문서에 실린 매개변수의 모양으로 판단하므로, 그 경로에 다른
+    매개변수나 본문이 더해지면 저절로 거짓이 된다. 문서에 싣지 않는 매개변수(include_in_schema가
+    거짓인 것)는 보지 못한다.
+    """
+    if "requestBody" in operation:
+        return False
+    parameters: list[Mapping[str, Any]] = operation.get("parameters", [])
+    return all(_is_unconstrained_string_path(parameter) for parameter in parameters)
+
+
+# 값을 제한하지 않는 스키마의 키. 이 밖의 키(길이, 패턴, enum, format, $ref, anyOf 등)가 하나라도
+# 있으면 제약이 있는 것으로 본다. 모르는 키를 제약으로 보아야, 실패할 수 있는 경로의 400을 빼지
+# 않는다.
+_UNCONSTRAINED_STRING_KEYS = frozenset({"type", "title", "description", "examples"})
+
+
+def _is_unconstrained_string_path(parameter: Mapping[str, Any]) -> bool:
+    if parameter.get("in") != "path" or not isinstance(parameter.get("schema"), dict):
+        return False
+    schema = cast(dict[str, Any], parameter["schema"])
+    return schema.get("type") == "string" and set(schema) <= _UNCONSTRAINED_STRING_KEYS
 
 
 def _refers_to(response: object, schema_name: str) -> bool:
