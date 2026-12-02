@@ -7,7 +7,8 @@
       "name": "core-prep",
       "status": "completed",
       "started_at": "2026-12-02T16:33:20+0900",
-      "summary": "app/core/errors.py에 NOT_FOUND(404, 상태별 표의 404가 그 code와 message를 가져다 씀)를 더하고, FastAPI의 422를 지울 때 요청 본문이 없고 매개변수가 모두 제약 없는 문자열 경로 매개변수인 operation에는 400을 싣지 않게 했으며(문서의 parameters와 requestBody로 판단, ADR-057), app/core/schemas.py에 응답 시각 필드 타입 UtcDateTime(시간대 없는 값 거부, JSON으로 낼 때 UTC 초 단위로 버려 Z), 경로 매개변수 타입 PathInt(chapter_no: PathInt처럼 쓰며 ASCII 숫자와 맨 앞 - 하나만 받고 범위는 보지 않음), 챕터 본문 형식 Paragraph(paragraph_idx, sentences)와 Sentence(idx, text)를 두었다"
+      "summary": "app/core/errors.py에 NOT_FOUND(404, 상태별 표의 404가 그 code와 message를 가져다 씀)를 더하고, FastAPI의 422를 지울 때 요청 본문이 없고 매개변수가 모두 제약 없는 문자열 경로 매개변수인 operation에는 400을 싣지 않게 했으며(문서의 parameters와 requestBody로 판단, ADR-057), app/core/schemas.py에 응답 시각 필드 타입 UtcDateTime(시간대 없는 값 거부, JSON으로 낼 때 UTC 초 단위로 버려 Z), 경로 매개변수 타입 PathInt(chapter_no: PathInt처럼 쓰며 ASCII 숫자와 맨 앞 - 하나만 받고 범위는 보지 않음), 챕터 본문 형식 Paragraph(paragraph_idx, sentences)와 Sentence(idx, text)를 두었다",
+      "completed_at": "2026-12-02T16:44:22+0900"
     },
     {
       "step": 1,
