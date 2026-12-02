@@ -483,6 +483,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **설명**
     - 책은 처음 적재한 순서대로 나옵니다. 같은 책을 다시 적재해도 순서는 바뀌지 않습니다. 목록을 나누어 받는 방법(페이지네이션)은 없으며, 적재된 책이 없으면 `books`는 빈 목록입니다.
     - `chapter_count`는 최신 버전의 챕터 수입니다.
+    - `author`는 묶음에 저자를 적지 않았으면 `null`입니다([AI_CONTRACT.md 4.1절](AI_CONTRACT.md#41-manifestjson)).
     - 이렇게 정한 이유는 [ADR-054](ADR.md#adr-054-책-조회-api의-세부)에 있습니다.
   - **동작 순서**
 
@@ -526,6 +527,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **Response Body** (`404 Not Found`): `book_id`의 책이 없으면 2.3절의 `NOT_FOUND`를 응답합니다.
   - **설명**
     - 응답은 언제나 최신 버전의 내용입니다. `version_no`는 그 버전의 번호이며, 같은 책이 다시 적재되면 커집니다. 프론트엔드는 챕터 본문(4.6절) 응답의 `version_no`가 이 값과 다르면 책이 다시 적재된 것으로 보고 책 정보를 다시 받습니다.
+    - `author`는 묶음에 저자를 적지 않았으면 `null`입니다([AI_CONTRACT.md 4.1절](AI_CONTRACT.md#41-manifestjson)).
     - `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 처음 읽는 책이라면 `null`입니다. 읽은 위치는 위치 알림(4.7절)이 저장하므로, 위치 알림이 구현되기 전에는 언제나 `null`입니다.
     - `book_id`의 형식은 따로 검사하지 않습니다. 책 ID의 형식에 맞지 않는 값도 그런 책이 없는 것이므로 `404`입니다.
     - 이렇게 정한 이유는 [ADR-054](ADR.md#adr-054-책-조회-api의-세부)에 있습니다.
@@ -969,6 +971,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 - 관리자만 호출할 수 있습니다. 관문을 통과하지 못하면 2.2절의 `401`이나 `403`을 응답합니다.
 - `book_id`의 책, `version_no`의 버전, `chapter_no`의 챕터가 없으면 `404 NOT_FOUND`를 응답합니다. `version_no`나 `chapter_no`가 정수가 아니면 `400 VALIDATION_ERROR`를 응답합니다. 규칙은 4.5절, 4.6절과 같습니다.
 - 책의 제목, 저자, 언어는 버전마다 따로 저장하지 않고 마지막으로 적재한 값으로 덮어씁니다([ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)). 그래서 옛 버전을 조회해도 책 정보는 최신 값입니다.
+- 책의 `author`는 묶음에 저자를 적지 않았으면 `null`입니다([AI_CONTRACT.md 4.1절](AI_CONTRACT.md#41-manifestjson)).
 - 적재 응답의 `ignored_fields`와 `normalized_embeddings`, 묶음을 올린 사람, `manifest.json`의 `created_at`은 저장하지 않으므로 이 경로들로 볼 수 없습니다. 벡터는 정규화한 뒤의 값으로 저장하며, 값 자체는 응답에 담지 않습니다.
 
 - **`GET /api/admin/books`**: 적재된 책의 목록을 조회합니다.
@@ -1120,7 +1123,10 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
           "arousal": null,
           "tags": null,
           "gems": null,
-          "mentioned_tracks": [{ "title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles" }],
+          "mentioned_tracks": [
+            { "title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles" },
+            { "title": "Michelle", "artist": null }
+          ],
           "embedding_models": ["muq-mulan"]
         }
       ]
@@ -1131,7 +1137,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - `paragraphs`의 모양은 4.6절과 같습니다.
     - `scenes`에는 이 챕터의 문장 범위(`first_sentence_idx`부터 `last_sentence_idx`까지)와 한 문장이라도 겹치는 장면이 모두 담기며, 시작 문장의 순서대로 나옵니다. 장면의 `start_sentence_idx`와 `end_sentence_idx`는 챕터의 범위에 맞춰 자르지 않고 저장된 값 그대로입니다. 그래서 챕터의 경계를 넘는 장면은 두 챕터의 응답에 모두 나오고, 범위가 챕터의 범위 밖으로 나가 있습니다.
     - 장면은 모든 문장을 덮지 않아도 됩니다. 어느 장면에도 속하지 않는 문장은 따로 표시하지 않으며, 장면의 범위로 알 수 있습니다.
-    - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절).
+    - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절). `mentioned_tracks`의 `artist`도 묶음에 적지 않았거나 `null`로 적었으면 `null`입니다.
     - 장면의 `embedding_models`는 그 장면의 벡터가 저장된 임베딩 모델의 이름입니다.
   - **동작 순서**: 네 경로의 순서는 같으며, 조회하는 대상만 다릅니다.
 
