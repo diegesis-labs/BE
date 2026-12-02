@@ -163,3 +163,4 @@ scripts/check.sh
 - 운영의 백엔드를 부르거나 `gcloud`, `neon`으로 운영을 바꾸지 마라. 이유: 운영 확인(TC-4.5.14)은 PR을 합친 뒤에 사람이 한다.
 - `scripts/hooks/tdd-guard.sh`를 고치지 마라. `app/admin/books_schemas.py`의 예외는 이미 들어 있다. 가드가 다른 파일을 막으면 테스트를 먼저 쓴다.
 - 기존 테스트를 깨뜨리지 마라
+- `phases/4-books-reader/MANUAL.md`의 항목을 체크하지 마라. 이유: 그 항목은 사람이 직접 본 것만 체크한다.

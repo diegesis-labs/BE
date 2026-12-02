@@ -207,3 +207,4 @@ scripts/check.sh
 - 포트에 위에 적지 않은 메서드나 필드를 더하지 마라. 필요하다고 판단되면 더하지 말고 `blocked`로 적고 멈춘다. 이유: 뒤의 step 파일이 이 이름과 모양을 그대로 쓴다.
 - `app/admin/router.py`, `service.py`, `schemas.py`, `validation.py`를 고치지 마라. 이유: 묶음 적재의 파일이다(ADR-056).
 - 기존 테스트를 깨뜨리지 마라
+- `phases/4-books-reader/MANUAL.md`의 항목을 체크하지 마라. 이유: 그 항목은 사람이 직접 본 것만 체크한다.

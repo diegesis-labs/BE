@@ -115,3 +115,4 @@ scripts/check.sh
 - 읽은 결과를 메모리에 담아 두지 마라.
 - service, 경로, 응답 형식을 만들거나 고치지 마라. 이유: 이 step은 repository 층만 다룬다.
 - 기존 테스트를 깨뜨리지 마라
+- `phases/4-books-reader/MANUAL.md`의 항목을 체크하지 마라. 이유: 그 항목은 사람이 직접 본 것만 체크한다.

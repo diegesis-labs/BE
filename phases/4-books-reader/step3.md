@@ -148,3 +148,4 @@ scripts/check.sh
 - 관리자용 경로(`/api/admin/books`)를 만들지 마라. 이유: 뒤의 step의 일이며, `app/admin/`에 둔다(ADR-056).
 - 응답에 캐시 헤더(`Cache-Control`, `ETag`)를 더하지 마라. 이유: 계약에 없다.
 - 기존 테스트를 깨뜨리지 마라
+- `phases/4-books-reader/MANUAL.md`의 항목을 체크하지 마라. 이유: 그 항목은 사람이 직접 본 것만 체크한다.

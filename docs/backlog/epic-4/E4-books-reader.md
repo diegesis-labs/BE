@@ -42,8 +42,9 @@ description: 로그인한 사용자가 책 목록, 책 정보, 챕터 본문을 
 
 harness phase 안에서 확인하는 것은 다음과 같습니다.
 
-- `phases/4-books-reader/`의 모든 step이 완료되고, 리뷰와 처분이 닫힙니다. 이 phase에는 MANUAL 점검표가 없습니다. 사람이 확인할 것은 이 Epic의 코드가 배포된 뒤에만 볼 수 있기 때문입니다.
+- `phases/4-books-reader/`의 모든 step이 완료되고, 리뷰와 처분이 닫힙니다.
 - [testcase.md](testcase.md)의 `unit`과 `integration` 케이스가 `scripts/check.sh`에서 모두 통과합니다.
+- 사람이 phase의 MANUAL 점검표(TC-4.3.10, TC-4.5.15)를 모두 체크합니다. 이 Epic의 worktree에서 띄운 서버에 예시 책을 올리고, Postman으로 일곱 경로에 정상 요청과 예외 요청을 보내는 점검입니다.
 
 PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니다.
 
