@@ -29,7 +29,10 @@
     {
       "step": 3,
       "name": "reader-router",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-02T17:19:14+0900",
+      "summary": "app/books/router.py에 독자용 세 경로 GET /api/books(list_books), GET /api/books/{book_id}(get_book, @raises(NOT_FOUND)), GET /api/books/{book_id}/chapters/{chapter_no}(get_chapter, chapter_no: PathInt, @raises(NOT_FOUND))를 두었다 — router = APIRouter(prefix=\"/api/books\", dependencies=[Depends(require_user)])로 관문이 저장소와 번호 검사보다 먼저이고, service는 의존성 함수 get_book_read_service(reader: Annotated[BooksRepository, Depends(get_books_repository)]) -> BookReadService로 만들며, book_id는 제약 없는 str(문서에 400 없음), last_position은 언제나 None, paragraphs는 Paragraph.model_validate로 담는다. 응답 형식은 app/books/schemas.py의 BookListItem, BookListResponse, ChapterItem, LastPosition, BookResponse, ChapterResponse(author: str | None, last_position: LastPosition | None, 기본값 없음, paragraphs: list[Paragraph])이고, app/main.py가 books_router를 등록한다. tests/support/openapi.py의 mismatches가 type null을 대조하게 했다. 통합 테스트의 도우미는 tests/books/test_router_integration.py의 add_login(url, email=READER, *, role=\"user\") -> str(allowed_emails·users·login_sessions를 SQL로 넣고 쿠키 값을 돌려줌), store_book(url, book: BookToStore) -> int(앱과 다른 엔진에서 save_and_commit으로 저장하고 커밋), execute(url, statement, **params)다",
+      "completed_at": "2026-12-02T17:30:48+0900"
     },
     {
       "step": 4,
