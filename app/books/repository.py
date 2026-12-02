@@ -104,6 +104,9 @@ _INTEGER_MAX = 2**31 - 1
 # 나타낼 수 없다(docs/GLOSSARY.md). 묶음의 검증(app/admin/validation.py)이 거부하는 글자와 같다.
 _UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
+# 32비트 실수를 십진 표기로 적었다가 다시 읽어도 언제나 같은 값이 되는 유효 숫자의 자릿수.
+_REAL_ROUND_TRIP_DIGITS = 9
+
 # 현재 버전(is_current)과 그 책을 잇는 조건. 독자용 읽기는 이 버전만 읽는다(ADR-013).
 _CURRENT_VERSION_OF_BOOK = and_(
     BookVersionModel.book_id == BookModel.id, BookVersionModel.is_current.is_(True)
@@ -554,8 +557,8 @@ class BooksRepository:
                     start_sentence_idx=row.start_sentence_idx,
                     end_sentence_idx=row.end_sentence_idx,
                     caption=row.caption,
-                    valence=row.valence,
-                    arousal=row.arousal,
+                    valence=_from_real(row.valence),
+                    arousal=_from_real(row.arousal),
                     tags=None if row.tags is None else tuple(row.tags),
                     gems=None if row.gems is None else tuple(row.gems),
                     mentioned_tracks=tuple(
@@ -678,6 +681,24 @@ def _as_real(value: float | None) -> float | None:
         return None
     (rounded,) = struct.unpack("f", struct.pack("f", value))
     return rounded
+
+
+def _from_real(value: float | None) -> float | None:
+    """REAL(32비트 실수) 컬럼에서 읽은 값을, 같은 32비트 실수가 되는 가장 짧은 십진 표기의 값으로.
+
+    _as_real의 짝이다. asyncpg는 REAL을 64비트 실수로 넓혀 돌려주므로, 묶음에 -0.6으로 적은 값이
+    -0.6000000238418579가 된다. 유효 숫자를 한 자리씩 늘려 같은 32비트 실수로 돌아오는 첫 표기를
+    고르므로, 32비트 실수가 담는 자릿수 안에서 적은 값은 적은 그대로 나온다(docs/API.md 4.11절).
+    None은 그대로다.
+    """
+    if value is None:
+        return None
+    stored = struct.pack("f", value)
+    for digits in range(1, _REAL_ROUND_TRIP_DIGITS):
+        candidate = float(f"{value:.{digits}g}")
+        if struct.pack("f", candidate) == stored:
+            return candidate
+    return float(f"{value:.{_REAL_ROUND_TRIP_DIGITS}g}")
 
 
 def get_books_repository(session: DbSession) -> BooksRepository:
