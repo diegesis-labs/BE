@@ -168,6 +168,10 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 | [`POST /api/admin/bundles`](#49-관리자-산출물-묶음-적재) | 산출물 묶음을 올립니다. | 관리자 |
 | [`GET /api/admin/exports/recommendations`](#410-관리자-평가-자료-내보내기) | 선곡 기록을 CSV로 내려받습니다. | 관리자 |
 | [`GET /api/admin/exports/playback-events`](#410-관리자-평가-자료-내보내기) | 반응 기록을 CSV로 내려받습니다. | 관리자 |
+| [`GET /api/admin/books`](#411-관리자-적재된-책-조회) | 적재된 책의 목록을 조회합니다. | 관리자 |
+| [`GET /api/admin/books/{book_id}`](#411-관리자-적재된-책-조회) | 책 한 권의 정보와 버전 목록을 조회합니다. | 관리자 |
+| [`GET /api/admin/books/{book_id}/versions/{version_no}`](#411-관리자-적재된-책-조회) | 버전 하나에 저장된 챕터 목록과 개수를 조회합니다. | 관리자 |
+| [`GET /api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}`](#411-관리자-적재된-책-조회) | 버전 하나의 챕터 본문과 그 챕터에 걸친 장면을 조회합니다. | 관리자 |
 
 권한이 "관리자"인 경로는 프론트엔드의 관리자 화면이 호출합니다. 관리자 화면도 다른 화면과 같은 쿠키로 로그인 상태를 보내며, 백엔드는 허용 목록에서 역할이 `admin`인 사람의 요청만 처리합니다. 허용 목록을 조회하거나 바꾸는 API는 없습니다([ADR-024](ADR.md#adr-024-허용-목록의-관리와-확인)).
 
@@ -476,6 +480,24 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     }
     ```
 
+  - **설명**
+    - 책은 처음 적재한 순서대로 나옵니다. 같은 책을 다시 적재해도 순서는 바뀌지 않습니다. 목록을 나누어 받는 방법(페이지네이션)은 없으며, 적재된 책이 없으면 `books`는 빈 목록입니다.
+    - `chapter_count`는 최신 버전의 챕터 수입니다.
+    - 이렇게 정한 이유는 [ADR-054](ADR.md#adr-054-책-조회-api의-세부)에 있습니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      FE->>BE: GET /api/books (Cookie: diegesis_session)
+      Note over BE,DB: 2.2절의 관문을 거칩니다. 통과하지 못하면 401이나 403을 응답합니다.
+      BE->>DB: 책과 최신 버전의 챕터 수를 처음 적재한 순서로 조회
+      BE-->>FE: 200 (books)
+    ```
+
 - **`GET /api/books/{book_id}`**: 책 한 권의 정보와 챕터 목록을 조회합니다.
   - **Request Header**
 
@@ -492,6 +514,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       "title": "견본 소설",
       "author": "견본 작가",
       "language": "ko",
+      "version_no": 2,
       "chapters": [
         { "chapter_no": 1, "title": "제1장", "first_sentence_idx": 0, "last_sentence_idx": 511 },
         { "chapter_no": 2, "title": "제2장", "first_sentence_idx": 512, "last_sentence_idx": 1040 }
@@ -500,7 +523,29 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     }
     ```
 
-  - **설명**: `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 처음 읽는 책이라면 `null`입니다.
+  - **Response Body** (`404 Not Found`): `book_id`의 책이 없으면 2.3절의 `NOT_FOUND`를 응답합니다.
+  - **설명**
+    - 응답은 언제나 최신 버전의 내용입니다. `version_no`는 그 버전의 번호이며, 같은 책이 다시 적재되면 커집니다. 프론트엔드는 챕터 본문(4.6절) 응답의 `version_no`가 이 값과 다르면 책이 다시 적재된 것으로 보고 책 정보를 다시 받습니다.
+    - `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 처음 읽는 책이라면 `null`입니다. 읽은 위치는 위치 알림(4.7절)이 저장하므로, 위치 알림이 구현되기 전에는 언제나 `null`입니다.
+    - `book_id`의 형식은 따로 검사하지 않습니다. 책 ID의 형식에 맞지 않는 값도 그런 책이 없는 것이므로 `404`입니다.
+    - 이렇게 정한 이유는 [ADR-054](ADR.md#adr-054-책-조회-api의-세부)에 있습니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      FE->>BE: GET /api/books/{book_id} (Cookie: diegesis_session)
+      Note over BE,DB: 2.2절의 관문을 거칩니다. 통과하지 못하면 401이나 403을 응답합니다.
+      BE->>DB: 책과 최신 버전, 그 버전의 챕터 목록을 조회
+      alt 책이 없음
+        BE-->>FE: 404 NOT_FOUND
+      else 책이 있음
+        BE-->>FE: 200 (책 정보, version_no, chapters, last_position)
+      end
+    ```
 
 ### 4.6 챕터 본문
 
@@ -517,6 +562,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ```json
     {
       "book_id": "sample-novel",
+      "version_no": 2,
       "chapter_no": 1,
       "title": "제1장",
       "paragraphs": [
@@ -537,10 +583,34 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     }
     ```
 
+  - **Response Body** (`404 Not Found`): `book_id`의 책이 없거나, 그 책의 최신 버전에 `chapter_no`의 챕터가 없으면 2.3절의 `NOT_FOUND`를 응답합니다. `chapter_no`가 `0` 이하이거나 마지막 챕터의 번호보다 큰 경우가 여기에 해당합니다.
+  - **Response Body** (`400 Bad Request`): `chapter_no`가 정수가 아니면 2.3절의 `VALIDATION_ERROR`를 응답합니다.
   - **설명**
+    - 응답은 언제나 최신 버전의 본문이며, `version_no`는 그 버전의 번호입니다(4.5절).
     - 본문은 문단의 목록이고, 각 문단은 문장의 목록입니다. 문단의 `paragraph_idx`는 챕터 안에서 0부터 세고, 문장마다 붙은 `idx`는 문장 인덱스입니다.
     - 프론트엔드는 이 구조를 바탕으로 직접 페이지를 나누며, 한 페이지에 보이는 첫 문장과 마지막 문장의 `idx`를 기억해 두었다가 4.7절의 위치 알림 요청에 씁니다.
     - 장면의 경계는 이 응답에 들어 있지 않습니다. 어느 장면의 곡을 틀지는 백엔드가 판단하기 때문입니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      FE->>BE: GET /api/books/{book_id}/chapters/{chapter_no} (Cookie: diegesis_session)
+      Note over BE,DB: 2.2절의 관문을 거칩니다. 통과하지 못하면 401이나 403을 응답합니다.
+      alt chapter_no가 정수가 아님
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 정수임
+        BE->>DB: 책의 최신 버전에서 그 번호의 챕터를 조회
+        alt 책이나 챕터가 없음
+          BE-->>FE: 404 NOT_FOUND
+        else 있음
+          BE-->>FE: 200 (book_id, version_no, chapter_no, title, paragraphs)
+        end
+      end
+    ```
 
 ### 4.7 위치 알림
 
@@ -761,7 +831,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - 규격에 없는 필드는 오류가 아닙니다. 백엔드는 그 필드를 무시하고 적재한 뒤, 성공 응답의 `ignored_fields`로 알립니다. 관리자 화면은 이 목록을 보여 주어, 필드 이름을 잘못 적은 것을 알아챌 수 있게 합니다.
     - 벡터의 길이가 1이 아니어도 오류가 아닙니다. 백엔드는 그 벡터를 정규화해서 저장하고, 성공 응답의 `normalized_embeddings`로 알립니다. 다만 값에 NaN이나 무한대가 있는 벡터와 길이가 0인 벡터는 `BUNDLE_INVALID`로 거부합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)).
     - 같은 책을 다시 올리면 기존 내용을 지우지 않고 새 버전으로 쌓으며, 독자에게는 가장 최신 버전만 보입니다([ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)).
-    - 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재의 결과를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)).
+    - 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재 작업의 상태를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)). `ignored_fields`와 `normalized_embeddings`는 저장하지 않으므로 이 응답에서만 볼 수 있습니다. 적재된 내용이 어떻게 저장됐는지는 4.11절의 경로로 확인합니다.
     - 묶음의 규격과 검증 항목은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다. 응답과 오류를 이렇게 정한 이유는 [ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)에 있습니다.
 
   - **동작 순서**: 백엔드 안의 참여자는 [ARCHITECTURE.md 8절](ARCHITECTURE.md#8-코드-구조)의 층입니다. 검증에서 `422`로 끝나는 경우에는 데이터베이스에 아무것도 쓰지 않습니다.
@@ -888,6 +958,210 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ```csv
     event_id,created_at,recommendation_id,user_email,type,position_ms
     9a8b7c6d-...,2026-12-01T12:01:52Z,c41e7a90-...,reader@example.com,disliked,42000
+    ```
+
+### 4.11 관리자: 적재된 책 조회
+
+관리자가 올린 책 묶음이 데이터베이스에 어떻게 저장됐는지를 확인하는 경로입니다. 네 경로 모두 저장된 값을 그대로 보여 주며, 독자에게는 보이지 않는 옛 버전과 장면까지 볼 수 있습니다. 이렇게 정한 이유는 [ADR-053](ADR.md#adr-053-관리자가-적재된-책을-조회하는-api)에 있습니다.
+
+네 경로에 함께 적용되는 규칙은 다음과 같습니다.
+
+- 관리자만 호출할 수 있습니다. 관문을 통과하지 못하면 2.2절의 `401`이나 `403`을 응답합니다.
+- `book_id`의 책, `version_no`의 버전, `chapter_no`의 챕터가 없으면 `404 NOT_FOUND`를 응답합니다. `version_no`나 `chapter_no`가 정수가 아니면 `400 VALIDATION_ERROR`를 응답합니다. 규칙은 4.5절, 4.6절과 같습니다.
+- 책의 제목, 저자, 언어는 버전마다 따로 저장하지 않고 마지막으로 적재한 값으로 덮어씁니다([ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)). 그래서 옛 버전을 조회해도 책 정보는 최신 값입니다.
+- 적재 응답의 `ignored_fields`와 `normalized_embeddings`, 묶음을 올린 사람, `manifest.json`의 `created_at`은 저장하지 않으므로 이 경로들로 볼 수 없습니다. 벡터는 정규화한 뒤의 값으로 저장하며, 값 자체는 응답에 담지 않습니다.
+
+- **`GET /api/admin/books`**: 적재된 책의 목록을 조회합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Body** (`200 OK`)
+
+    ```json
+    {
+      "books": [
+        {
+          "id": "sample-novel",
+          "title": "견본 소설",
+          "author": "견본 작가",
+          "language": "ko",
+          "current_version_no": 2,
+          "version_count": 2,
+          "created_at": "2026-11-30T02:14:07Z",
+          "updated_at": "2026-12-01T05:12:33Z"
+        }
+      ]
+    }
+    ```
+
+  - **설명**
+    - 책은 4.5절의 책 목록과 같은 순서, 곧 처음 적재한 순서로 나옵니다.
+    - `current_version_no`는 독자에게 보이는 최신 버전의 번호이고, `version_count`는 저장된 버전의 수입니다.
+    - `created_at`은 이 책을 처음 적재한 시각이고, `updated_at`은 마지막으로 적재한 시각입니다.
+
+- **`GET /api/admin/books/{book_id}`**: 책 한 권의 정보와 버전 목록을 조회합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Body** (`200 OK`)
+
+    ```json
+    {
+      "id": "sample-novel",
+      "title": "견본 소설",
+      "author": "견본 작가",
+      "language": "ko",
+      "created_at": "2026-11-30T02:14:07Z",
+      "updated_at": "2026-12-01T05:12:33Z",
+      "versions": [
+        { "version_no": 2, "is_current": true, "created_at": "2026-12-01T05:12:33Z" },
+        { "version_no": 1, "is_current": false, "created_at": "2026-11-30T02:14:07Z" }
+      ]
+    }
+    ```
+
+  - **설명**: `versions`는 번호가 큰 버전부터 나옵니다. `is_current`가 `true`인 버전이 독자에게 보이는 버전이며, 한 책에 하나뿐입니다. `created_at`은 그 버전을 적재한 시각입니다.
+
+- **`GET /api/admin/books/{book_id}/versions/{version_no}`**: 버전 하나에 저장된 챕터 목록과 개수를 조회합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Body** (`200 OK`)
+
+    ```json
+    {
+      "book_id": "sample-novel",
+      "version_no": 2,
+      "is_current": true,
+      "created_at": "2026-12-01T05:12:33Z",
+      "chapter_count": 2,
+      "sentence_count": 1041,
+      "scene_count": 96,
+      "chapters": [
+        { "chapter_no": 1, "title": "제1장", "first_sentence_idx": 0, "last_sentence_idx": 511 },
+        { "chapter_no": 2, "title": "제2장", "first_sentence_idx": 512, "last_sentence_idx": 1040 }
+      ],
+      "embedding_models": [
+        { "name": "muq-mulan", "dim": 512, "scene_count": 96 }
+      ]
+    }
+    ```
+
+    | 응답 필드 | 설명 |
+    | --- | --- |
+    | `chapter_count`, `sentence_count`, `scene_count` | 이 버전에 저장된 챕터, 문장, 장면의 수입니다. |
+    | `chapters` | 챕터의 목록이며, 모양은 4.5절의 `chapters`와 같습니다. |
+    | `embedding_models` | 이 버전의 장면 벡터가 저장된 임베딩 모델의 목록입니다. `scene_count`는 그 모델의 벡터가 저장된 장면의 수입니다. 묶음은 모든 장면의 벡터를 모델마다 담아야 하므로([AI_CONTRACT.md](AI_CONTRACT.md) 5절), 이 값은 위의 `scene_count`와 같아야 합니다. |
+
+- **`GET /api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}`**: 버전 하나의 챕터 본문과 그 챕터에 걸친 장면을 조회합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Body** (`200 OK`)
+
+    ```json
+    {
+      "book_id": "sample-novel",
+      "version_no": 2,
+      "chapter_no": 1,
+      "title": "제1장",
+      "first_sentence_idx": 0,
+      "last_sentence_idx": 511,
+      "paragraphs": [
+        {
+          "paragraph_idx": 0,
+          "sentences": [
+            { "idx": 0, "text": "기차가 역을 빠져나가자 창밖으로 낮은 지붕들이 천천히 흘러갔다." },
+            { "idx": 1, "text": "나는 이마를 유리창에 기댄 채 한동안 아무 생각도 하지 않았다." }
+          ]
+        },
+        {
+          "paragraph_idx": 1,
+          "sentences": [
+            { "idx": 2, "text": "옆자리의 라디오에서 오래된 노래가 작게 흘러나오기 시작했다." }
+          ]
+        }
+      ],
+      "scenes": [
+        {
+          "id": "sample-novel-s0001",
+          "start_sentence_idx": 0,
+          "end_sentence_idx": 1,
+          "caption": "A slow, wistful piano piece with a gentle sense of motion",
+          "valence": null,
+          "arousal": null,
+          "tags": ["calm", "nostalgic"],
+          "gems": null,
+          "mentioned_tracks": [],
+          "embedding_models": ["muq-mulan"]
+        },
+        {
+          "id": "sample-novel-s0002",
+          "start_sentence_idx": 2,
+          "end_sentence_idx": 9,
+          "caption": "An old, warm radio ballad playing softly in the background",
+          "valence": null,
+          "arousal": null,
+          "tags": null,
+          "gems": null,
+          "mentioned_tracks": [{ "title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles" }],
+          "embedding_models": ["muq-mulan"]
+        }
+      ]
+    }
+    ```
+
+  - **설명**
+    - `paragraphs`의 모양은 4.6절과 같습니다.
+    - `scenes`에는 이 챕터의 문장 범위(`first_sentence_idx`부터 `last_sentence_idx`까지)와 한 문장이라도 겹치는 장면이 모두 담기며, 시작 문장의 순서대로 나옵니다. 장면의 `start_sentence_idx`와 `end_sentence_idx`는 챕터의 범위에 맞춰 자르지 않고 저장된 값 그대로입니다. 그래서 챕터의 경계를 넘는 장면은 두 챕터의 응답에 모두 나오고, 범위가 챕터의 범위 밖으로 나가 있습니다.
+    - 장면은 모든 문장을 덮지 않아도 됩니다. 어느 장면에도 속하지 않는 문장은 따로 표시하지 않으며, 장면의 범위로 알 수 있습니다.
+    - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절).
+    - 장면의 `embedding_models`는 그 장면의 벡터가 저장된 임베딩 모델의 이름입니다.
+  - **동작 순서**: 네 경로의 순서는 같으며, 조회하는 대상만 다릅니다.
+
+    ```mermaid
+    sequenceDiagram
+      actor A as 관리자
+      participant FE as 프론트엔드 (관리자 화면)
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      A->>FE: 책, 버전, 챕터를 고름
+      FE->>BE: GET /api/admin/books/... (Cookie: diegesis_session)
+      BE->>DB: 로그인 상태와 허용 목록 조회
+      alt 로그인 상태가 없음
+        BE-->>FE: 401 NOT_AUTHENTICATED
+      else 허용 목록에 없음
+        BE-->>FE: 403 NOT_ALLOWED
+      else 관리자가 아님
+        BE-->>FE: 403 ADMIN_ONLY
+      else version_no나 chapter_no가 정수가 아님
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 요청을 받음
+        BE->>DB: 책, 버전, 챕터와 그 챕터에 걸친 장면, 장면의 벡터가 있는 모델을 조회
+        alt 책, 버전, 챕터 가운데 없는 것이 있음
+          BE-->>FE: 404 NOT_FOUND
+        else 모두 있음
+          BE-->>FE: 200 (저장된 내용)
+          FE-->>A: 본문과 장면을 보여 줌
+        end
+      end
     ```
 
 ## 5. 프론트엔드와 더 합의할 것
