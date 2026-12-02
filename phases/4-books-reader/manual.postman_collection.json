@@ -1,0 +1,1254 @@
+{
+  "info": {
+    "name": "Diegesis BE · Epic 4 MANUAL 점검",
+    "description": "phases/4-books-reader/MANUAL.md의 요청을 표의 번호대로 담은 컬렉션이다. 준비(서버, 예시 묶음, 로그인 상태)는 MANUAL.md의 준비 1~3번대로 먼저 한다. 응답을 판정하는 스크립트는 넣지 않았다. 응답은 사람이 MANUAL.md의 표와 대조한다. 요청의 이름 끝은 기대하는 상태 코드이고, 본문의 기대는 MANUAL.md에 있다.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "admin",
+      "value": "manual-admin-token",
+      "type": "string"
+    },
+    {
+      "key": "reader",
+      "value": "manual-reader-token",
+      "type": "string"
+    },
+    {
+      "key": "outsider",
+      "value": "manual-outsider-token",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. 준비: 예시 책 올리기 (U1~U4)",
+      "description": "MANUAL.md의 준비 5번. 순서대로 보내고, U1과 U4는 1초 넘게 띄워 보낸다.",
+      "item": [
+        {
+          "name": "U1 · unsu-joeun-nal 올리기 → 200 version_no 1",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/unsu-joeun-nal.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "MANUAL.md의 준비 5번. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "U2 · bombom 올리기 → 200 version_no 1",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/bombom.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "MANUAL.md의 준비 5번. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "U3 · memilkkot 올리기 → 200 version_no 1",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/memilkkot.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "MANUAL.md의 준비 5번. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "U4 · unsu-joeun-nal 올리기 → 200 version_no 2",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/unsu-joeun-nal.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "MANUAL.md의 준비 5번. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. 독자용 정상 요청 (R1~R4)",
+      "item": [
+        {
+          "name": "R1 · 책 목록 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R1 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R2 · 책 정보 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R2 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R3 · 1챕터 본문 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "1"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R3 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R4 · 4챕터 본문 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/4",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "4"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R4 행의 \"기대\"와 대조한다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. 독자용 예외 요청 (R5~R13)",
+      "item": [
+        {
+          "name": "R5 · 없는 책 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/no-such-book",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "no-such-book"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R5 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R6 · 형식이 다른 책 ID → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/UNSU-JOEUN-NAL",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "UNSU-JOEUN-NAL"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R6 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R7 · 없는 책의 챕터 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/no-such-book/chapters/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "no-such-book",
+                "chapters",
+                "1"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R7 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R8 · 챕터 0 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "0"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R8 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R9 · 챕터 5(범위 밖) → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/5",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "5"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R9 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R10 · 챕터 -1 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/-1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "-1"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R10 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R11 · 챕터 abc → 400 VALIDATION_ERROR",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/abc",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "abc"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R11 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R12 · 챕터 1.0 → 400 VALIDATION_ERROR",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/1.0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "1.0"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R12 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "R13 · 챕터 +1 → 400 VALIDATION_ERROR",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/+1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "+1"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 R13 행의 \"기대\"와 대조한다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. 관리자용 정상 요청 (A1~A6)",
+      "item": [
+        {
+          "name": "A1 · 책 목록 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A1 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A2 · 책 정보와 버전 목록 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A2 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A3 · 버전 2 요약 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/2",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "2"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A3 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A4 · 버전 1 요약 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "1"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A4 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A5 · 버전 2의 1챕터 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/2/chapters/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "2",
+                "chapters",
+                "1"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A5 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A6 · 버전 1의 4챕터 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/1/chapters/4",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "1",
+                "chapters",
+                "4"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A6 행의 \"기대\"와 대조한다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. 관리자용 예외 요청 (A7~A16)",
+      "item": [
+        {
+          "name": "A7 · 없는 책 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/no-such-book",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "no-such-book"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A7 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A8 · 없는 책의 버전 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/no-such-book/versions/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "no-such-book",
+                "versions",
+                "1"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A8 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A9 · 버전 3 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/3",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "3"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A9 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A10 · 버전 0 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "0"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A10 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A11 · 봄·봄 버전 2 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/bombom/versions/2",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "bombom",
+                "versions",
+                "2"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A11 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A12 · 챕터 0 → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/2/chapters/0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "2",
+                "chapters",
+                "0"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A12 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A13 · 챕터 5(범위 밖) → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/2/chapters/5",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "2",
+                "chapters",
+                "5"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A13 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A14 · 버전 abc → 400 VALIDATION_ERROR",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/abc",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "abc"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A14 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A15 · 버전 +1 → 400 VALIDATION_ERROR",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/+1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "+1"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A15 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "A16 · 챕터 1.0 → 400 VALIDATION_ERROR",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/2/chapters/1.0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "2",
+                "chapters",
+                "1.0"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 A16 행의 \"기대\"와 대조한다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. 로그인과 권한 (G1~G10)",
+      "item": [
+        {
+          "name": "G1 · 독자 목록, 쿠키 없음 → 401 NOT_AUTHENTICATED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books"
+              ]
+            },
+            "description": "쿠키 없음. 응답을 phases/4-books-reader/MANUAL.md 표의 G1 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G2 · 독자 목록, 모르는 쿠키 → 401 NOT_AUTHENTICATED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session=unknown-token",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books"
+              ]
+            },
+            "description": "쿠키 unknown-token. 응답을 phases/4-books-reader/MANUAL.md 표의 G2 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G3 · 독자 목록, 허용 목록 밖 → 403 NOT_ALLOWED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{outsider}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books"
+              ]
+            },
+            "description": "쿠키 outsider. 응답을 phases/4-books-reader/MANUAL.md 표의 G3 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G4 · 챕터 abc, 쿠키 없음 → 401 NOT_AUTHENTICATED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/chapters/abc",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "chapters",
+                "abc"
+              ]
+            },
+            "description": "쿠키 없음. 응답을 phases/4-books-reader/MANUAL.md 표의 G4 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G5 · 독자 경로, 관리자 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/bombom",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "bombom"
+              ]
+            },
+            "description": "쿠키 admin. 응답을 phases/4-books-reader/MANUAL.md 표의 G5 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G6 · 관리자 목록, 쿠키 없음 → 401 NOT_AUTHENTICATED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books"
+              ]
+            },
+            "description": "쿠키 없음. 응답을 phases/4-books-reader/MANUAL.md 표의 G6 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G7 · 관리자 목록, 허용 목록 밖 → 403 NOT_ALLOWED",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{outsider}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books"
+              ]
+            },
+            "description": "쿠키 outsider. 응답을 phases/4-books-reader/MANUAL.md 표의 G7 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G8 · 관리자 목록, 일반 사용자 → 403 ADMIN_ONLY",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 G8 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G9 · 버전 abc, 일반 사용자 → 403 ADMIN_ONLY",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/abc",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "abc"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 G9 행의 \"기대\"와 대조한다."
+          }
+        },
+        {
+          "name": "G10 · 관리자 챕터, 일반 사용자 → 403 ADMIN_ONLY",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/books/unsu-joeun-nal/versions/2/chapters/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "books",
+                "unsu-joeun-nal",
+                "versions",
+                "2",
+                "chapters",
+                "1"
+              ]
+            },
+            "description": "쿠키 reader. 응답을 phases/4-books-reader/MANUAL.md 표의 G10 행의 \"기대\"와 대조한다."
+          }
+        }
+      ]
+    }
+  ]
+}

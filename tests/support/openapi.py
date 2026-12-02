@@ -4,20 +4,36 @@
 그것을 쓰는 테스트가 모두 초록이 되기 때문이다.
 
 - 문서의 스키마는 FastAPI가 만드는 모양(JSON Schema의 일부)만 다룬다. $ref, anyOf, const,
-  type(object, array, string, integer), properties, required, items다. 모르는 키워드를 만나면
-  건너뛰지 않고 예외를 낸다. 조용히 건너뛰면 그 부분을 대조하지 않은 채 초록이 된다. 같은
-  이유로 type 없이 properties·required·items를 적은 스키마에도 예외를 낸다.
+  type(object, array, string, integer, number, boolean, null), properties, required, items,
+  format(date-time)이다. 값이 없으면 null로 담는 필드(str | None)는 FastAPI가 anyOf에 type이 null인
+  갈래를 더해 싣는다. 모르는 키워드와 format을 만나면 건너뛰지 않고 예외를 낸다. 조용히 건너뛰면 그
+  부분을 대조하지 않은 채 초록이 된다. 같은 이유로 type 없이 properties·required·items를 적은
+  스키마와, type이 string이 아닌 스키마의 format에도 예외를 낸다.
+- format이 date-time인 문자열은 시간대가 있는 ISO 8601 시각이어야 한다(RFC 3339). 응답의 시각이
+  초 단위이고 Z로 끝나는지(ADR-055)는 이 대조가 아니라 그 경로의 테스트가 본다.
 - 객체는 문서가 적지 않은 키를 가지면 어긋난 것으로 본다. 프론트엔드가 문서로 만든 타입에 그 키가
   없기 때문이다.
 """
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, cast
 
 SCHEMA_PREFIX = "#/components/schemas/"
 # 대조 함수가 아는 스키마의 키워드. 값의 모양을 바꾸지 않는 설명용 키워드도 함께 둔다.
 _KNOWN_KEYWORDS = frozenset(
-    {"$ref", "anyOf", "const", "type", "properties", "required", "items", "title", "description"}
+    {
+        "$ref",
+        "anyOf",
+        "const",
+        "type",
+        "properties",
+        "required",
+        "items",
+        "format",
+        "title",
+        "description",
+    }
 )
 # type이 있어야 대조할 수 있는 키워드. type이 object나 array일 때에만 쓰인다.
 _SHAPE_KEYWORDS = frozenset({"properties", "required", "items"})
@@ -96,16 +112,27 @@ def mismatches(document: Document, schema: Schema, value: object, where: str = "
 def _type_mismatches(document: Document, schema: Schema, value: object, where: str) -> list[str]:
     kind = schema.get("type")
     label = where or "최상위"
+    if "format" in schema and kind != "string":
+        raise ValueError(f"type이 string이 아닌 스키마의 format은 대조할 줄 모른다 ({label})")
     if kind is None:
         shape = sorted(_SHAPE_KEYWORDS & set(schema))
         if shape:
             raise ValueError(f"type 없이 {shape}를 적은 스키마는 대조할 줄 모른다 ({label})")
         return []
     if kind == "string":
-        return [] if isinstance(value, str) else [f"{label}: 문자열이 아니다 ({value!r})"]
+        if not isinstance(value, str):
+            return [f"{label}: 문자열이 아니다 ({value!r})"]
+        return _format_mismatches(schema.get("format"), value, label)
     if kind == "integer":
         is_integer = isinstance(value, int) and not isinstance(value, bool)
         return [] if is_integer else [f"{label}: 정수가 아니다 ({value!r})"]
+    if kind == "number":
+        is_number = isinstance(value, int | float) and not isinstance(value, bool)
+        return [] if is_number else [f"{label}: 수가 아니다 ({value!r})"]
+    if kind == "boolean":
+        return [] if isinstance(value, bool) else [f"{label}: 불리언이 아니다 ({value!r})"]
+    if kind == "null":
+        return [] if value is None else [f"{label}: null이 아니다 ({value!r})"]
     if kind == "array":
         if not isinstance(value, list):
             return [f"{label}: 목록이 아니다 ({value!r})"]
@@ -120,6 +147,21 @@ def _type_mismatches(document: Document, schema: Schema, value: object, where: s
             return [f"{label}: 객체가 아니다 ({value!r})"]
         return _object_mismatches(document, schema, cast(dict[str, object], value), where)
     raise ValueError(f"대조할 줄 모르는 type {kind!r} ({label})")
+
+
+def _format_mismatches(format_name: object, value: str, label: str) -> list[str]:
+    """문자열 value가 format에 맞지 않는 곳. format이 없으면 빈 목록이다."""
+    if format_name is None:
+        return []
+    if format_name != "date-time":
+        raise ValueError(f"대조할 줄 모르는 format {format_name!r} ({label})")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return [f"{label}: date-time이 아니다 ({value!r})"]
+    if "T" not in value or parsed.tzinfo is None:
+        return [f"{label}: 시간대가 있는 date-time이 아니다 ({value!r})"]
+    return []
 
 
 def _object_mismatches(

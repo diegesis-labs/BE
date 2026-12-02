@@ -10,8 +10,12 @@
 """
 
 import ast
+import dataclasses
+import inspect
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast, get_type_hints
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +23,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.bundle import ZipBundleReader
 from app.auth.repository import AuthRepository
 from app.books.repository import BooksRepository, get_books_repository
-from app.core.ports import AuthStore, BookStore, BundleReader, LoginLookup
+from app.core.ports import (
+    AuthStore,
+    BookInspector,
+    BookListEntry,
+    BookOutline,
+    BookReader,
+    BookStore,
+    BundleReader,
+    ChapterBody,
+    ChapterOutline,
+    InspectedBook,
+    InspectedBookEntry,
+    InspectedChapter,
+    InspectedChapterOutline,
+    InspectedEmbeddingModel,
+    InspectedScene,
+    InspectedVersion,
+    InspectedVersionEntry,
+    LoginLookup,
+    MentionedTrack,
+)
+from tests.support.books import FakeBookInspector, FakeBookReader
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -61,9 +86,15 @@ def test_protocol_class_detector(source: str, expected: list[str]) -> None:
 
 def test_ports_module_declares_store_ports() -> None:
     # 전제: 검출기가 ports.py의 포트를 실제로 찾는다.
-    assert {"AuthStore", "LoginLookup", "IdentityProvider", "BundleReader", "BookStore"} <= set(
-        protocol_classes(PORTS_PATH.read_text(encoding="utf-8"))
-    )
+    assert {
+        "AuthStore",
+        "LoginLookup",
+        "IdentityProvider",
+        "BundleReader",
+        "BookStore",
+        "BookReader",
+        "BookInspector",
+    } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
 def imported_top_modules(source: str) -> set[str]:
@@ -146,3 +177,333 @@ def test_zip_bundle_reader_satisfies_bundle_reader_port() -> None:
     reader: BundleReader = ZipBundleReader(max_uncompressed_bytes=1)
 
     assert isinstance(reader, ZipBundleReader)
+
+
+# --- BookReader (ADR-056) -------------------------------------------------------------
+
+
+def public_methods(protocol: type) -> dict[str, list[str]]:
+    """Protocol 클래스가 선언한 공개 메서드와 그 매개변수의 이름(self 포함)."""
+    return {
+        name: list(inspect.signature(value).parameters)
+        for name, value in vars(protocol).items()
+        if not name.startswith("_") and inspect.isfunction(value)
+    }
+
+
+def test_public_methods_detector() -> None:
+    # 아래 검사가 메서드를 놓치면 BookReader에 장면이나 버전을 읽는 메서드를 더해도 초록이 된다.
+    class Sample:
+        async def read(self, book_id: str) -> None: ...
+
+        def pick(self, book_id: str, version_no: int) -> None: ...
+
+        def _helper(self) -> None: ...
+
+    assert public_methods(Sample) == {
+        "read": ["self", "book_id"],
+        "pick": ["self", "book_id", "version_no"],
+    }
+
+
+def test_book_reader_has_only_the_three_reader_methods() -> None:
+    """독자용 읽기 포트에는 장면과 버전을 고르는 기능이 없다(ADR-005, ADR-013, ADR-056).
+
+    메서드는 책 목록, 책 한 권, 최신 버전의 챕터 하나뿐이며, version_no를 받는 메서드가 없다.
+    """
+    assert public_methods(BookReader) == {
+        "list_books": ["self"],
+        "get_book": ["self", "book_id"],
+        "get_chapter": ["self", "book_id", "chapter_no"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(BookReader, name))
+        for name in ("list_books", "get_book", "get_chapter")
+    )
+
+
+# 독자용 레코드의 필드. 장면의 범위, 캡션, 평가 라벨, 언급된 곡, 벡터, 읽은 위치(E6)를 담지 않는다.
+@pytest.mark.parametrize(
+    ("record", "field_names"),
+    [
+        (
+            BookListEntry(id="b", title="t", author=None, language="ko", chapter_count=1),
+            ["id", "title", "author", "language", "chapter_count"],
+        ),
+        (
+            ChapterOutline(chapter_no=1, title="t", first_sentence_idx=0, last_sentence_idx=0),
+            ["chapter_no", "title", "first_sentence_idx", "last_sentence_idx"],
+        ),
+        (
+            BookOutline(id="b", title="t", author=None, language="ko", version_no=1, chapters=()),
+            ["id", "title", "author", "language", "version_no", "chapters"],
+        ),
+        (
+            ChapterBody(book_id="b", version_no=1, chapter_no=1, title="t", paragraphs=[]),
+            ["book_id", "version_no", "chapter_no", "title", "paragraphs"],
+        ),
+    ],
+)
+def test_book_reader_records_are_frozen_and_carry_only_reader_fields(
+    record: Any, field_names: list[str]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == field_names
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, field_names[0], "changed")
+
+
+def test_books_repository_satisfies_book_reader_port() -> None:
+    """BooksRepository는 독자용 조회 service의 BookReader를 만족하고, 의존성 함수가 그것을 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    session = cast(AsyncSession, object())
+    reader: BookReader = BooksRepository(session)
+    from_dependency: BookReader = get_books_repository(session)
+
+    assert isinstance(reader, BooksRepository)
+    assert isinstance(from_dependency, BooksRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(BooksRepository, name))
+        for name in public_methods(BookReader)
+    )
+
+
+def test_fake_book_reader_satisfies_book_reader_port() -> None:
+    """FakeBookReader(tests/support/books.py)는 BookReader를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    """
+    reader: BookReader = FakeBookReader()
+
+    assert isinstance(reader, FakeBookReader)
+
+
+# --- BookInspector (ADR-053, ADR-056) -------------------------------------------------
+
+
+def test_book_inspector_has_the_four_inspector_methods() -> None:
+    """관리자용 읽기 포트는 책 목록, 책과 버전 목록, 버전 요약, 버전의 챕터 넷을 가진다.
+
+    네 메서드는 모두 코루틴 함수다. 버전과 챕터는 번호로 고른다.
+    """
+    assert public_methods(BookInspector) == {
+        "inspect_books": ["self"],
+        "inspect_book": ["self", "book_id"],
+        "inspect_version": ["self", "book_id", "version_no"],
+        "inspect_chapter": ["self", "book_id", "version_no", "chapter_no"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(BookInspector, name))
+        for name in public_methods(BookInspector)
+    )
+
+
+def test_book_inspector_method_names_differ_from_book_reader() -> None:
+    # BooksRepository 하나가 두 포트를 함께 만족하므로 이름이 겹치면 안 된다(ADR-056).
+    assert set(public_methods(BookInspector)).isdisjoint(public_methods(BookReader))
+
+
+_AT = datetime(2026, 12, 1, 5, 12, 33, tzinfo=UTC)
+
+# 관리자용 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다. 벡터의 값을 담는
+# 필드(Sequence[float] 등)와 데이터베이스의 장면 UUID를 담는 필드가 없다(ADR-053). 없는 저자,
+# 평가 라벨, 아티스트는 None이 될 수 있다(ADR-041, ADR-042).
+_INSPECTOR_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        InspectedBookEntry(
+            id="b",
+            title="t",
+            author=None,
+            language="ko",
+            current_version_no=1,
+            version_count=1,
+            created_at=_AT,
+            updated_at=_AT,
+        ),
+        {
+            "id": str,
+            "title": str,
+            "author": str | None,
+            "language": str,
+            "current_version_no": int,
+            "version_count": int,
+            "created_at": datetime,
+            "updated_at": datetime,
+        },
+    ),
+    (
+        InspectedVersionEntry(version_no=1, is_current=True, created_at=_AT),
+        {"version_no": int, "is_current": bool, "created_at": datetime},
+    ),
+    (
+        InspectedBook(
+            id="b",
+            title="t",
+            author=None,
+            language="ko",
+            created_at=_AT,
+            updated_at=_AT,
+            versions=(),
+        ),
+        {
+            "id": str,
+            "title": str,
+            "author": str | None,
+            "language": str,
+            "created_at": datetime,
+            "updated_at": datetime,
+            "versions": tuple[InspectedVersionEntry, ...],
+        },
+    ),
+    (
+        InspectedChapterOutline(
+            chapter_no=1, title="t", first_sentence_idx=0, last_sentence_idx=0, scene_count=0
+        ),
+        {
+            "chapter_no": int,
+            "title": str,
+            "first_sentence_idx": int,
+            "last_sentence_idx": int,
+            "scene_count": int,
+        },
+    ),
+    (
+        InspectedEmbeddingModel(name="muq-mulan", dim=512, scene_count=0),
+        {"name": str, "dim": int, "scene_count": int},
+    ),
+    (
+        InspectedVersion(
+            book_id="b",
+            version_no=1,
+            is_current=True,
+            created_at=_AT,
+            chapter_count=0,
+            sentence_count=0,
+            scene_count=0,
+            chapters=(),
+            embedding_models=(),
+        ),
+        {
+            "book_id": str,
+            "version_no": int,
+            "is_current": bool,
+            "created_at": datetime,
+            "chapter_count": int,
+            "sentence_count": int,
+            "scene_count": int,
+            "chapters": tuple[InspectedChapterOutline, ...],
+            "embedding_models": tuple[InspectedEmbeddingModel, ...],
+        },
+    ),
+    (
+        InspectedScene(
+            external_id="s1",
+            start_sentence_idx=0,
+            end_sentence_idx=0,
+            caption="c",
+            valence=None,
+            arousal=None,
+            tags=None,
+            gems=None,
+            mentioned_tracks=(),
+            embedding_models=(),
+        ),
+        {
+            "external_id": str,
+            "start_sentence_idx": int,
+            "end_sentence_idx": int,
+            "caption": str,
+            "valence": float | None,
+            "arousal": float | None,
+            "tags": tuple[str, ...] | None,
+            "gems": tuple[str, ...] | None,
+            "mentioned_tracks": tuple[MentionedTrack, ...],
+            "embedding_models": tuple[str, ...],
+        },
+    ),
+    (
+        InspectedChapter(
+            book_id="b",
+            version_no=1,
+            chapter_no=1,
+            title="t",
+            first_sentence_idx=0,
+            last_sentence_idx=0,
+            paragraphs=[],
+            scenes=(),
+        ),
+        {
+            "book_id": str,
+            "version_no": int,
+            "chapter_no": int,
+            "title": str,
+            "first_sentence_idx": int,
+            "last_sentence_idx": int,
+            "paragraphs": Sequence[Mapping[str, object]],
+            "scenes": tuple[InspectedScene, ...],
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _INSPECTOR_RECORDS,
+    ids=[type(record).__name__ for record, _ in _INSPECTOR_RECORDS],
+)
+def test_book_inspector_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, next(iter(field_types)), "changed")
+
+
+def test_book_inspector_records_cover_every_inspected_record_in_ports() -> None:
+    # 위 표에 빠진 Inspected 레코드가 있으면, 그 레코드에 벡터의 값을 담는 필드를 더해도 초록이
+    # 된다.
+    declared = {
+        node.name
+        for node in ast.walk(ast.parse(PORTS_PATH.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ClassDef) and node.name.startswith("Inspected")
+    }
+
+    assert declared == {type(record).__name__ for record, _ in _INSPECTOR_RECORDS}
+
+
+def test_books_repository_satisfies_book_inspector_port() -> None:
+    """BooksRepository는 관리자용 조회 service의 BookInspector를 만족하고, 의존성 함수가 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 네 메서드가 코루틴 함수인지 본다. 같은 repository가 BookReader도 만족한다.
+    """
+    session = cast(AsyncSession, object())
+    repository = BooksRepository(session)
+    inspector: BookInspector = repository
+    reader: BookReader = repository
+    from_dependency: BookInspector = get_books_repository(session)
+
+    assert inspector is reader
+    assert isinstance(from_dependency, BooksRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(BooksRepository, name))
+        for name in public_methods(BookInspector)
+    )
+
+
+def test_fake_book_inspector_satisfies_book_inspector_port() -> None:
+    """FakeBookInspector(tests/support/books.py)는 BookInspector를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 네 메서드가 코루틴 함수인지 본다.
+    """
+    inspector: BookInspector = FakeBookInspector()
+
+    assert isinstance(inspector, FakeBookInspector)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeBookInspector, name))
+        for name in public_methods(BookInspector)
+    )

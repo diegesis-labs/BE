@@ -1,0 +1,64 @@
+{
+  "project": "Diegesis BE",
+  "phase": "4-books-reader",
+  "steps": [
+    {
+      "step": 0,
+      "name": "core-prep",
+      "status": "completed",
+      "started_at": "2026-12-02T16:33:20+0900",
+      "summary": "app/core/errors.py에 NOT_FOUND(404, 상태별 표의 404가 그 code와 message를 가져다 씀)를 더하고, FastAPI의 422를 지울 때 요청 본문이 없고 매개변수가 모두 제약 없는 문자열 경로 매개변수인 operation에는 400을 싣지 않게 했으며(문서의 parameters와 requestBody로 판단, ADR-057), app/core/schemas.py에 응답 시각 필드 타입 UtcDateTime(시간대 없는 값 거부, JSON으로 낼 때 UTC 초 단위로 버려 Z), 경로 매개변수 타입 PathInt(chapter_no: PathInt처럼 쓰며 ASCII 숫자와 맨 앞 - 하나만 받고 범위는 보지 않음), 챕터 본문 형식 Paragraph(paragraph_idx, sentences)와 Sentence(idx, text)를 두었다",
+      "completed_at": "2026-12-02T16:44:22+0900"
+    },
+    {
+      "step": 1,
+      "name": "reader-service",
+      "status": "completed",
+      "started_at": "2026-12-02T16:45:54+0900",
+      "summary": "app/core/ports.py에 독자용 읽기 포트 BookReader(list_books() -> list[BookListEntry], get_book(book_id) -> BookOutline | None, get_chapter(book_id, chapter_no) -> ChapterBody | None; is_current 버전만, 없으면 None, 장면·버전 선택·읽은 위치 없음)와 frozen 레코드 BookListEntry(id, title, author, language, chapter_count), ChapterOutline(chapter_no, title, first_sentence_idx, last_sentence_idx), BookOutline(id, title, author, language, version_no, chapters: tuple[ChapterOutline, ...]), ChapterBody(book_id, version_no, chapter_no, title, paragraphs: Sequence[Mapping[str, object]])를 선언하고, app/books/service.py에 BookReadService(reader)의 list_books/get_book/get_chapter(포트가 None이면 NOT_FOUND.error(), 아니면 받은 값 그대로; app.core만 import)를 두었으며, tests/support/books.py에 FakeBookReader(books: Sequence[BookOutline] = (), chapters: Sequence[ChapterBody] = ())를 두었다 — list_books는 books 순서대로 chapter_count=len(chapters)인 항목을, get_book/get_chapter는 넘겨받은 객체 그대로나 None을 돌려주고, calls: list[tuple[object, ...]]에 (\"list_books\",), (\"get_book\", id), (\"get_chapter\", id, no)를 남긴다",
+      "completed_at": "2026-12-02T16:54:32+0900"
+    },
+    {
+      "step": 2,
+      "name": "reader-repository",
+      "status": "completed",
+      "started_at": "2026-12-02T16:56:08+0900",
+      "summary": "app/books/repository.py의 BooksRepository에 BookReader의 세 기능을 더했다 — list_books는 질의 하나(books JOIN is_current 버전 LEFT JOIN chapters, GROUP BY books.id, ORDER BY created_at, id COLLATE \"C\"로 코드 포인트 순서; 테스트 DB가 en_US.utf8이라 로캘 순서와 다름), get_book은 질의 하나(책·현재 버전·챕터의 번호/제목/문장 범위를 JOIN, content는 고르지 않음, chapter_no 오름차순, 행이 없으면 None), get_chapter는 질의 하나(현재 버전 JOIN 챕터, content의 paragraphs 그대로, 없으면 None); SELECT만 보내고 잠그거나 커밋하지 않으며, 담을 수 없는 값은 질의 전에 가린다 — book_id에 U+0000이나 짝이 없는 서로게이트(app/admin/validation.py와 같은 정규식 [\\x00\\ud800-\\udfff])가 있거나 chapter_no가 -2**31~2**31-1 밖이면 문장을 보내지 않고 None(예외를 잡지 않음). tests/support/books.py에 normal_book() -> BookToStore, old_book() -> BookToStore, another_book() -> BookToStore(testcase.md 머리 그대로; 벡터는 test-random 먼저, 다른 책은 title '등대지기'·챕터 (1, 제1장, 0~1)·장면 a1), sized_book(book_id: str, *, chapter_count: int, scene_count: int) -> BookToStore(챕터마다 max(2, ceil(scene_count/chapter_count))문장·문단 하나, 장면 z<n>은 문장 n 하나, 벡터 두 모델), async save_and_commit(session_factory: async_sessionmaker[AsyncSession], book: BookToStore) -> int(새 세션에서 저장하고 커밋)를 더했다",
+      "completed_at": "2026-12-02T17:17:14+0900"
+    },
+    {
+      "step": 3,
+      "name": "reader-router",
+      "status": "completed",
+      "started_at": "2026-12-02T17:19:14+0900",
+      "summary": "app/books/router.py에 독자용 세 경로 GET /api/books(list_books), GET /api/books/{book_id}(get_book, @raises(NOT_FOUND)), GET /api/books/{book_id}/chapters/{chapter_no}(get_chapter, chapter_no: PathInt, @raises(NOT_FOUND))를 두었다 — router = APIRouter(prefix=\"/api/books\", dependencies=[Depends(require_user)])로 관문이 저장소와 번호 검사보다 먼저이고, service는 의존성 함수 get_book_read_service(reader: Annotated[BooksRepository, Depends(get_books_repository)]) -> BookReadService로 만들며, book_id는 제약 없는 str(문서에 400 없음), last_position은 언제나 None, paragraphs는 Paragraph.model_validate로 담는다. 응답 형식은 app/books/schemas.py의 BookListItem, BookListResponse, ChapterItem, LastPosition, BookResponse, ChapterResponse(author: str | None, last_position: LastPosition | None, 기본값 없음, paragraphs: list[Paragraph])이고, app/main.py가 books_router를 등록한다. tests/support/openapi.py의 mismatches가 type null을 대조하게 했다. 통합 테스트의 도우미는 tests/books/test_router_integration.py의 add_login(url, email=READER, *, role=\"user\") -> str(allowed_emails·users·login_sessions를 SQL로 넣고 쿠키 값을 돌려줌), store_book(url, book: BookToStore) -> int(앱과 다른 엔진에서 save_and_commit으로 저장하고 커밋), execute(url, statement, **params)다",
+      "completed_at": "2026-12-02T17:34:44+0900"
+    },
+    {
+      "step": 4,
+      "name": "inspector-service",
+      "status": "completed",
+      "started_at": "2026-12-02T17:36:22+0900",
+      "summary": "app/core/ports.py에 관리자용 읽기 포트 BookInspector(inspect_books() -> list[InspectedBookEntry], inspect_book(book_id) -> InspectedBook | None, inspect_version(book_id, version_no) -> InspectedVersion | None, inspect_chapter(book_id, version_no, chapter_no) -> InspectedChapter | None; 메서드 이름은 BookReader와 겹치지 않고, 없으면 None, 순서(책은 처음 적재한 순서, 버전은 번호 내림차순, 챕터는 번호순, 장면은 시작 문장순, 모델은 이름순)와 \"걸친다\"(start <= 챕터 last 이고 end >= 챕터 first, 양 끝 포함)를 docstring에 적음)와 frozen 레코드 InspectedBookEntry(id, title, author, language, current_version_no, version_count, created_at, updated_at), InspectedVersionEntry(version_no, is_current, created_at), InspectedBook(id, title, author, language, created_at, updated_at, versions: tuple[InspectedVersionEntry, ...]), InspectedChapterOutline(chapter_no, title, first_sentence_idx, last_sentence_idx, scene_count), InspectedEmbeddingModel(name, dim, scene_count), InspectedVersion(book_id, version_no, is_current, created_at, chapter_count, sentence_count, scene_count, chapters: tuple[InspectedChapterOutline, ...], embedding_models: tuple[InspectedEmbeddingModel, ...]), InspectedScene(external_id, start_sentence_idx, end_sentence_idx, caption, valence/arousal: float | None, tags/gems: tuple[str, ...] | None, mentioned_tracks: tuple[MentionedTrack, ...], embedding_models: tuple[str, ...]), InspectedChapter(book_id, version_no, chapter_no, title, first_sentence_idx, last_sentence_idx, paragraphs: Sequence[Mapping[str, object]], scenes: tuple[InspectedScene, ...])를 선언하고(벡터의 값과 장면 UUID 필드 없음), app/admin/books_service.py에 BookInspectionService(inspector)의 list_books/get_book/get_version/get_chapter(포트가 None이면 NOT_FOUND.error(), 아니면 받은 값 그대로; app.core만 import)를 두었으며, tests/support/books.py에 FakeBookInspector(books: Sequence[InspectedBook] = (), versions: Sequence[InspectedVersion] = (), chapters: Sequence[InspectedChapter] = ())를 두었다 — inspect_books는 books 순서대로 current_version_no=is_current인 버전의 번호(하나가 아니면 ValueError), version_count=len(versions)인 항목을, inspect_book/inspect_version/inspect_chapter는 책 ID·버전 번호·챕터 번호가 모두 같은 넘겨받은 객체 그대로나 None을 돌려주고, calls: list[tuple[object, ...]]에 (\"inspect_books\",), (\"inspect_book\", id), (\"inspect_version\", id, version_no), (\"inspect_chapter\", id, version_no, chapter_no)를 남긴다",
+      "completed_at": "2026-12-02T17:46:34+0900"
+    },
+    {
+      "step": 5,
+      "name": "inspector-repository",
+      "status": "completed",
+      "started_at": "2026-12-02T17:48:09+0900",
+      "summary": "app/books/repository.py의 BooksRepository에 BookInspector의 네 기능을 더했다 — inspect_books는 질의 하나(books JOIN book_versions, GROUP BY books.id, current_version_no는 is_current인 버전의 번호를 max(...) FILTER로, version_count는 버전 수, 순서는 독자용 목록과 함께 쓰는 _FIRST_LOADED_ORDER = (created_at, id COLLATE \"C\")), inspect_book은 질의 하나(책과 버전을 JOIN, version_no 내림차순, 행이 없으면 None), inspect_version은 질의 셋(① (book_id, version_no)의 버전과 장면 수의 스칼라 부질의 → 없으면 None, ② ①의 버전 id로 챕터 LEFT JOIN 장면 ON _SCENE_SPANS_CHAPTER로 챕터별 scene_count, content는 읽지 않음, ③ ①의 버전 id로 scene_embeddings JOIN scenes JOIN embedding_models를 모델별로 세어 벡터가 있는 모델만 이름순; chapter_count=len(②), sentence_count=max(last_sentence_idx)+1), inspect_chapter는 질의 둘(① 그 버전의 챕터를 본문과 함께 → 없으면 None, ② ①의 버전 id와 챕터 번호로 챕터 JOIN 장면 ON _SCENE_SPANS_CHAPTER LEFT JOIN 벡터·모델, GROUP BY scenes.id, 모델 이름은 array_remove(array_agg(name ORDER BY name COLLATE \"C\"), NULL), 장면은 start_sentence_idx(같으면 external_id) 순, 범위는 자르지 않음, 장면이 없으면 빈 튜플)이다. 겹침의 조건은 모듈 상수 _SCENE_SPANS_CHAPTER(같은 버전 AND scene.start <= chapter.last AND scene.end >= chapter.first) 한 곳에 두어 요약과 챕터 조회가 함께 쓰고, 모델 이름의 순서는 _MODEL_NAME_ORDER(name COLLATE \"C\")다. 필요한 컬럼만 골라 벡터의 값(scene_embeddings.embedding)을 읽지 않고, SELECT만 보내며 잠그거나 커밋하지 않는다. 담을 수 없는 값은 독자용과 같이 질의 전에 가려 None(_storable_text, 새로 뽑은 _storable_integer; get_chapter도 이것을 쓰며 동작은 같다). 통합 테스트는 tests/books/test_repository_inspector.py(TC-4.4.1~4.4.10; 옛 책·정상 책·다른 책을 저장하기 전에 muq-mulan의 id를 100으로 바꿔 id 순서와 이름 순서를 반대로 만든다)이고, tests/core/test_ports.py에 BooksRepository가 BookInspector를 만족한다는 확인을 더했다. tests/support/books.py에 더한 도우미는 없다",
+      "completed_at": "2026-12-02T18:03:07+0900"
+    },
+    {
+      "step": 6,
+      "name": "inspector-router",
+      "status": "completed",
+      "started_at": "2026-12-02T18:05:05+0900",
+      "summary": "app/admin/books_router.py에 관리자용 네 경로 GET /api/admin/books(list_books), GET /api/admin/books/{book_id}(get_book, @raises(NOT_FOUND)), GET /api/admin/books/{book_id}/versions/{version_no}(get_version, version_no: PathInt, @raises(NOT_FOUND)), GET /api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}(get_chapter, version_no·chapter_no: PathInt, @raises(NOT_FOUND))를 두었다 — router = APIRouter(prefix=\"/api/admin/books\", tags=[\"admin\"], dependencies=[Depends(require_admin)])로 관문이 저장소와 번호 검사보다 먼저이고, service는 의존성 함수 get_book_inspection_service(inspector: Annotated[BooksRepository, Depends(get_books_repository)]) -> BookInspectionService로 만들며, 경로는 레코드를 응답 형식으로 바꾸기만 한다(장면의 id는 external_id, tags/gems/embedding_models는 list로, paragraphs는 Paragraph.model_validate). 응답 형식은 app/admin/books_schemas.py의 AdminBookListItem, AdminBookListResponse, AdminBookVersionItem, AdminBookResponse, AdminVersionChapterItem, AdminVersionEmbeddingModel, AdminVersionResponse, AdminMentionedTrack, AdminScene, AdminChapterResponse(시각은 UtcDateTime, paragraphs는 app.core.schemas.Paragraph, null이 될 수 있는 필드도 기본값 없음)이고, app/main.py가 admin_books_router로 따로 등록한다. 테스트는 tests/admin/test_books_router.py(unit, TC-4.5.2·4.5.10·4.5.11 문서·4.5.12)와 tests/admin/test_books_router_integration.py(integration, TC-4.5.3~4.5.9·4.5.13·4.5.11 응답 대조)이며, tests/test_main_routes.py의 EXPECTED_ROUTES와 tests/test_main_openapi.py의 EXPECTED_ERRORS에 네 경로를 더했다. tests/support/openapi.py의 mismatches가 type number·boolean과 format date-time(시간대가 있는 ISO 8601)을 대조하게 했다. ADR-056에 맞춰 tests/admin/test_router.py의 기존 단언(app.books를 import하는 파일이 router.py뿐)을 {router.py, books_router.py}로 고쳤다",
+      "completed_at": "2026-12-02T18:20:52+0900"
+    }
+  ],
+  "created_at": "2026-12-02T16:33:20+0900",
+  "completed_at": "2026-12-02T21:47:22+0900"
+}

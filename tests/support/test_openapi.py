@@ -120,6 +120,84 @@ def test_value_matching_no_branch_of_any_of_is_reported() -> None:
     assert mismatches(DOCUMENT, schema["schema"], {"code": "C"}) != []
 
 
+NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+
+
+def test_null_type_accepts_only_null() -> None:
+    """type이 null인 스키마는 null만 받는다. 값이 없으면 null로 담는 필드를 대조할 때 쓴다."""
+    assert mismatches(DOCUMENT, {"type": "null"}, None) == []
+    for value in ("", 0, False, [], {}):
+        found = mismatches(DOCUMENT, {"type": "null"}, value)
+        assert any("null이 아니다" in problem for problem in found), (value, found)
+
+
+def test_nullable_field_accepts_its_type_or_null_but_nothing_else() -> None:
+    assert mismatches(DOCUMENT, NULLABLE_STRING, "견본 작가") == []
+    assert mismatches(DOCUMENT, NULLABLE_STRING, None) == []
+    assert mismatches(DOCUMENT, NULLABLE_STRING, 1) != []
+
+
+def test_number_type_accepts_integers_and_reals_but_not_booleans_or_strings() -> None:
+    """type이 number인 스키마는 정수와 실수를 받는다. 평가 라벨(float | None)을 대조할 때 쓴다."""
+    for value in (0.25, -0.5, 0, 3):
+        assert mismatches(DOCUMENT, {"type": "number"}, value) == [], value
+    for value in (True, "0.25", None, [0.25]):
+        found = mismatches(DOCUMENT, {"type": "number"}, value)
+        assert any("수가 아니다" in problem for problem in found), (value, found)
+
+
+def test_boolean_type_accepts_only_booleans() -> None:
+    """type이 boolean인 스키마는 true와 false만 받는다. 0과 1, 문자열은 받지 않는다."""
+    for value in (True, False):
+        assert mismatches(DOCUMENT, {"type": "boolean"}, value) == [], value
+    for value in (0, 1, "true", None):
+        found = mismatches(DOCUMENT, {"type": "boolean"}, value)
+        assert any("불리언이 아니다" in problem for problem in found), (value, found)
+
+
+DATE_TIME = {"type": "string", "format": "date-time"}
+
+
+@pytest.mark.parametrize("value", ["2026-12-01T12:05:00Z", "2026-12-01T12:05:00.123456+09:00"])
+def test_date_time_format_accepts_a_date_time_with_an_offset(value: str) -> None:
+    assert mismatches(DOCUMENT, DATE_TIME, value) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # 시간대가 없으면 어느 시각인지 모른다(RFC 3339는 시간대를 요구한다).
+        "2026-12-01T12:05:00",
+        "2026-12-01",
+        "12:05:00Z",
+        "어제",
+        "",
+    ],
+)
+def test_date_time_format_rejects_strings_that_are_not_date_times_with_an_offset(
+    value: str,
+) -> None:
+    found = mismatches(DOCUMENT, DATE_TIME, value)
+
+    assert any("date-time" in problem for problem in found), (value, found)
+
+
+def test_date_time_format_still_checks_the_type() -> None:
+    found = mismatches(DOCUMENT, DATE_TIME, 1764590700)
+
+    assert any("문자열이 아니다" in problem for problem in found), found
+
+
+def test_format_without_string_type_is_an_error_rather_than_skipped() -> None:
+    with pytest.raises(ValueError, match="format"):
+        mismatches(DOCUMENT, {"format": "date-time"}, "2026-12-01T12:05:00Z")
+
+
+def test_unknown_format_is_an_error_rather_than_skipped() -> None:
+    with pytest.raises(ValueError, match="email"):
+        mismatches(DOCUMENT, {"type": "string", "format": "email"}, "a@example.com")
+
+
 def test_unknown_keyword_is_an_error_rather_than_skipped() -> None:
     with pytest.raises(ValueError, match="minimum"):
         mismatches(DOCUMENT, {"type": "integer", "minimum": 1}, 0)

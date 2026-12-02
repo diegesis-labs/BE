@@ -481,6 +481,8 @@ flowchart TD
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `AuthStore` (로그인 `service`가 허용 목록, 사용자, 로그인 상태를 읽고 씁니다) | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `BookStore` (묶음 적재 `service`가 등록된 임베딩 모델을 읽고, 검증을 마친 책을 새 버전으로 저장합니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
+| `BookReader` (독자용 조회 `service`가 책 목록, 책 정보, 최신 버전의 챕터 본문을 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
+| `BookInspector` (관리자용 조회 `service`가 적재된 책의 버전, 챕터, 장면을 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).
 
@@ -495,6 +497,8 @@ flowchart TD
 테스트에서는 `app.dependency_overrides`로 이 구현체들을 가짜로 바꿉니다.
 
 묶음 적재(`app/admin/`)는 다른 기능 폴더의 테이블에 씁니다. 책 묶음의 `service`는 묶음을 읽는 `BundleReader`와 책을 저장하는 `BookStore`에만 기대고, `app/admin/router.py`가 `app/books/repository.py`의 의존성 함수로 저장소의 구현체를 넣습니다. 묶음을 읽는 어댑터는 zip을 열어 파일을 JSON과 Parquet로 읽는 데까지 하고, 규격의 검증은 `app/admin/`의 순수 로직이 합니다. 여러 기능이 함께 가리키는 `embedding_models`의 모델은 `app/core/models.py`에 둡니다([ADR-048](ADR.md#adr-048-묶음-적재의-코드-배치)).
+
+책의 조회는 부르는 사람에 따라 두 폴더로 나뉩니다. 독자용 경로와 `service`는 `app/books/`에 두고, 관리자가 적재된 책을 조회하는 경로와 `service`는 `app/admin/`의 `books_router.py`, `books_service.py`, `books_schemas.py`에 둡니다. 두 `service`는 각각 `BookReader`와 `BookInspector`에만 기대고, 두 포트의 구현은 `app/books/repository.py`의 `BooksRepository` 하나가 맡습니다. `app/admin/books_router.py`는 묶음 적재와 같은 방식으로 `app/books/repository.py`의 의존성 함수로 구현체를 넣습니다([ADR-056](ADR.md#adr-056-책-조회의-코드-배치와-읽기-포트)).
 
 
 폴더 구조는 다음과 같습니다.
@@ -511,7 +515,7 @@ BE/
 │   ├── music/             # 곡, 구간, 음원 주소
 │   ├── recommendation/    # 장면 선택, 후보 검색, 선곡 기록
 │   ├── playback/          # 재생 이벤트, 좋아요, 싫어요한 구간 제외
-│   ├── admin/             # 묶음 적재, 평가 자료 내보내기
+│   ├── admin/             # 묶음 적재, 적재된 책 조회, 평가 자료 내보내기
 │   └── adapters/          # 포트의 구현체 (pgvector, storage, google, bundle)
 ├── migrations/            # 데이터베이스 구조 변경 이력 (Alembic)
 ├── tests/                 # app/ 과 같은 구조로 둔다.
@@ -539,10 +543,12 @@ BE/
 
 다만 헬스체크(`health/`)처럼 규칙도 저장할 데이터도 없는 기능 폴더에는 `router.py`와 `schemas.py`만 둡니다.
 
+여러 기능 폴더가 함께 쓰는 요청과 응답의 타입은 `app/core/schemas.py`에 하나만 둡니다. 응답의 시각, 경로의 번호, 챕터 본문의 문단과 문장이 여기에 듭니다([ADR-059](ADR.md#adr-059-여러-기능-폴더가-함께-쓰는-요청과-응답의-타입을-두는-곳)).
+
 정해진 오류는 `app/core/errors.py`의 장치로 내고 OpenAPI 문서에 싣습니다. 오류가 나는 곳에 따라 세 갈래로 적습니다([ADR-052](ADR.md#adr-052-openapi-문서에-경로가-내는-오류-응답을-모두-싣는다)).
 
 - **기능 코드가 직접 내는 오류:** 그 오류를 내는 모듈에 `ErrorKind`로 두고, 그것으로 예외를 던집니다. 그리고 그 오류를 내는 경로 함수나 의존성 함수에 `raises`로 적습니다. `service`가 내는 오류는 그 `service`를 부르는 경로 함수에 적습니다. 오류의 `detail`이 담는 항목의 모양(`DetailItems`)은 `schemas.py`가 아니라 그 `ErrorKind` 옆에 둡니다. 같은 `code`는 앱 전체에서 `ErrorKind` 하나로 정의하고, 여러 곳에서 내면 그 하나를 가져다 씁니다.
-- **요청 검증의 실패(`400 VALIDATION_ERROR`):** FastAPI가 검증하는 요청은 따로 적지 않아도 문서에 실립니다. 경로 함수가 본문을 직접 읽고 `RequestValidationError`를 던지는 경로는, 그 경로의 `responses`에 `validation_error_openapi_response()`를 `400`으로 싣습니다. 이 오류는 `raises`로 적지 않습니다.
+- **요청 검증의 실패(`400 VALIDATION_ERROR`):** FastAPI가 검증하는 요청은 따로 적지 않아도 문서에 실립니다. 다만 매개변수가 제약 없는 문자열 경로 매개변수뿐이고 요청 본문이 없는 경로는 검증이 실패할 수 없으므로 싣지 않습니다([ADR-057](ADR.md#adr-057-검증이-실패할-수-없는-경로의-문서에는-400을-싣지-않는다)). 경로 함수가 본문을 직접 읽고 `RequestValidationError`를 던지는 경로는, 그 경로의 `responses`에 `validation_error_openapi_response()`를 `400`으로 싣습니다. 이 오류는 `raises`로 적지 않습니다.
 - **앱 전체에 걸리는 오류:** 예외 처리기나 미들웨어처럼 경로 밖에서 내는 오류(`500 INTERNAL_ERROR`, `403 ORIGIN_MISMATCH`)는 앱을 조립할 때 `document_app_errors`로 등록합니다. 일부 메서드에만 걸리면 `applies_to`로 그 메서드를 고릅니다.
 
 OpenAPI 문서는 경로마다 그 경로가 거치는 함수에 적힌 오류와, 그 경로에 걸리는 앱 전체의 오류를 모아 싣습니다.
