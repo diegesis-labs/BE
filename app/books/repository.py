@@ -1,7 +1,7 @@
-"""검증을 마친 책을 저장하고 등록된 임베딩 모델을 읽는 repository.
+"""검증을 마친 책을 저장하고, 등록된 임베딩 모델과 저장된 책을 읽는 repository.
 
-스키마는 docs/ARCHITECTURE.md 6절에, 저장의 순서는 docs/API.md 4.9절의 동작 순서에 있다. 이 모듈이
-지키는 것은 다음과 같다.
+스키마는 docs/ARCHITECTURE.md 6절에, 저장의 순서는 docs/API.md 4.9절의 동작 순서에, 독자용 읽기의
+대상과 순서는 docs/API.md 4.5절과 4.6절에 있다. 이 모듈이 지키는 것은 다음과 같다.
 
 - 커밋하지 않는다. 트랜잭션의 경계는 get_db_session(app/core/database.py)이 정한다. 책의 정보, 새
   버전, 챕터, 장면, 벡터가 한 트랜잭션이어야 저장 중에 문제가 생겼을 때 전부 되돌려진다(ADR-019).
@@ -11,14 +11,22 @@
 - 등록된 모델을 담아 두지 않는다. SQL로 넣거나 뺀 모델이 다음 적재부터 반영되어야 한다(ADR-043).
 - 묶음의 규격을 검사하지 않는다. 그것은 검증 로직(app/admin/)의 일이고, 데이터베이스의 제약이
   마지막 방어선이다. 그 제약의 위반은 삼키지 않고 그대로 올린다.
+- 읽기는 SELECT만 보내고 행을 잠그지 않는다. 독자용 읽기는 is_current인 버전만 읽고, 한 기능이
+  보내는 질의의 수는 책의 크기와 상관없이 같다. 읽은 결과를 담아 두지 않는다. 다시 적재한 책이
+  다음 요청부터 보여야 하기 때문이다.
+- 데이터베이스가 담을 수 없는 값(32비트를 넘는 번호, U+0000이나 짝이 없는 서로게이트가 든
+  문자열)은 질의를 보내기 전에 가려 "없음"으로 돌려준다. 질의의 예외를 잡아 바꾸지 않는다. 실패한
+  문장은 그 트랜잭션의 뒤 문장을 모두 실패시키고, 예외를 넓게 잡으면 다른 오류까지 숨기기
+  때문이다(ADR-054).
 
 ORM 객체가 아니라 문장을 실행하고, 포트의 레코드(app/core/ports.py)를 받고 돌려준다(ADR-029).
 """
 
+import re
 import struct
 import uuid
 
-from sqlalchemy import bindparam, func, insert, select, update
+from sqlalchemy import and_, bindparam, func, insert, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +40,15 @@ from app.books.models import (
 )
 from app.core.database import DbSession
 from app.core.models import EmbeddingModelModel
-from app.core.ports import BookToStore, EmbeddingModelInfo, SceneToStore
+from app.core.ports import (
+    BookListEntry,
+    BookOutline,
+    BookToStore,
+    ChapterBody,
+    ChapterOutline,
+    EmbeddingModelInfo,
+    SceneToStore,
+)
 
 # 평가 라벨의 tags와 gems가 없으면 SQL의 NULL로 넣는다. JSONB의 기본 동작은 파이썬의 None을 JSON의
 # null로 넣으므로, 이 두 값은 None을 SQL의 NULL로 넣는 타입으로 묶는다(ARCHITECTURE.md 6절).
@@ -68,11 +84,25 @@ _INSERT_SCENE_EMBEDDINGS = insert(SceneEmbeddingModel).values(
 )
 
 
-class BooksRepository:
-    """BookStore(app/core/ports.py)를 구조적으로 만족한다.
+# PostgreSQL의 integer(32비트)가 담는 범위. 챕터와 버전의 번호는 이 타입의 컬럼이다.
+_INTEGER_MIN = -(2**31)
+_INTEGER_MAX = 2**31 - 1
 
-    책을 읽는 기능(책 목록, 챕터 본문, 장면 찾기)은 책을 조회하는 Epic(E4)이 더한다. 책이나 버전을
-    지우고 임베딩 모델을 넣고 빼는 메서드는 두지 않는다. 그 일은 SQL로만 한다(ADR-043, D-58).
+# 데이터베이스가 담을 수 없는 글자. U+0000은 text에 담기지 않고, 짝이 없는 서로게이트는 UTF-8로
+# 나타낼 수 없다(docs/GLOSSARY.md). 묶음의 검증(app/admin/validation.py)이 거부하는 글자와 같다.
+_UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
+
+# 현재 버전(is_current)과 그 책을 잇는 조건. 독자용 읽기는 이 버전만 읽는다(ADR-013).
+_CURRENT_VERSION_OF_BOOK = and_(
+    BookVersionModel.book_id == BookModel.id, BookVersionModel.is_current.is_(True)
+)
+
+
+class BooksRepository:
+    """BookStore와 BookReader(app/core/ports.py)를 구조적으로 만족한다.
+
+    책이나 버전을 지우고 임베딩 모델을 넣고 빼는 메서드는 두지 않는다. 그 일은 SQL로만 한다
+    (ADR-043, D-58). 장면과 옛 버전을 읽는 기능은 독자용 포트에 없다(ADR-056).
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -120,6 +150,121 @@ class BooksRepository:
         await self._insert_chapters(version_id, book)
         await self._insert_scenes_and_embeddings(version_id, book.scenes)
         return version_no
+
+    async def list_books(self) -> list[BookListEntry]:
+        """책과 현재 버전의 챕터 수를 처음 적재한 순서로 모두 돌려준다. 질의 하나로 읽는다.
+
+        순서는 books.created_at의 오름차순이고, 같으면 id의 코드 포인트 순서다(ADR-054). id는
+        COLLATE "C"로 비교한다. 데이터베이스의 로캘이 문장 부호를 건너뛰고 비교하면 운영과 테스트의
+        순서가 달라지기 때문이다. updated_at으로 정렬하지 않는다. 다시 적재해도 순서가 그대로여야
+        한다.
+        """
+        rows = await self._session.execute(
+            select(
+                BookModel.id,
+                BookModel.title,
+                BookModel.author,
+                BookModel.language,
+                func.count(ChapterModel.chapter_no).label("chapter_count"),
+            )
+            .join(BookVersionModel, _CURRENT_VERSION_OF_BOOK)
+            .outerjoin(ChapterModel, ChapterModel.book_version_id == BookVersionModel.id)
+            .group_by(BookModel.id)
+            .order_by(BookModel.created_at, BookModel.id.collate("C"))
+        )
+        return [
+            BookListEntry(
+                id=row.id,
+                title=row.title,
+                author=row.author,
+                language=row.language,
+                chapter_count=row.chapter_count,
+            )
+            for row in rows
+        ]
+
+    async def get_book(self, book_id: str) -> BookOutline | None:
+        """책 한 권의 정보와 현재 버전의 챕터 목록을 질의 하나로 읽는다. 없으면 None이다.
+
+        챕터는 chapter_no의 오름차순이다. 챕터의 본문(content)은 읽지 않으며, 번호, 제목, 문장
+        범위만 고른다. 책 정보와 챕터를 한 문장으로 읽으므로 그 사이에 다시 적재되어도 서로 다른
+        버전의 값이 섞이지 않는다.
+        """
+        if not _storable_text(book_id):
+            return None
+        rows = (
+            await self._session.execute(
+                select(
+                    BookModel.id,
+                    BookModel.title,
+                    BookModel.author,
+                    BookModel.language,
+                    BookVersionModel.version_no,
+                    ChapterModel.chapter_no,
+                    ChapterModel.title.label("chapter_title"),
+                    ChapterModel.first_sentence_idx,
+                    ChapterModel.last_sentence_idx,
+                )
+                .join(BookVersionModel, _CURRENT_VERSION_OF_BOOK)
+                .join(ChapterModel, ChapterModel.book_version_id == BookVersionModel.id)
+                .where(BookModel.id == book_id)
+                .order_by(ChapterModel.chapter_no)
+            )
+        ).all()
+        if not rows:
+            return None
+        first = rows[0]
+        return BookOutline(
+            id=first.id,
+            title=first.title,
+            author=first.author,
+            language=first.language,
+            version_no=first.version_no,
+            chapters=tuple(
+                ChapterOutline(
+                    chapter_no=row.chapter_no,
+                    title=row.chapter_title,
+                    first_sentence_idx=row.first_sentence_idx,
+                    last_sentence_idx=row.last_sentence_idx,
+                )
+                for row in rows
+            ),
+        )
+
+    async def get_chapter(self, book_id: str, chapter_no: int) -> ChapterBody | None:
+        """현재 버전의 챕터 하나를 본문과 함께 질의 하나로 읽는다. 없으면 None이다.
+
+        본문은 chapters.content의 paragraphs 그대로이며, 문단이나 문장을 다시 나누거나 세지 않는다
+        (ADR-012). 0, 음수, 마지막 번호보다 큰 번호는 그런 챕터가 없으므로 None이다.
+        """
+        if not _storable_text(book_id) or not _INTEGER_MIN <= chapter_no <= _INTEGER_MAX:
+            return None
+        row = (
+            await self._session.execute(
+                select(
+                    BookVersionModel.book_id,
+                    BookVersionModel.version_no,
+                    ChapterModel.chapter_no,
+                    ChapterModel.title,
+                    ChapterModel.content,
+                )
+                .join(ChapterModel, ChapterModel.book_version_id == BookVersionModel.id)
+                .where(
+                    BookVersionModel.book_id == book_id,
+                    BookVersionModel.is_current.is_(True),
+                    ChapterModel.chapter_no == chapter_no,
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        return ChapterBody(
+            book_id=row.book_id,
+            version_no=row.version_no,
+            chapter_no=row.chapter_no,
+            title=row.title,
+            paragraphs=row.content["paragraphs"],
+        )
 
     async def _upsert_and_lock_book(self, book: BookToStore) -> None:
         """books에 행을 넣거나, 이미 있으면 제목, 저자, 언어를 새 값으로 덮어쓴다.
@@ -208,6 +353,11 @@ class BooksRepository:
         ]
         if embeddings:
             await self._session.execute(_INSERT_SCENE_EMBEDDINGS, embeddings)
+
+
+def _storable_text(value: str) -> bool:
+    """데이터베이스의 text에 담을 수 있는 문자열인지. 담을 수 없으면 그 값의 행도 있을 수 없다."""
+    return _UNSTORABLE_CHARACTER.search(value) is None
 
 
 def _as_real(value: float | None) -> float | None:

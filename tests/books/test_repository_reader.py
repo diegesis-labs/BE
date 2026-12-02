@@ -224,27 +224,35 @@ async def test_list_books_orders_by_first_load_and_counts_current_chapters(
         # 문장 부호를 건너뛰고 비교하면 `ab`가 먼저 나온다. 운영과 테스트의 로캘이 달라도 순서는
         # 같아야 한다.
         (("ab", "a-c"), ["a-c", "ab"]),
+        # 두 권으로는 순서를 정하지 않은 구현이 우연히 맞을 수 있다(집계의 해시 순서 등). 여러 권을
+        # 섞인 순서로 저장해 우연히 맞을 가능성을 없앤다.
+        (
+            ("d-book", "b-book", "f-book", "a-book", "e-book", "c-book"),
+            ["a-book", "b-book", "c-book", "d-book", "e-book", "f-book"],
+        ),
     ],
-    ids=["a-book-b-book", "code-point-order"],
+    ids=["a-book-b-book", "code-point-order", "six-books"],
 )
 async def test_list_books_orders_books_loaded_at_the_same_time_by_id(
     db_engine: AsyncEngine,
     db_session_factory: async_sessionmaker[AsyncSession],
-    saved_ids: tuple[str, str],
+    saved_ids: tuple[str, ...],
     expected_ids: list[str],
 ) -> None:
-    """TC-4.2.3: 한 트랜잭션 안에서 두 책을 저장해 created_at을 같게 만든 뒤 목록을 읽는다.
+    """TC-4.2.3: 한 트랜잭션 안에서 책들을 저장해 created_at을 같게 만든 뒤 목록을 읽는다.
 
-    저장한 순서는 기대하는 순서의 반대다. 그래서 순서를 정하지 않아 넣은 순서대로 나와도 실패한다.
+    저장한 순서는 기대하는 순서와 다르다. 그래서 순서를 정하지 않아 넣은 순서대로 나와도 실패한다.
     """
     async with db_session_factory() as session:
         repository = BooksRepository(session)
         for book_id in saved_ids:
             await repository.save_book_version(replace(another_book(), id=book_id))
         await session.commit()
-    # 전제: 두 책의 created_at이 같다.
+    # 전제: 책들의 created_at이 모두 같고, 저장한 순서가 기대하는 순서가 아니다.
     created_at = await created_at_by_id(db_engine)
-    assert created_at[saved_ids[0]] == created_at[saved_ids[1]]
+    assert sorted(created_at) == sorted(saved_ids)
+    assert len(set(created_at.values())) == 1
+    assert list(saved_ids) != expected_ids
 
     async with db_session_factory() as session:
         entries = await BooksRepository(session).list_books()

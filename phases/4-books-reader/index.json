@@ -21,7 +21,10 @@
     {
       "step": 2,
       "name": "reader-repository",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-02T16:56:08+0900",
+      "summary": "app/books/repository.py의 BooksRepository에 BookReader의 세 기능을 더했다 — list_books는 질의 하나(books JOIN is_current 버전 LEFT JOIN chapters, GROUP BY books.id, ORDER BY created_at, id COLLATE \"C\"로 코드 포인트 순서; 테스트 DB가 en_US.utf8이라 로캘 순서와 다름), get_book은 질의 하나(책·현재 버전·챕터의 번호/제목/문장 범위를 JOIN, content는 고르지 않음, chapter_no 오름차순, 행이 없으면 None), get_chapter는 질의 하나(현재 버전 JOIN 챕터, content의 paragraphs 그대로, 없으면 None); SELECT만 보내고 잠그거나 커밋하지 않으며, 담을 수 없는 값은 질의 전에 가린다 — book_id에 U+0000이나 짝이 없는 서로게이트(app/admin/validation.py와 같은 정규식 [\\x00\\ud800-\\udfff])가 있거나 chapter_no가 -2**31~2**31-1 밖이면 문장을 보내지 않고 None(예외를 잡지 않음). tests/support/books.py에 normal_book() -> BookToStore, old_book() -> BookToStore, another_book() -> BookToStore(testcase.md 머리 그대로; 벡터는 test-random 먼저, 다른 책은 title '등대지기'·챕터 (1, 제1장, 0~1)·장면 a1), sized_book(book_id: str, *, chapter_count: int, scene_count: int) -> BookToStore(챕터마다 max(2, ceil(scene_count/chapter_count))문장·문단 하나, 장면 z<n>은 문장 n 하나, 벡터 두 모델), async save_and_commit(session_factory: async_sessionmaker[AsyncSession], book: BookToStore) -> int(새 세션에서 저장하고 커밋)를 더했다",
+      "completed_at": "2026-12-02T17:13:21+0900"
     },
     {
       "step": 3,
