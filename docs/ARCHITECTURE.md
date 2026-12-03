@@ -134,12 +134,15 @@ flowchart TD
 
 ```sql
 -- 개념 예시: 싫어요한 구간을 처음부터 빼고, 장면과 가장 가까운 구간 k개를 가져온다.
-SELECT s.track_id, s.id AS segment_id,
+SELECT v.track_id, s.id AS segment_id,
        e.embedding <=> :scene_vector AS distance        -- <=> 는 코사인 거리
 FROM segment_embeddings e
 JOIN track_segments s ON s.id = e.segment_id
+JOIN track_versions v ON v.id = s.track_version_id
+JOIN tracks t ON t.id = v.track_id
 WHERE e.embedding_model_id = :model_id
-  AND s.is_active                                       -- 다시 나누기 전의 옛 구간은 뺀다
+  AND v.is_current                                      -- 곡마다 최신 버전의 구간만 본다
+  AND NOT t.is_excluded                                 -- 검색에서 뺀 곡은 보지 않는다
   AND NOT EXISTS (SELECT 1 FROM segment_blocks b
                   WHERE b.user_id = :user_id AND b.segment_id = s.id)
 ORDER BY distance
@@ -148,7 +151,9 @@ LIMIT :k;
 
 이 검색은 벡터 인덱스 없이 모든 구간과 정확하게 비교합니다. 그래서 조건에 맞는 구간이 k개 이상이면 언제나 k개를 돌려받습니다. 이렇게 정한 이유는 [ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)에 있습니다. 조건에 맞는 구간이 하나도 없고 지정 곡도 없으면 후보 목록은 비어 있습니다.
 
-그리고 이전에 이미 나온 곡을 따로 빼지는 않습니다. 제외하는 것은 사용자가 싫어요를 누른 구간뿐입니다.
+검색의 대상은 곡마다 최신 버전의 구간이며, 검색에서 빼기로 표시한 곡(`tracks.is_excluded`)의 구간은 대상에서 빠집니다(6절의 음악 영역).
+
+그리고 이전에 이미 나온 곡을 따로 빼지는 않습니다. 사용자마다 제외하는 것은 그 사용자가 싫어요를 누른 구간뿐입니다.
 
 **지정 곡**은 직접 언급 장면의 본문에 언급된 바로 그 곡입니다. 책 묶음은 언급된 곡의 제목과 아티스트만 담고 있으며(`scenes.mentioned_tracks`), 그 곡을 실제 음원에 잇는 일은 백엔드가 합니다. 지정 곡은 우리 음악 목록이 아니라 Spotify로 재생하고, 후보 목록의 맨 앞에 두어 프론트엔드가 먼저 틀게 합니다. 지정 곡을 재생할 수 없을 때에도 장면의 벡터로 찾은 후보가 뒤에 있으므로, 분위기가 비슷한 곡을 틀 수 있습니다. 그리고 선곡 기록에는 "이 후보가 뽑힌 이유"를 지정 곡과 임베딩 가운데 하나로 남깁니다. Spotify와 연동하는 방법과 지정 곡인 후보가 담을 정보는 위치 알림을 만드는 Epic에서 정합니다. 이렇게 정한 이유는 [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)에 있습니다.
 
@@ -180,9 +185,11 @@ sequenceDiagram
 
 책 묶음의 문장들은 적재할 때 `manifest.json`에 적힌 챕터의 첫 문장 인덱스에 따라 챕터별로 나누고, 문장마다 붙은 문단 시작 표시에 따라 문단으로 묶어서, 챕터마다 JSON 하나로 저장합니다(6절의 `chapters`).
 
-같은 책을 다시 올리면 기존 내용을 지우지 않고 **새 버전**으로 쌓습니다. 독자에게는 가장 최신 버전만 보이지만, 과거의 선곡 기록은 그 당시 버전의 장면을 계속 가리킵니다. 같은 책의 묶음이 동시에 올라오면 `books`의 행 잠금으로 한 번에 하나씩 저장합니다([ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)).
+같은 책을 다시 올리면 기존 내용을 지우지 않고 **새 버전**으로 쌓습니다. 독자에게는 가장 최신 버전만 보이지만, 과거의 선곡 기록은 그 당시 버전의 장면을 계속 가리킵니다. 같은 책의 묶음이 동시에 올라오면 `books`의 행 잠금으로 한 번에 하나씩 저장합니다([ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)). 이렇게 정한 이유는 [ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)에 있습니다.
 
-한편 음악 묶음은 AI 레포가 붙인 곡 ID를 기준으로 **새 곡은 추가하고 기존 곡은 갱신**합니다. 곡과 구간은 지우지 않으며, 구간을 새로 나눈 묶음을 올리면 그 곡의 옛 구간은 **비활성화**하여 검색에서만 뺍니다. 그래서 과거의 선곡 기록이 가리키는 곡과 구간은 언제나 남아 있습니다. 다시 올릴 때의 자세한 규칙은 [AI_CONTRACT.md 6절](AI_CONTRACT.md#6-같은-것을-다시-올릴-때)에, 이렇게 정한 이유는 [ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)에 있습니다.
+음악 묶음도 같은 방식으로 쌓습니다. 묶음 하나에는 여러 곡이 들어 있으며, AI 레포가 붙인 곡 ID를 기준으로 **묶음에 든 곡마다 새 버전**을 만듭니다. 구간과 구간의 벡터는 버전에 속하고, 검색에는 곡마다 최신 버전의 구간만 쓰입니다. 묶음에 없는 곡은 건드리지 않으므로, 큰 음악 목록은 곡을 기준으로 여러 묶음에 나눠 올릴 수 있습니다. 과거의 선곡 기록은 당시 버전의 구간을 계속 가리킵니다. 같은 곡이 든 묶음이 동시에 올라오면 `tracks`의 행 잠금으로 한 번에 하나씩 저장합니다. 다시 올릴 때의 자세한 규칙은 [AI_CONTRACT.md 6절](AI_CONTRACT.md#6-같은-것을-다시-올릴-때)에, 이렇게 정한 이유는 [ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)에 있습니다.
+
+음원 파일은 묶음에 들어 있지 않고 AI팀이 오브젝트 저장소에 먼저 올려 둡니다. 그래서 백엔드는 음악 묶음을 검증할 때 묶음에 적힌 음원 파일이 저장소에 실제로 있는지를 확인하고, 하나라도 없으면 적재하지 않습니다([ADR-061](ADR.md#adr-061-음악-묶음-검증의-확정과-큰-묶음을-올리는-방법)). 관리자는 적재된 음악을 곡과 버전별로 조회하고, 서명된 주소로 음원을 들어 볼 수 있습니다([API.md 4.12절](API.md#412-관리자-적재된-음악-조회), [ADR-063](ADR.md#adr-063-관리자가-적재된-음악을-조회하는-api)).
 
 또한 적재 과정을 "묶음을 읽고 검증하는 단계"와 "저장하는 단계"로 나누어 둡니다. 그러면 2차 마일스톤에서 원본 책을 올리면 서버가 AI 모델을 호출해 분석하는 방식으로 바꾸더라도, 저장하는 단계는 그대로 다시 쓸 수 있습니다.
 
@@ -264,30 +271,41 @@ erDiagram
     jsonb mentioned_tracks "본문에 언급된 곡의 목록 (제목, 아티스트). 없으면 빈 목록"
   }
 
-  tracks ||--o{ track_segments : "나뉜다"
+  tracks ||--o{ track_versions : "버전을 가진다"
   tracks ||--o{ recommendations : "선곡된다"
   tracks ||--o{ track_likes : "좋아요를 받는다"
+  track_versions ||--o{ track_segments : "포함한다"
   track_segments ||--o{ segment_embeddings : "벡터를 가진다"
   track_segments ||--o{ segment_blocks : "싫어요를 받는다"
   tracks {
-    string id PK "AI 레포가 붙인 ID"
-    string title
-    string artist
-    int duration_ms
-    string license
-    string attribution
-    string storage_key "오브젝트 저장소 안의 위치"
+    text id PK "AI 레포가 붙인 ID. 영소문자, 숫자, 밑줄, 하이픈만 (CHECK)"
+    text title
+    text artist
+    int duration_ms "곡의 길이. 0보다 큼 (CHECK)"
+    text license
+    text attribution "화면에 표시할 저작자 표기"
+    text storage_key UK "오브젝트 저장소 안의 키. 예: audio/track_0001100.mp3"
+    boolean is_excluded "검색에서 뺀 곡인지. 기본값 false. SQL로만 바꿈"
+    timestamptz created_at "기본값 now()"
+    timestamptz updated_at "마지막으로 적재한 시각"
+  }
+  track_versions {
+    uuid id PK
+    text track_id FK "tracks 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    int version_no "1부터 세는 버전 번호. 곡 안에서 겹치지 않음 (UNIQUE)"
+    boolean is_current "검색에 쓰이는 버전인지. 곡마다 true는 하나 (부분 UNIQUE)"
+    timestamptz created_at "기본값 now()"
   }
   track_segments {
-    string id PK "AI 레포가 붙인 ID"
-    string track_id FK
-    int start_ms
-    int end_ms
-    float valence "평가 라벨 (없을 수 있음)"
-    float arousal "평가 라벨 (없을 수 있음)"
-    json tags "평가 라벨 (없을 수 있음)"
-    json gems "평가 라벨 (없을 수 있음)"
-    bool is_active "검색 대상인지"
+    uuid id PK
+    uuid track_version_id FK "버전을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text external_id "AI 레포가 붙인 ID. 버전 안에서 겹치지 않음 (UNIQUE)"
+    int start_ms "구간이 시작하는 위치"
+    int end_ms "구간이 끝나는 위치. start_ms보다 큼 (CHECK)"
+    real valence "평가 라벨. 없을 수 있음 (NULL)"
+    real arousal "평가 라벨. 없을 수 있음 (NULL)"
+    jsonb tags "평가 라벨. 없을 수 있음 (NULL)"
+    jsonb gems "평가 라벨. 없을 수 있음 (NULL)"
   }
 
   embedding_models ||--o{ scene_embeddings : "만든다"
@@ -304,9 +322,9 @@ erDiagram
     vector embedding "차원을 고정하지 않음. 길이 1로 정규화한 값"
   }
   segment_embeddings {
-    string segment_id PK
-    int embedding_model_id PK
-    vector embedding
+    uuid segment_id PK "FK. 구간을 지우면 함께 지움 (ON DELETE CASCADE)"
+    int embedding_model_id PK "FK. 벡터가 남아 있는 모델은 지울 수 없음"
+    vector embedding "차원을 고정하지 않음. 길이 1로 정규화한 값"
   }
 
   reading_progress {
@@ -326,7 +344,7 @@ erDiagram
     string selection_reason "designated 또는 embedding"
     int embedding_model_id FK
     string track_id FK
-    string segment_id FK
+    uuid segment_id FK
     float similarity "장면과 구간의 유사도"
     timestamp created_at
   }
@@ -344,7 +362,7 @@ erDiagram
   }
   segment_blocks {
     uuid user_id PK
-    string segment_id PK
+    uuid segment_id PK
     timestamp created_at
   }
 ```
@@ -406,10 +424,26 @@ erDiagram
   - 제약을 이렇게 정한 이유는 [ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)에 있습니다.
 
 - **음악 영역**
-  - 곡이 여러 구간으로 나뉘고, 벡터는 구간마다 붙습니다.
-  - 곡과 구간의 ID는 AI 레포가 붙인 것을 그대로 씁니다.
-  - 구간의 `is_active`는 검색 대상인지를 뜻하며, 곡과 구간은 지우지 않습니다(5절).
-  - 구간에도 장면과 같은 평가 라벨 네 컬럼이 붙습니다(책 영역의 "평가 라벨").
+  - **곡과 버전:** 곡 하나가 여러 버전을 가질 수 있고, 구간은 특정 버전에 속합니다. 책 영역의 책과 버전과 같은 모양입니다.
+    - `tracks`의 제목, 아티스트, 길이, 라이선스, 저작자 표기는 가장 최근에 적재한 묶음의 값이며, 같은 곡을 다시 올리면 덮어씁니다.
+    - 버전의 번호는 곡 안에서 겹치지 않습니다(`UNIQUE (track_id, version_no)`).
+    - 검색에 쓰이는 버전은 곡마다 하나뿐입니다(`is_current`가 `true`인 행에 건 `track_id`의 부분 유니크 인덱스).
+    - 묶음에 든 곡마다 새 버전이 생기며, 구간을 나누는 방식이나 벡터나 평가 라벨 가운데 무엇이 바뀌었든 마찬가지입니다(5절).
+  - **곡의 ID와 음원:** 곡의 ID는 AI 레포가 붙인 것을 그대로 쓰며, 영소문자, 숫자, 밑줄, 하이픈으로 된 64자 이하의 값입니다(`CHECK`).
+    - `storage_key`는 오브젝트 저장소 안의 키이며, 묶음에 적힌 음원 파일의 이름 앞에 `audio/`를 붙인 값입니다. 두 곡이 같은 음원 파일을 가리킬 수 없습니다(`UNIQUE`).
+    - 한 번 적재한 곡의 `storage_key`는 바뀌지 않습니다. 구간의 위치가 그 음원 파일을 기준으로 하기 때문입니다([AI_CONTRACT.md 3.5절](AI_CONTRACT.md#35-음원-파일)).
+  - **구간:** 시작 위치와 끝 위치로 범위를 표현합니다.
+    - `external_id`는 묶음 안에서 구간과 벡터를 잇는 ID이며 한 버전 안에서만 겹치지 않습니다(`UNIQUE (track_version_id, external_id)`). 그래서 범위가 같은 구간이라도 버전이 다르면 `track_segments`의 다른 행입니다.
+    - 구간의 길이에는 하한과 상한을 두지 않습니다. 구간이 하나도 없는 버전도 있을 수 있으며, 그 곡은 검색에 나오지 않습니다.
+    - 구간에도 장면과 같은 평가 라벨 네 컬럼이 붙습니다(책 영역의 "평가 라벨").
+  - **검색에서 빼기:** `tracks.is_excluded`가 `true`인 곡은 최신 버전의 구간이 있더라도 검색에 나오지 않습니다.
+    - 이 값은 묶음 적재로 바뀌지 않으며, 백엔드 담당자가 SQL로만 바꿉니다. 저작권 같은 문제가 생긴 곡을 묶음을 다시 올리지 않고 곧바로 빼기 위한 것입니다([DECISIONS.md](DECISIONS.md)의 D-62).
+    - 싫어요(`segment_blocks`)는 사용자마다 구간을 빼는 것이고, 이 값은 모든 사용자에게서 곡을 빼는 것입니다.
+  - **지우기:** 음악 영역 안의 외래 키는 모두 `ON DELETE CASCADE`입니다.
+    - 그래서 `tracks`의 행 하나를 지우면 그 곡의 버전, 구간, 구간 벡터가 함께 지워집니다. 운영 중에 곡을 지우는 기능은 없으며, 지울 때에는 SQL을 씁니다.
+    - 기록 영역의 테이블이 곡과 구간을 가리키는 외래 키의 동작은 그 테이블을 만드는 Epic에서 정합니다.
+  - **비어 있을 수 있는 컬럼:** 이 영역의 컬럼은 평가 라벨 네 컬럼을 빼면 모두 `NOT NULL`입니다.
+  - 음악을 이렇게 쌓는 이유는 [ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)에 있습니다.
 
 - **임베딩 영역**
   - **임베딩 모델의 허용 목록:** `embedding_models`는 백엔드가 받는 임베딩 모델의 허용 목록이며, 묶음은 이 테이블에 있는 모델의 벡터만 담을 수 있습니다(7절).
@@ -475,7 +509,7 @@ flowchart TD
 | 포트                                     | MVP에서 쓰는 어댑터                     | 나중에 바꿀 수 있는 것          |
 | -------------------------------------- | -------------------------------- | ---------------------- |
 | `VectorSearch`                         | pgvector                         | Qdrant 같은 전용 벡터 데이터베이스 |
-| `ObjectStorage` (음원 파일의 서명된 주소를 발급합니다) | 로컬 파일시스템, 배포 환경에서는 Cloudflare R2 | S3, GCS            |
+| `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | 로컬 파일시스템, 배포 환경에서는 Cloudflare R2 | S3, GCS            |
 | `IdentityProvider`                     | Google                           | 다른 소셜 로그인              |
 | `BundleReader`                         | zip 묶음                           | AI 모델 서비스 호출 (2차 마일스톤) |
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
@@ -515,7 +549,7 @@ BE/
 │   ├── music/             # 곡, 구간, 음원 주소
 │   ├── recommendation/    # 장면 선택, 후보 검색, 선곡 기록
 │   ├── playback/          # 재생 이벤트, 좋아요, 싫어요한 구간 제외
-│   ├── admin/             # 묶음 적재, 적재된 책 조회, 평가 자료 내보내기
+│   ├── admin/             # 묶음 적재, 적재된 책과 음악 조회, 평가 자료 내보내기
 │   └── adapters/          # 포트의 구현체 (pgvector, storage, google, bundle)
 ├── migrations/            # 데이터베이스 구조 변경 이력 (Alembic)
 ├── tests/                 # app/ 과 같은 구조로 둔다.
