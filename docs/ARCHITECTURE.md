@@ -189,7 +189,7 @@ sequenceDiagram
 
 음악 묶음도 같은 방식으로 쌓습니다. 묶음 하나에는 여러 곡이 들어 있으며, AI 레포가 붙인 곡 ID를 기준으로 **묶음에 든 곡마다 새 버전**을 만듭니다. 구간과 구간의 벡터는 버전에 속하고, 검색에는 곡마다 최신 버전의 구간만 쓰입니다. 묶음에 없는 곡은 건드리지 않으므로, 큰 음악 목록은 곡을 기준으로 여러 묶음에 나눠 올릴 수 있습니다. 과거의 선곡 기록은 당시 버전의 구간을 계속 가리킵니다. 같은 곡이 든 묶음이 동시에 올라오면 `tracks`의 행 잠금으로 한 번에 하나씩 저장합니다. 다시 올릴 때의 자세한 규칙은 [AI_CONTRACT.md 6절](AI_CONTRACT.md#6-같은-것을-다시-올릴-때)에, 이렇게 정한 이유는 [ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)에 있습니다.
 
-음원 파일은 묶음에 들어 있지 않고 AI팀이 오브젝트 저장소에 먼저 올려 둡니다. 그래서 백엔드는 음악 묶음을 검증할 때 묶음에 적힌 음원 파일이 저장소에 실제로 있는지를 확인하고, 하나라도 없으면 적재하지 않습니다([ADR-061](ADR.md#adr-061-음악-묶음-검증의-확정과-큰-묶음을-올리는-방법)). 관리자는 적재된 음악을 곡과 버전별로 조회하고, 서명된 주소로 음원을 들어 볼 수 있습니다([API.md 4.12절](API.md#412-관리자-적재된-음악-조회), [ADR-063](ADR.md#adr-063-관리자가-적재된-음악을-조회하는-api)).
+음원 파일은 묶음에 들어 있지 않고 AI팀이 오브젝트 저장소에 먼저 올려 둡니다. 그래서 백엔드는 음악 묶음의 검증에서 오류가 없으면 묶음에 적힌 음원 파일이 저장소에 실제로 있는지를 확인하고, 하나라도 없으면 적재하지 않습니다([ADR-061](ADR.md#adr-061-음악-묶음-검증의-확정과-큰-묶음을-올리는-방법), [ADR-065](ADR.md#adr-065-음악-묶음-적재의-거부-조건-보강과-음원을-확인하는-때와-방법)). 관리자는 적재된 음악을 곡과 버전별로 조회하고, 서명된 주소로 음원을 들어 볼 수 있습니다([API.md 4.12절](API.md#412-관리자-적재된-음악-조회), [ADR-063](ADR.md#adr-063-관리자가-적재된-음악을-조회하는-api)).
 
 또한 적재 과정을 "묶음을 읽고 검증하는 단계"와 "저장하는 단계"로 나누어 둡니다. 그러면 2차 마일스톤에서 원본 책을 올리면 서버가 AI 모델을 호출해 분석하는 방식으로 바꾸더라도, 저장하는 단계는 그대로 다시 쓸 수 있습니다.
 
@@ -509,7 +509,7 @@ flowchart TD
 | 포트                                     | MVP에서 쓰는 어댑터                     | 나중에 바꿀 수 있는 것          |
 | -------------------------------------- | -------------------------------- | ---------------------- |
 | `VectorSearch`                         | pgvector                         | Qdrant 같은 전용 벡터 데이터베이스 |
-| `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | 로컬 파일시스템, 배포 환경에서는 Cloudflare R2 | S3, GCS            |
+| `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | `app/adapters/storage.py`의 Cloudflare R2 어댑터. 로컬에서도 같은 버킷을 읽습니다 | S3, GCS            |
 | `IdentityProvider`                     | Google                           | 다른 소셜 로그인              |
 | `BundleReader`                         | zip 묶음                           | AI 모델 서비스 호출 (2차 마일스톤) |
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
@@ -517,6 +517,8 @@ flowchart TD
 | `BookStore` (묶음 적재 `service`가 등록된 임베딩 모델을 읽고, 검증을 마친 책을 새 버전으로 저장합니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `BookReader` (독자용 조회 `service`가 책 목록, 책 정보, 최신 버전의 챕터 본문을 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `BookInspector` (관리자용 조회 `service`가 적재된 책의 버전, 챕터, 장면을 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
+| `MusicStore` (묶음 적재 `service`가 등록된 임베딩 모델과 이미 적재된 곡의 음원 키를 읽고, 검증을 마친 곡들을 새 버전으로 저장합니다) | `app/music/repository.py`의 저장소 (PostgreSQL) | |
+| `TrackInspector` (관리자용 조회 `service`가 적재된 곡의 목록, 버전, 구간을 읽습니다) | `app/music/repository.py`의 저장소 (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).
 
@@ -532,7 +534,11 @@ flowchart TD
 
 묶음 적재(`app/admin/`)는 다른 기능 폴더의 테이블에 씁니다. 책 묶음의 `service`는 묶음을 읽는 `BundleReader`와 책을 저장하는 `BookStore`에만 기대고, `app/admin/router.py`가 `app/books/repository.py`의 의존성 함수로 저장소의 구현체를 넣습니다. 묶음을 읽는 어댑터는 zip을 열어 파일을 JSON과 Parquet로 읽는 데까지 하고, 규격의 검증은 `app/admin/`의 순수 로직이 합니다. 여러 기능이 함께 가리키는 `embedding_models`의 모델은 `app/core/models.py`에 둡니다([ADR-048](ADR.md#adr-048-묶음-적재의-코드-배치)).
 
+음악 묶음도 같은 경로와 같은 `service`로 받습니다. `service`는 `manifest.json`의 `bundle_type`으로 책과 음악을 가르고, 음악 묶음이면 곡을 저장하는 `MusicStore`와 음원이 있는지 확인하는 `ObjectStorage`를 씁니다. 두 묶음이 함께 쓰는 검사(필수 필드, 평가 라벨, 벡터, 무시한 필드)는 `app/admin/`의 공통 모듈 하나에 있고, 책 묶음의 검증과 음악 묶음의 검증이 그것을 씁니다. 음악 영역의 모델과 저장소는 `app/music/`에 둡니다([ADR-066](ADR.md#adr-066-음악-적재와-조회의-코드-배치)).
+
 책의 조회는 부르는 사람에 따라 두 폴더로 나뉩니다. 독자용 경로와 `service`는 `app/books/`에 두고, 관리자가 적재된 책을 조회하는 경로와 `service`는 `app/admin/`의 `books_router.py`, `books_service.py`, `books_schemas.py`에 둡니다. 두 `service`는 각각 `BookReader`와 `BookInspector`에만 기대고, 두 포트의 구현은 `app/books/repository.py`의 `BooksRepository` 하나가 맡습니다. `app/admin/books_router.py`는 묶음 적재와 같은 방식으로 `app/books/repository.py`의 의존성 함수로 구현체를 넣습니다([ADR-056](ADR.md#adr-056-책-조회의-코드-배치와-읽기-포트)).
+
+관리자가 적재된 음악을 조회하는 경로와 `service`는 `app/admin/`의 `tracks_router.py`, `tracks_service.py`, `tracks_schemas.py`에 둡니다. 이 `service`는 `TrackInspector`와, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다(ADR-066).
 
 
 폴더 구조는 다음과 같습니다.

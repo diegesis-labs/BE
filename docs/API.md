@@ -719,8 +719,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       - `audio_url`을 저장해 두었다가 나중에 다시 쓰지 않습니다. 이 주소는 `audio_url_expires_at`에 적힌 시각이 지나면 쓸 수 없게 됩니다.
       - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시는 형태를 보여 주기 위해 쿼리의 일부와 서명을 줄여 적은 것입니다.
       - 사용자가 곡을 오래 일시정지해 두었다가 다시 재생하는 경우처럼 주소가 만료된 뒤에 음원을 다시 받아야 한다면, `current_recommendation_id`를 `null`로 두고 위치 알림을 다시 보내서 새 후보 목록을 받습니다.
-    - 운영 환경의 `audio_url`은 `https://<계정 ID>.r2.cloudflarestorage.com/<버킷 이름>/audio/<음원 파일의 이름>?<서명 쿼리>`의 형태입니다. 호스트는 Cloudflare 계정마다 하나로 정해져 있고 버킷 이름은 경로에 들어갑니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 그래서 프론트엔드의 콘텐츠 보안 정책(CSP)은 `media-src`에 `https://*.r2.cloudflarestorage.com`을 허용해야 하며, 음원을 `fetch`로 직접 받아 다루면 `connect-src`에도 허용해야 합니다. 로컬에서는 설정값 `STORAGE_LOCAL_BASE_URL`([CONFIGURATION.md 3.5절](CONFIGURATION.md#35-음원-저장소))로 시작하는 주소입니다.
-    - 음원 저장소는 프론트엔드의 주소(`FRONTEND_URL`)에서 보내는 `GET`과 `HEAD` 요청, 그리고 `Range` 헤더를 CORS로 허용합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다(예: 크로스페이드).
+    - 운영 환경의 `audio_url`은 `https://<계정 ID>.r2.cloudflarestorage.com/<버킷 이름>/audio/<음원 파일의 이름>?<서명 쿼리>`의 형태입니다. 호스트는 Cloudflare 계정마다 하나로 정해져 있고 버킷 이름은 경로에 들어갑니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 그래서 프론트엔드의 콘텐츠 보안 정책(CSP)은 `media-src`에 `https://*.r2.cloudflarestorage.com`을 허용해야 하며, 음원을 `fetch`로 직접 받아 다루면 `connect-src`에도 허용해야 합니다. 로컬에서 띄운 백엔드도 같은 버킷을 읽으므로, 로컬의 `audio_url`도 같은 형태입니다([ADR-064](ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)).
+    - 음원 저장소는 운영의 프론트엔드 주소(`FRONTEND_URL`)와 프론트엔드의 개발 서버(`http://localhost:5173`)에서 보내는 `GET`과 `HEAD` 요청, 그리고 `Range` 헤더를 CORS로 허용합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다(예: 크로스페이드).
 
 ### 4.8 반응 기록
 
@@ -870,7 +870,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - 벡터의 길이가 1이 아니어도 오류가 아닙니다. 백엔드는 그 벡터를 정규화해서 저장하고, 성공 응답의 `normalized_embeddings`로 알립니다. 다만 값에 NaN이나 무한대가 있는 벡터와 길이가 0인 벡터는 `BUNDLE_INVALID`로 거부합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)).
     - 같은 책을 다시 올리면 기존 내용을 지우지 않고 새 버전으로 쌓으며, 독자에게는 가장 최신 버전만 보입니다([ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)).
     - 음악 묶음은 묶음에 든 곡마다 새 버전을 쌓으며, 검색에는 곡마다 최신 버전의 구간만 쓰입니다. 묶음에 없는 곡은 그대로 둡니다([ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)). 그래서 크기의 상한을 넘는 음악 묶음은 곡을 기준으로 여러 묶음에 나눠 따로 올립니다([AI_CONTRACT.md 3.6절](AI_CONTRACT.md#36-큰-묶음을-나눠-올리기)).
-    - 음악 묶음에 적힌 음원 파일이 오브젝트 저장소에 없으면 `BUNDLE_INVALID`로 거부합니다. 이미 적재된 곡의 음원 파일 이름을 바꿔 올렸을 때에도 마찬가지입니다. 두 오류의 `file`은 `tracks.jsonl`이고 `line_no`는 그 곡의 줄입니다. 그래서 음원을 저장소에 먼저 올린 뒤에 묶음을 올려야 합니다([AI_CONTRACT.md 3.5절](AI_CONTRACT.md#35-음원-파일)).
+    - 음악 묶음에 적힌 음원 파일이 오브젝트 저장소에 없으면 `BUNDLE_INVALID`로 거부합니다. 이미 적재된 곡의 음원 파일 이름을 바꿔 올렸을 때와, 두 곡이 같은 음원 파일을 가리킬 때에도 마찬가지입니다. 이 오류들의 `file`은 `tracks.jsonl`이고 `line_no`는 그 곡의 줄입니다. 그래서 음원을 저장소에 먼저 올린 뒤에 묶음을 올려야 합니다([AI_CONTRACT.md 3.5절](AI_CONTRACT.md#35-음원-파일)).
+    - 음원 파일이 저장소에 있는지는 묶음에 다른 오류가 없을 때에만 확인합니다. 그래서 규격의 오류가 있는 묶음의 오류 목록에는 음원이 없다는 오류가 들어 있지 않으며, 규격을 고쳐 다시 올렸을 때 나올 수 있습니다([ADR-065](ADR.md#adr-065-음악-묶음-적재의-거부-조건-보강과-음원을-확인하는-때와-방법)).
     - 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재 작업의 상태를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)). `ignored_fields`와 `normalized_embeddings`는 저장하지 않으므로 이 응답에서만 볼 수 있습니다. 적재된 내용이 어떻게 저장됐는지는 책이면 4.11절, 음악이면 4.12절의 경로로 확인합니다.
     - 묶음의 규격과 검증 항목은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다. 응답과 오류를 이렇게 정한 이유는 [ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)에 있습니다.
 
@@ -968,39 +969,44 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       B->>B: tracks.jsonl, segments.jsonl, 벡터 파일 읽기
       B-->>S: manifest.json, 곡, 구간, 구간 벡터, 읽지 못한 곳의 오류
 
-      S->>P: 등록된 임베딩 모델과, 묶음에 든 곡 가운데 이미 적재된 곡의 음원 키 조회
+      S->>P: 등록된 임베딩 모델과, 묶음의 곡 ID나 음원 키를 가진 이미 적재된 곡의 조회
       P->>DB: SELECT embedding_models, tracks
-      DB-->>P: 모델의 이름과 차원, 곡의 음원 키
-      P-->>S: 모델의 이름과 차원, 곡의 음원 키
+      DB-->>P: 모델의 이름과 차원, 곡의 ID와 음원 키
+      P-->>S: 모델의 이름과 차원, 곡의 ID와 음원 키
 
       Note over S: bundle_type이나 schema_version_no를 받을 수 없으면<br/>나머지를 검사하지 않고 422 BUNDLE_INVALID로 끝납니다.
       S->>S: 묶음 전체 검증 (AI_CONTRACT.md 5절)
       S->>S: 규격에 없는 필드 모으기
       S->>S: 길이가 1이 아닌 벡터를 정규화하고 수 세기
-      S->>O: 묶음에 적힌 음원 파일이 있는지 확인
-      O-->>S: 저장소에 없는 음원 파일
 
       alt 오류가 하나라도 있음
         S-->>R: 오류 목록
         R-->>FE: 422 BUNDLE_INVALID (오류 목록)
       else 오류가 없음
-        S->>P: 음악 저장 (곡, 구간, 구간 벡터)
-        P->>DB: BEGIN
-        P->>DB: tracks에 넣거나 곡 정보를 갱신 (곡 ID의 순서로 그 곡들의 행을 잠금)
-        P->>DB: 곡마다 가장 큰 version_no 조회
-        DB-->>P: 곡마다 가장 큰 version_no (처음이면 없음)
-        P->>DB: 이전 버전의 is_current를 false로 변경
-        P->>DB: track_versions에 곡마다 새 버전 저장 (version_no + 1, is_current = true)
-        P->>DB: track_segments, segment_embeddings 저장
-        P->>DB: COMMIT
-        DB-->>P: 저장 완료
-        P-->>S: 곡의 수, 처음 적재한 곡의 수, 구간의 수
-        S-->>R: 적재의 요약, 무시한 필드, 정규화한 벡터의 수
-        R-->>FE: 200 (bundle_type, music, ignored_fields, normalized_embeddings)
+        S->>O: 묶음에 적힌 음원 파일이 있는지 확인
+        O-->>S: 저장소에 없는 음원 파일
+        alt 저장소에 없는 음원 파일이 있음
+          S-->>R: 오류 목록 (음원이 없는 곡)
+          R-->>FE: 422 BUNDLE_INVALID (오류 목록)
+        else 모두 있음
+          S->>P: 음악 저장 (곡, 구간, 구간 벡터)
+          P->>DB: BEGIN
+          P->>DB: tracks에 넣거나 곡 정보를 갱신 (곡 ID의 순서로 그 곡들의 행을 잠금)
+          P->>DB: 곡마다 가장 큰 version_no 조회
+          DB-->>P: 곡마다 가장 큰 version_no (처음이면 없음)
+          P->>DB: 이전 버전의 is_current를 false로 변경
+          P->>DB: track_versions에 곡마다 새 버전 저장 (version_no + 1, is_current = true)
+          P->>DB: track_segments, segment_embeddings 저장
+          P->>DB: COMMIT
+          DB-->>P: 저장 완료
+          P-->>S: 곡마다의 version_no, 처음 적재한 곡의 수, 구간의 수
+          S-->>R: 적재의 요약, 무시한 필드, 정규화한 벡터의 수
+          R-->>FE: 200 (bundle_type, music, ignored_fields, normalized_embeddings)
+        end
       end
     ```
 
-    - 음원 파일이 있는지는 묶음에 든 모든 곡에 대해 확인합니다. 저장소에 닿지 못해 확인할 수 없으면 아무것도 적재하지 않고 `500 INTERNAL_ERROR`를 응답합니다.
+    - 음원 파일이 있는지는 읽기와 검증에서 오류가 하나도 없을 때에만, 묶음에 든 모든 곡에 대해 확인합니다. 저장소에 닿지 못해 확인할 수 없으면 아무것도 적재하지 않고 `500 INTERNAL_ERROR`를 응답합니다.
     - 같은 곡이 든 묶음이 동시에 둘 올라오면, 나중에 온 요청은 `tracks`의 행 잠금에서 앞의 요청이 끝나기를 기다린 뒤 그다음 `version_no`를 받습니다. 행은 언제나 곡 ID의 순서로 잠그므로 두 요청이 서로를 기다리며 멈추지 않습니다([ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)).
     - 묶음 하나의 곡은 모두 한 트랜잭션으로 저장합니다. 저장하는 도중에 문제가 생기면 그 묶음의 곡은 하나도 저장되지 않습니다.
 
