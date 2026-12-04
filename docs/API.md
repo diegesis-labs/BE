@@ -172,6 +172,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 | [`GET /api/admin/books/{book_id}`](#411-관리자-적재된-책-조회) | 책 한 권의 정보와 버전 목록을 조회합니다. | 관리자 |
 | [`GET /api/admin/books/{book_id}/versions/{version_no}`](#411-관리자-적재된-책-조회) | 버전 하나에 저장된 챕터 목록과 개수를 조회합니다. | 관리자 |
 | [`GET /api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}`](#411-관리자-적재된-책-조회) | 버전 하나의 챕터 본문과 그 챕터에 걸친 장면을 조회합니다. | 관리자 |
+| [`GET /api/admin/tracks`](#412-관리자-적재된-음악-조회) | 적재된 곡의 목록을 조회합니다. | 관리자 |
+| [`GET /api/admin/tracks/{track_id}`](#412-관리자-적재된-음악-조회) | 곡 하나의 정보, 버전 목록, 서명된 음원 주소를 조회합니다. | 관리자 |
+| [`GET /api/admin/tracks/{track_id}/versions/{version_no}`](#412-관리자-적재된-음악-조회) | 버전 하나에 저장된 구간을 조회합니다. | 관리자 |
 
 권한이 "관리자"인 경로는 프론트엔드의 관리자 화면이 호출합니다. 관리자 화면도 다른 화면과 같은 쿠키로 로그인 상태를 보내며, 백엔드는 허용 목록에서 역할이 `admin`인 사람의 요청만 처리합니다. 허용 목록을 조회하거나 바꾸는 API는 없습니다([ADR-024](ADR.md#adr-024-허용-목록의-관리와-확인)).
 
@@ -659,15 +662,15 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
           "recommendation_id": "c41e7a90-6b2d-4f0a-b1c3-9e8d7f6a5b40",
           "selection_reason": "embedding",
           "track": {
-            "id": "trk_0042",
+            "id": "track_0001100",
             "title": "Quiet Streets",
             "artist": "Example Artist",
-            "audio_url": "https://storage.example.com/audio/trk_0042.mp3?expires=1796126700&signature=3f9a1c",
+            "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001100.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261201T120000Z&X-Amz-Expires=3600&X-Amz-Signature=3f9a1c",
             "audio_url_expires_at": "2026-12-01T13:00:00Z",
             "duration_ms": 184000,
-            "segment": { "start_ms": 30000, "end_ms": 60000 },
-            "license": "CC0 1.0",
-            "attribution": null,
+            "segment": { "start_ms": 42500, "end_ms": 96000 },
+            "license": "CC BY-NC-SA 3.0",
+            "attribution": "Quiet Streets by Example Artist, CC BY-NC-SA 3.0",
             "liked": false
           }
         },
@@ -675,10 +678,10 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
           "recommendation_id": "7b2d9e41-0c5a-4d8f-a6b3-2e1f0d9c8b7a",
           "selection_reason": "embedding",
           "track": {
-            "id": "trk_0107",
+            "id": "track_0001734",
             "title": "Grey Afternoon",
             "artist": "Another Artist",
-            "audio_url": "https://storage.example.com/audio/trk_0107.mp3?expires=1796126700&signature=8c2e4d",
+            "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001734.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261201T120000Z&X-Amz-Expires=3600&X-Amz-Signature=8c2e4d",
             "audio_url_expires_at": "2026-12-01T13:00:00Z",
             "duration_ms": 212000,
             "segment": { "start_ms": 90000, "end_ms": 120000 },
@@ -711,10 +714,13 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 보이는 범위에서 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 그래서 구간이 끝나서 멈췄거나 후보를 모두 넘겼다면, 다음 페이지에서 다시 곡이 나옵니다.
     - 후보의 `recommendation_id`는 다음 위치 알림의 `current_recommendation_id`와 4.8절의 반응 기록에 씁니다.
     - `liked`는 사용자가 그 곡에 좋아요를 누른 상태인지를 나타냅니다.
+    - `license`와 `attribution`은 모든 곡에 있으며 비어 있지 않습니다([AI_CONTRACT.md 3.2절](AI_CONTRACT.md#32-tracksjsonl)). 프론트엔드는 재생 중인 곡의 정보와 함께 `attribution`을 보여 줍니다.
     - `audio_url`은 서명된 주소입니다. 서명된 주소는 정해진 시간 동안만 유효한 임시 주소이며, 음원 파일은 이 주소로만 받을 수 있습니다. 그러므로 프론트엔드는 다음 세 가지를 지켜야 합니다.
       - `audio_url`을 저장해 두었다가 나중에 다시 쓰지 않습니다. 이 주소는 `audio_url_expires_at`에 적힌 시각이 지나면 쓸 수 없게 됩니다.
-      - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시의 `expires`와 `signature`는 형태를 보여 주기 위한 것이며, 실제 모양은 저장소 서비스에 따라 다릅니다.
+      - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시는 형태를 보여 주기 위해 쿼리의 일부와 서명을 줄여 적은 것입니다.
       - 사용자가 곡을 오래 일시정지해 두었다가 다시 재생하는 경우처럼 주소가 만료된 뒤에 음원을 다시 받아야 한다면, `current_recommendation_id`를 `null`로 두고 위치 알림을 다시 보내서 새 후보 목록을 받습니다.
+    - 운영 환경의 `audio_url`은 `https://<계정 ID>.r2.cloudflarestorage.com/<버킷 이름>/audio/<음원 파일의 이름>?<서명 쿼리>`의 형태입니다. 호스트는 Cloudflare 계정마다 하나로 정해져 있고 버킷 이름은 경로에 들어갑니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 그래서 프론트엔드의 콘텐츠 보안 정책(CSP)은 `media-src`에 `https://*.r2.cloudflarestorage.com`을 허용해야 하며, 음원을 `fetch`로 직접 받아 다루면 `connect-src`에도 허용해야 합니다. 로컬에서는 설정값 `STORAGE_LOCAL_BASE_URL`([CONFIGURATION.md 3.5절](CONFIGURATION.md#35-음원-저장소))로 시작하는 주소입니다.
+    - 음원 저장소는 프론트엔드의 주소(`FRONTEND_URL`)에서 보내는 `GET`과 `HEAD` 요청, 그리고 `Range` 헤더를 CORS로 허용합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다(예: 크로스페이드).
 
 ### 4.8 반응 기록
 
@@ -750,7 +756,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
 ### 4.9 관리자: 산출물 묶음 적재
 
-책 묶음의 적재는 Epic 3에서 구현하고, 음악 묶음의 적재는 Epic 5에서 구현합니다. 그래서 이 절의 응답과 동작 순서는 책 묶음을 기준으로 적습니다.
+묶음에는 책 묶음과 음악 묶음 두 종류가 있습니다. 두 묶음은 같은 경로로 올리며, 요청과 오류의 형식은 같고 성공 응답과 동작 순서만 다릅니다.
 
 - **`POST /api/admin/bundles`**: 산출물 묶음을 올립니다.
   - **Request Header**
@@ -771,7 +777,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ------bundle-boundary--
     ```
 
-  - **Response Body** (`200 OK`): 적재가 끝난 뒤에 응답합니다.
+  - **Response Body** (`200 OK`, 책 묶음): 적재가 끝난 뒤에 응답합니다.
 
     ```json
     {
@@ -793,6 +799,36 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | `book` | 적재한 책의 ID와, 이번 적재로 만들어진 버전의 번호입니다. 처음 올린 책은 `version_no`가 `1`이고, 같은 `id`의 책을 다시 올릴 때마다 1씩 커집니다. |
     | `ignored_fields` | 묶음에 들어 있었지만 규격에 없어서 백엔드가 읽지 않은 필드의 목록입니다. `field`는 그 필드의 이름이고, 안쪽의 필드는 `book.subtitle`처럼 점으로 잇습니다. 목록 안의 항목에 든 필드는 `mentioned_tracks.composer`처럼 항목의 인덱스 없이 적으며, 이 점이 `VALIDATION_ERROR`의 `field`(2.3절)와 다릅니다. 한 파일의 같은 필드는 여러 줄이나 여러 항목에 있어도 한 번만 담습니다. 없으면 빈 목록입니다. |
     | `normalized_embeddings` | 벡터의 길이가 1이 아니어서 백엔드가 정규화한 뒤 저장한 벡터가 있는 파일의 목록입니다. `file`은 벡터 파일의 이름이고, `count`는 그 파일에서 정규화한 벡터의 수입니다. 정규화한 벡터가 없는 파일은 담지 않으며, 하나도 없으면 빈 목록입니다. |
+
+  - **Response Body** (`200 OK`, 음악 묶음): 적재가 끝난 뒤에 응답합니다.
+
+    ```json
+    {
+      "bundle_type": "music",
+      "music": {
+        "track_count": 2,
+        "new_track_count": 1,
+        "segment_count": 23,
+        "tracks": [
+          { "id": "track_0001100", "version_no": 2 },
+          { "id": "track_0001734", "version_no": 1 }
+        ]
+      },
+      "ignored_fields": [
+        { "file": "tracks.jsonl", "field": "album" }
+      ],
+      "normalized_embeddings": [
+        { "file": "segment_embeddings.muq-mulan.parquet", "count": 23 }
+      ]
+    }
+    ```
+
+    | 응답 필드 | 설명 |
+    | --- | --- |
+    | `bundle_type` | 적재한 묶음의 종류입니다. 응답은 이 값이 `book`이면 `book`을, `music`이면 `music`을 담으며, 두 필드를 함께 담지 않습니다. |
+    | `music` | 이번 적재의 요약입니다. `track_count`는 묶음에 들어 있어서 새 버전이 만들어진 곡의 수이고, `new_track_count`는 그 가운데 처음 적재한 곡의 수입니다. `segment_count`는 이번에 저장한 구간의 수입니다. |
+    | `music.tracks` | 이번에 적재한 곡의 목록입니다. `id`는 곡 ID이고, `version_no`는 이번 적재로 만들어진 버전의 번호입니다. 처음 적재한 곡은 `version_no`가 `1`입니다. 목록은 곡 ID의 오름차순이며 길이는 `track_count`와 같습니다. 관리자 화면은 이 두 값으로 4.12절의 곡과 버전을 조회하는 화면에 링크합니다. |
+    | `ignored_fields`, `normalized_embeddings` | 책 묶음의 응답과 같습니다. |
 
   - **Response Body** (`422 Unprocessable Entity`): 묶음이 규격에 어긋나면 아무것도 적재하지 않고 오류 목록을 응답합니다.
 
@@ -829,14 +865,16 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **설명**
     - 에러의 형식은 2.3절과 같고, `BUNDLE_INVALID`의 `detail`은 `{ "file", "line_no", "reason" }`의 목록입니다. `file`은 문제가 있는 파일의 이름이며, 특정 파일을 가리킬 수 없으면 빈 문자열 `""`입니다. `line_no`는 그 파일에서 문제가 있는 줄의 번호이며 1부터 셉니다. `manifest.json`이나 Parquet 파일처럼 줄을 가리킬 수 없는 오류에는 `line_no`가 없습니다.
-    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, 묶음을 푼 크기가 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 클 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 받는 `schema_version_no`는 설정값 `BOOK_BUNDLE_SCHEMA_VERSION_NO`입니다. 음악 묶음(`bundle_type`이 `music`)은 음악 묶음을 적재하는 Epic 전까지 이 오류로 거부합니다.
+    - 묶음 자체의 문제는 모두 `BUNDLE_INVALID`로 응답하고 `reason`으로 구분합니다. zip으로 읽을 수 없을 때, 묶음을 푼 크기가 설정값 `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB`([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재))보다 클 때, `manifest.json`이 없을 때, 받을 수 없는 `bundle_type`이나 `schema_version_no`일 때, 등록되지 않은 임베딩 모델일 때가 모두 여기에 해당합니다. 받는 `schema_version_no`는 책 묶음이면 설정값 `BOOK_BUNDLE_SCHEMA_VERSION_NO`이고, 음악 묶음이면 `MUSIC_BUNDLE_SCHEMA_VERSION_NO`입니다.
     - 규격에 없는 필드는 오류가 아닙니다. 백엔드는 그 필드를 무시하고 적재한 뒤, 성공 응답의 `ignored_fields`로 알립니다. 관리자 화면은 이 목록을 보여 주어, 필드 이름을 잘못 적은 것을 알아챌 수 있게 합니다.
     - 벡터의 길이가 1이 아니어도 오류가 아닙니다. 백엔드는 그 벡터를 정규화해서 저장하고, 성공 응답의 `normalized_embeddings`로 알립니다. 다만 값에 NaN이나 무한대가 있는 벡터와 길이가 0인 벡터는 `BUNDLE_INVALID`로 거부합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)).
     - 같은 책을 다시 올리면 기존 내용을 지우지 않고 새 버전으로 쌓으며, 독자에게는 가장 최신 버전만 보입니다([ADR-013](ADR.md#adr-013-다시-올린-산출물의-보존-방식)).
-    - 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재 작업의 상태를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)). `ignored_fields`와 `normalized_embeddings`는 저장하지 않으므로 이 응답에서만 볼 수 있습니다. 적재된 내용이 어떻게 저장됐는지는 4.11절의 경로로 확인합니다.
+    - 음악 묶음은 묶음에 든 곡마다 새 버전을 쌓으며, 검색에는 곡마다 최신 버전의 구간만 쓰입니다. 묶음에 없는 곡은 그대로 둡니다([ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)). 그래서 크기의 상한을 넘는 음악 묶음은 곡을 기준으로 여러 묶음에 나눠 따로 올립니다([AI_CONTRACT.md 3.6절](AI_CONTRACT.md#36-큰-묶음을-나눠-올리기)).
+    - 음악 묶음에 적힌 음원 파일이 오브젝트 저장소에 없으면 `BUNDLE_INVALID`로 거부합니다. 이미 적재된 곡의 음원 파일 이름을 바꿔 올렸을 때에도 마찬가지입니다. 두 오류의 `file`은 `tracks.jsonl`이고 `line_no`는 그 곡의 줄입니다. 그래서 음원을 저장소에 먼저 올린 뒤에 묶음을 올려야 합니다([AI_CONTRACT.md 3.5절](AI_CONTRACT.md#35-음원-파일)).
+    - 백엔드는 검증과 적재를 모두 마친 뒤에 응답하므로, 적재 작업의 상태를 따로 조회하는 엔드포인트는 없습니다([ADR-019](ADR.md#adr-019-정확-검색과-동기-적재)). `ignored_fields`와 `normalized_embeddings`는 저장하지 않으므로 이 응답에서만 볼 수 있습니다. 적재된 내용이 어떻게 저장됐는지는 책이면 4.11절, 음악이면 4.12절의 경로로 확인합니다.
     - 묶음의 규격과 검증 항목은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다. 응답과 오류를 이렇게 정한 이유는 [ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)에 있습니다.
 
-  - **동작 순서**: 백엔드 안의 참여자는 [ARCHITECTURE.md 8절](ARCHITECTURE.md#8-코드-구조)의 층입니다. 검증에서 `422`로 끝나는 경우에는 데이터베이스에 아무것도 쓰지 않습니다.
+  - **동작 순서 (책 묶음)**: 백엔드 안의 참여자는 [ARCHITECTURE.md 8절](ARCHITECTURE.md#8-코드-구조)의 층입니다. 검증에서 `422`로 끝나는 경우에는 데이터베이스에 아무것도 쓰지 않습니다.
 
     ```mermaid
     sequenceDiagram
@@ -909,6 +947,62 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
     - 같은 책의 묶음이 동시에 둘 올라오면, 나중에 온 요청은 `books`의 행 잠금에서 앞의 요청이 끝나기를 기다린 뒤 그다음 `version_no`를 받습니다([ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)).
     - 저장하는 도중에 문제가 생기면 트랜잭션 전체를 되돌리고 `500 INTERNAL_ERROR`를 응답합니다. 이때에도 데이터베이스에는 아무것도 남지 않습니다.
+
+  - **동작 순서 (음악 묶음)**: 관문을 지나 `service`가 묶음을 받기까지는 책 묶음과 같으므로, 그 뒤만 그립니다.
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드 (관리자 화면)
+      participant R as router (관문 포함)
+      participant S as service
+      participant B as 묶음 읽기 (BundleReader)
+      participant P as repository
+      participant O as 음원 저장소 (ObjectStorage)
+      participant DB as PostgreSQL
+
+      R->>S: 묶음 적재 (파일)
+
+      S->>B: 묶음 읽기
+      B->>B: zip 목차 읽기, 푼 크기의 합 확인
+      B->>B: manifest.json 읽기
+      B->>B: tracks.jsonl, segments.jsonl, 벡터 파일 읽기
+      B-->>S: manifest.json, 곡, 구간, 구간 벡터, 읽지 못한 곳의 오류
+
+      S->>P: 등록된 임베딩 모델과, 묶음에 든 곡 가운데 이미 적재된 곡의 음원 키 조회
+      P->>DB: SELECT embedding_models, tracks
+      DB-->>P: 모델의 이름과 차원, 곡의 음원 키
+      P-->>S: 모델의 이름과 차원, 곡의 음원 키
+
+      Note over S: bundle_type이나 schema_version_no를 받을 수 없으면<br/>나머지를 검사하지 않고 422 BUNDLE_INVALID로 끝납니다.
+      S->>S: 묶음 전체 검증 (AI_CONTRACT.md 5절)
+      S->>S: 규격에 없는 필드 모으기
+      S->>S: 길이가 1이 아닌 벡터를 정규화하고 수 세기
+      S->>O: 묶음에 적힌 음원 파일이 있는지 확인
+      O-->>S: 저장소에 없는 음원 파일
+
+      alt 오류가 하나라도 있음
+        S-->>R: 오류 목록
+        R-->>FE: 422 BUNDLE_INVALID (오류 목록)
+      else 오류가 없음
+        S->>P: 음악 저장 (곡, 구간, 구간 벡터)
+        P->>DB: BEGIN
+        P->>DB: tracks에 넣거나 곡 정보를 갱신 (곡 ID의 순서로 그 곡들의 행을 잠금)
+        P->>DB: 곡마다 가장 큰 version_no 조회
+        DB-->>P: 곡마다 가장 큰 version_no (처음이면 없음)
+        P->>DB: 이전 버전의 is_current를 false로 변경
+        P->>DB: track_versions에 곡마다 새 버전 저장 (version_no + 1, is_current = true)
+        P->>DB: track_segments, segment_embeddings 저장
+        P->>DB: COMMIT
+        DB-->>P: 저장 완료
+        P-->>S: 곡의 수, 처음 적재한 곡의 수, 구간의 수
+        S-->>R: 적재의 요약, 무시한 필드, 정규화한 벡터의 수
+        R-->>FE: 200 (bundle_type, music, ignored_fields, normalized_embeddings)
+      end
+    ```
+
+    - 음원 파일이 있는지는 묶음에 든 모든 곡에 대해 확인합니다. 저장소에 닿지 못해 확인할 수 없으면 아무것도 적재하지 않고 `500 INTERNAL_ERROR`를 응답합니다.
+    - 같은 곡이 든 묶음이 동시에 둘 올라오면, 나중에 온 요청은 `tracks`의 행 잠금에서 앞의 요청이 끝나기를 기다린 뒤 그다음 `version_no`를 받습니다. 행은 언제나 곡 ID의 순서로 잠그므로 두 요청이 서로를 기다리며 멈추지 않습니다([ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)).
+    - 묶음 하나의 곡은 모두 한 트랜잭션으로 저장합니다. 저장하는 도중에 문제가 생기면 그 묶음의 곡은 하나도 저장되지 않습니다.
 
 ### 4.10 관리자: 평가 자료 내보내기
 
@@ -1166,6 +1260,200 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
         else 모두 있음
           BE-->>FE: 200 (저장된 내용)
           FE-->>A: 본문과 장면을 보여 줌
+        end
+      end
+    ```
+
+### 4.12 관리자: 적재된 음악 조회
+
+관리자가 올린 음악 묶음이 데이터베이스에 어떻게 저장됐는지를 확인하고, 음원을 들어 보는 경로입니다. 세 경로 모두 저장된 값을 그대로 보여 주며, 검색에 쓰이지 않는 옛 버전까지 볼 수 있습니다. 이렇게 정한 이유는 [ADR-063](ADR.md#adr-063-관리자가-적재된-음악을-조회하는-api)에 있습니다.
+
+세 경로에 함께 적용되는 규칙은 다음과 같습니다.
+
+- 관리자만 호출할 수 있습니다. 관문을 통과하지 못하면 2.2절의 `401`이나 `403`을 응답합니다.
+- `track_id`의 곡이나 `version_no`의 버전이 없으면 `404 NOT_FOUND`를 응답합니다. `version_no`가 정수가 아니면 `400 VALIDATION_ERROR`를 응답합니다. 규칙은 4.11절과 같습니다.
+- 곡의 제목, 아티스트, 길이, 라이선스, 저작자 표기는 버전마다 따로 저장하지 않고 마지막으로 적재한 값으로 덮어씁니다([ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)). 그래서 옛 버전을 조회해도 곡 정보는 최신 값입니다.
+- 벡터는 정규화한 뒤의 값으로 저장하며, 값 자체는 응답에 담지 않습니다. 적재 응답의 `ignored_fields`와 `normalized_embeddings`, 묶음을 올린 사람, `manifest.json`의 `created_at`은 저장하지 않으므로 이 경로들로 볼 수 없습니다.
+
+- **`GET /api/admin/tracks`**: 적재된 곡의 목록을 조회합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Query**: 곡이 많으므로 목록을 나누어 받고, 순서를 고르거나 곡을 찾을 수 있습니다.
+
+    | 이름 | 설명 | 기본값 |
+    | --- | --- | --- |
+    | `limit` | 한 번에 받을 곡의 수입니다. 1 이상 200 이하의 정수입니다. | `50` |
+    | `offset` | 앞에서 건너뛸 곡의 수입니다. 0 이상의 정수입니다. | `0` |
+    | `sort` | 곡이 나오는 순서입니다. `id`와 `recent` 가운데 하나입니다. `id`는 곡 ID의 오름차순이고, `recent`는 마지막으로 적재한 시각(`updated_at`)이 늦은 곡부터이며 시각이 같으면 곡 ID의 오름차순입니다. | `id` |
+    | `q` | 찾을 말입니다. 곡 ID가 이 값으로 시작하는 곡과, 제목이나 아티스트에 이 값이 들어 있는 곡만 나옵니다. 영문의 대소문자는 가리지 않습니다. 100자 이하이며, 빈 값은 보내지 않은 것과 같습니다. | (없음) |
+
+  - **Request Body**: 없습니다.
+  - **Response Body** (`200 OK`): `GET /api/admin/tracks?limit=2&offset=0`의 응답입니다.
+
+    ```json
+    {
+      "total_count": 1250,
+      "tracks": [
+        {
+          "id": "track_0001100",
+          "title": "Quiet Streets",
+          "artist": "Example Artist",
+          "duration_ms": 184000,
+          "license": "CC BY-NC-SA 3.0",
+          "is_excluded": false,
+          "current_version_no": 2,
+          "version_count": 2,
+          "segment_count": 5,
+          "created_at": "2026-12-10T02:14:07Z",
+          "updated_at": "2026-12-12T05:12:33Z"
+        },
+        {
+          "id": "track_0001101",
+          "title": "Moonlight Sonata, 1st Movement",
+          "artist": "Example Pianist",
+          "duration_ms": 362000,
+          "license": "Public Domain",
+          "is_excluded": false,
+          "current_version_no": 1,
+          "version_count": 1,
+          "segment_count": 0,
+          "created_at": "2026-12-10T02:14:07Z",
+          "updated_at": "2026-12-10T02:14:07Z"
+        }
+      ]
+    }
+    ```
+
+  - **Response Body** (`400 Bad Request`): `limit`이나 `offset`이 정수가 아니거나 범위를 벗어날 때, `sort`가 위의 두 값이 아닐 때, `q`가 100자를 넘을 때 2.3절의 `VALIDATION_ERROR`를 응답합니다.
+  - **설명**
+    - `total_count`는 `q`에 맞는 곡 전체의 수이고, `q`가 없으면 적재된 곡 전체의 수입니다. `offset`이 이 값 이상이면 `tracks`는 빈 목록입니다.
+    - 방금 올린 묶음의 곡을 보려면 `sort=recent`를 씁니다. 정확히 어느 곡이 그 묶음에 들어 있었는지는 적재 응답의 `music.tracks`(4.9절)에 있습니다.
+    - `q`는 글자 그대로 찾습니다. 곡 ID에 들어 있는 `_`나 `%`도 특별한 뜻 없이 그 글자로 찾으며, `q`의 앞뒤 공백은 떼고 찾습니다.
+    - `current_version_no`는 검색에 쓰이는 최신 버전의 번호이고, `version_count`는 저장된 버전의 수입니다. `segment_count`는 최신 버전의 구간 수이며, `0`이면 그 곡은 검색에 나오지 않습니다.
+    - `is_excluded`가 `true`인 곡은 구간이 있더라도 검색에 나오지 않습니다. 이 값은 백엔드 담당자가 SQL로만 바꿉니다([DECISIONS.md](DECISIONS.md)의 D-62).
+    - `created_at`은 이 곡을 처음 적재한 시각이고, `updated_at`은 마지막으로 적재한 시각입니다.
+
+- **`GET /api/admin/tracks/{track_id}`**: 곡 하나의 정보, 버전 목록, 서명된 음원 주소를 조회합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Body** (`200 OK`)
+
+    ```json
+    {
+      "id": "track_0001100",
+      "title": "Quiet Streets",
+      "artist": "Example Artist",
+      "duration_ms": 184000,
+      "license": "CC BY-NC-SA 3.0",
+      "attribution": "Quiet Streets by Example Artist, CC BY-NC-SA 3.0",
+      "storage_key": "audio/track_0001100.mp3",
+      "is_excluded": false,
+      "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001100.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261212T051233Z&X-Amz-Expires=3600&X-Amz-Signature=3f9a1c",
+      "audio_url_expires_at": "2026-12-12T06:12:33Z",
+      "created_at": "2026-12-10T02:14:07Z",
+      "updated_at": "2026-12-12T05:12:33Z",
+      "versions": [
+        { "version_no": 2, "is_current": true, "created_at": "2026-12-12T05:12:33Z", "segment_count": 5 },
+        { "version_no": 1, "is_current": false, "created_at": "2026-12-10T02:14:07Z", "segment_count": 18 }
+      ]
+    }
+    ```
+
+  - **설명**
+    - `audio_url`은 이 곡의 음원을 받는 서명된 주소이며, 요청할 때마다 새로 발급합니다. 다루는 규칙은 4.7절의 `audio_url`과 같습니다. 관리자 화면은 이 주소로 음원을 재생하고, 버전의 구간(아래 경로)의 `start_ms`로 옮겨 구간을 들어 봅니다. 음원은 버전과 관계없이 곡마다 하나입니다.
+    - `storage_key`는 오브젝트 저장소 안의 키이며, 묶음의 `audio_file` 앞에 `audio/`를 붙인 값입니다.
+    - `versions`는 번호가 큰 버전부터 나옵니다. `is_current`가 `true`인 버전이 검색에 쓰이는 버전이며, 한 곡에 하나뿐입니다. `created_at`은 그 버전을 적재한 시각이고, `segment_count`는 그 버전의 구간 수입니다.
+
+- **`GET /api/admin/tracks/{track_id}/versions/{version_no}`**: 버전 하나에 저장된 구간을 조회합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Body** (`200 OK`)
+
+    ```json
+    {
+      "track_id": "track_0001100",
+      "version_no": 2,
+      "is_current": true,
+      "created_at": "2026-12-12T05:12:33Z",
+      "segment_count": 2,
+      "embedding_models": [
+        { "name": "muq-mulan", "dim": 512, "segment_count": 2 }
+      ],
+      "segments": [
+        {
+          "id": "track_0001100_s00",
+          "start_ms": 0,
+          "end_ms": 42500,
+          "valence": null,
+          "arousal": null,
+          "tags": null,
+          "gems": null,
+          "embedding_models": ["muq-mulan"]
+        },
+        {
+          "id": "track_0001100_s01",
+          "start_ms": 42500,
+          "end_ms": 96000,
+          "valence": null,
+          "arousal": null,
+          "tags": ["calm", "soft"],
+          "gems": ["peacefulness"],
+          "embedding_models": ["muq-mulan"]
+        }
+      ]
+    }
+    ```
+
+  - **설명**
+    - `segments`에는 이 버전의 구간이 모두 담기며, 시작 위치(`start_ms`)의 순서로 나옵니다. 시작 위치가 같으면 `id`의 순서입니다. 구간이 없는 버전은 빈 목록입니다.
+    - 구간의 `id`는 묶음의 `segments.jsonl`에 적은 `id`입니다. 평가 라벨 네 필드는 묶음에 적은 값이며, 묶음에 담지 않은 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 3.3절). `valence`와 `arousal`의 표기는 4.11절의 장면과 같습니다.
+    - 버전의 `embedding_models`는 이 버전의 구간 벡터가 저장된 임베딩 모델의 목록이고, `segment_count`는 그 모델의 벡터가 저장된 구간의 수입니다. 묶음은 모든 구간의 벡터를 모델마다 담아야 하므로, 이 값은 버전의 `segment_count`와 같아야 합니다. 구간의 `embedding_models`는 그 구간의 벡터가 저장된 모델의 이름입니다. 두 목록은 모델 이름의 오름차순입니다.
+  - **동작 순서**: 세 경로의 순서는 같으며, 조회하는 대상만 다릅니다. 서명된 주소는 곡 하나를 조회하는 경로만 발급합니다.
+
+    ```mermaid
+    sequenceDiagram
+      actor A as 관리자
+      participant FE as 프론트엔드 (관리자 화면)
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+      participant OS as 음원 저장소
+
+      A->>FE: 곡과 버전을 고름
+      FE->>BE: GET /api/admin/tracks/... (Cookie: diegesis_session)
+      BE->>DB: 로그인 상태와 허용 목록 조회
+      alt 로그인 상태가 없음
+        BE-->>FE: 401 NOT_AUTHENTICATED
+      else 허용 목록에 없음
+        BE-->>FE: 403 NOT_ALLOWED
+      else 관리자가 아님
+        BE-->>FE: 403 ADMIN_ONLY
+      else limit, offset, sort, q, version_no가 형식에 맞지 않음
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 요청을 받음
+        BE->>DB: 곡, 버전, 구간, 구간의 벡터가 있는 모델을 조회
+        alt 곡이나 버전이 없음
+          BE-->>FE: 404 NOT_FOUND
+        else 모두 있음
+          BE->>BE: 서명된 음원 주소 발급 (곡 하나를 조회할 때)
+          BE-->>FE: 200 (저장된 내용)
+          FE-->>A: 곡과 구간을 보여 줌
+          A->>FE: 구간을 재생
+          FE->>OS: 서명된 주소로 음원 요청
+          OS-->>FE: 음원
         end
       end
     ```

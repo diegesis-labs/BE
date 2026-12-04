@@ -106,11 +106,17 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
-| `STORAGE_BACKEND` | 음원 파일을 어디에서 가져올지 정합니다. 로컬 개발에서는 `local`을 씁니다. 배포 환경의 저장소는 Cloudflare R2이며([ADR-023](ADR.md#adr-023-배포-인프라)), 그 값과 접속 정보는 음악 묶음을 적재하는 Epic(E5)에서 추가합니다. | `local` | `local` |
-| `STORAGE_LOCAL_DIR` | `STORAGE_BACKEND`가 `local`일 때 음원 파일이 들어 있는 폴더입니다. | `./var/audio` | `./var/audio` |
+| `STORAGE_BACKEND` | 음원 파일을 어디에서 가져올지 정합니다. `local`과 `r2` 가운데 하나입니다. 로컬 개발에서는 `local`을 쓰고, 배포 환경에서는 Cloudflare R2를 가리키는 `r2`를 씁니다([ADR-023](ADR.md#adr-023-배포-인프라)). | `local` | `r2` |
+| `STORAGE_LOCAL_DIR` | `STORAGE_BACKEND`가 `local`일 때 저장소의 버킷을 대신하는 폴더입니다. 음원의 키가 `audio/track_0001100.mp3`이면 이 폴더 아래의 `audio/track_0001100.mp3`를 읽습니다. | `./var/storage` | `./var/storage` |
 | `STORAGE_LOCAL_BASE_URL` | `STORAGE_BACKEND`가 `local`일 때 브라우저가 음원을 받을 주소의 앞부분입니다. 이 값 뒤에 음원 파일의 이름, 만료 시각, 서명이 붙습니다. | `http://localhost:8080/api/dev/audio` | `http://localhost:8080/api/dev/audio` |
 | `STORAGE_LOCAL_SIGNING_KEY` | `STORAGE_BACKEND`가 `local`일 때 서명된 주소를 만드는 데 쓰는 비밀값입니다. 로컬 개발에서만 쓰이므로 기본값이 있습니다. | `local-dev-only` | `local-dev-only` |
+| `R2_ACCOUNT_ID` | `STORAGE_BACKEND`가 `r2`일 때 Cloudflare 계정의 ID입니다. R2의 접속 주소(`https://<계정 ID>.r2.cloudflarestorage.com`)를 만드는 데 씁니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | `0123456789abcdef0123456789abcdef` |
+| `R2_BUCKET` | `STORAGE_BACKEND`가 `r2`일 때 음원을 담은 버킷의 이름입니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | `diegesis-music` |
+| `R2_ACCESS_KEY_ID` | `STORAGE_BACKEND`가 `r2`일 때 백엔드가 쓰는 R2 API 토큰의 액세스 키 ID입니다. 그 버킷의 객체를 읽을 수 있는 토큰이어야 합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | (비밀값이므로 예시를 적지 않습니다) |
+| `R2_SECRET_ACCESS_KEY` | 위 액세스 키 ID와 짝을 이루는 비밀값입니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | (비밀값이므로 예시를 적지 않습니다) |
 | `AUDIO_URL_TTL_SECONDS` | 서명된 음원 주소가 유효한 시간입니다. 초 단위입니다. 곡 한 곡을 끝까지 듣는 동안 주소가 만료되지 않도록 가장 긴 곡보다 넉넉하게 잡습니다. | `3600` (1시간) | `1800` |
+
+음원의 키는 어느 환경에서나 `audio/<음원 파일의 이름>`입니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 이 절의 값 가운데 `R2_`로 시작하는 값은 음악 묶음을 적재하는 Epic(E5)에서 설정 클래스에 추가합니다.
 
 음원 파일은 어느 환경에서나 서명된 주소로만 받을 수 있습니다([ARCHITECTURE.md](ARCHITECTURE.md#2-전체-구성)). 그래서 로컬 개발에서도 백엔드가 같은 방식으로 만료 시각과 서명이 붙은 주소를 만들어 주며, 서명이 맞지 않거나 시간이 지난 요청은 거부합니다. 이렇게 하면 프론트엔드가 로컬에서도 배포 환경과 같은 동작을 확인할 수 있습니다.
 
@@ -151,7 +157,7 @@ DEFAULT_EMBEDDING_MODEL=muq-mulan
 
 # 음원 저장소
 STORAGE_BACKEND=local
-STORAGE_LOCAL_DIR=./var/audio
+STORAGE_LOCAL_DIR=./var/storage
 AUDIO_URL_TTL_SECONDS=3600
 ```
 
