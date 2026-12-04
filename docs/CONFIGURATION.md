@@ -111,7 +111,7 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 | `STORAGE_LOCAL_BASE_URL` | `STORAGE_BACKEND`가 `local`일 때 브라우저가 음원을 받을 주소의 앞부분입니다. 이 값 뒤에 음원 파일의 이름, 만료 시각, 서명이 붙습니다. | `http://localhost:8080/api/dev/audio` | `http://localhost:8080/api/dev/audio` |
 | `STORAGE_LOCAL_SIGNING_KEY` | `STORAGE_BACKEND`가 `local`일 때 서명된 주소를 만드는 데 쓰는 비밀값입니다. 로컬 개발에서만 쓰이므로 기본값이 있습니다. | `local-dev-only` | `local-dev-only` |
 | `R2_ACCOUNT_ID` | `STORAGE_BACKEND`가 `r2`일 때 Cloudflare 계정의 ID입니다. R2의 접속 주소(`https://<계정 ID>.r2.cloudflarestorage.com`)를 만드는 데 씁니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | `0123456789abcdef0123456789abcdef` |
-| `R2_BUCKET` | `STORAGE_BACKEND`가 `r2`일 때 음원을 담은 버킷의 이름입니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | `diegesis-audio` |
+| `R2_BUCKET` | `STORAGE_BACKEND`가 `r2`일 때 음원을 담은 버킷의 이름입니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | `diegesis-music` |
 | `R2_ACCESS_KEY_ID` | `STORAGE_BACKEND`가 `r2`일 때 백엔드가 쓰는 R2 API 토큰의 액세스 키 ID입니다. 그 버킷의 객체를 읽을 수 있는 토큰이어야 합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | (비밀값이므로 예시를 적지 않습니다) |
 | `R2_SECRET_ACCESS_KEY` | 위 액세스 키 ID와 짝을 이루는 비밀값입니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | (비밀값이므로 예시를 적지 않습니다) |
 | `AUDIO_URL_TTL_SECONDS` | 서명된 음원 주소가 유효한 시간입니다. 초 단위입니다. 곡 한 곡을 끝까지 듣는 동안 주소가 만료되지 않도록 가장 긴 곡보다 넉넉하게 잡습니다. | `3600` (1시간) | `1800` |

@@ -665,7 +665,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
             "id": "track_0001100",
             "title": "Quiet Streets",
             "artist": "Example Artist",
-            "audio_url": "https://storage.example.com/audio/track_0001100.mp3?expires=1796126700&signature=3f9a1c",
+            "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001100.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261201T120000Z&X-Amz-Expires=3600&X-Amz-Signature=3f9a1c",
             "audio_url_expires_at": "2026-12-01T13:00:00Z",
             "duration_ms": 184000,
             "segment": { "start_ms": 42500, "end_ms": 96000 },
@@ -681,7 +681,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
             "id": "track_0001734",
             "title": "Grey Afternoon",
             "artist": "Another Artist",
-            "audio_url": "https://storage.example.com/audio/track_0001734.mp3?expires=1796126700&signature=8c2e4d",
+            "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001734.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261201T120000Z&X-Amz-Expires=3600&X-Amz-Signature=8c2e4d",
             "audio_url_expires_at": "2026-12-01T13:00:00Z",
             "duration_ms": 212000,
             "segment": { "start_ms": 90000, "end_ms": 120000 },
@@ -717,8 +717,10 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - `license`와 `attribution`은 모든 곡에 있으며 비어 있지 않습니다([AI_CONTRACT.md 3.2절](AI_CONTRACT.md#32-tracksjsonl)). 프론트엔드는 재생 중인 곡의 정보와 함께 `attribution`을 보여 줍니다.
     - `audio_url`은 서명된 주소입니다. 서명된 주소는 정해진 시간 동안만 유효한 임시 주소이며, 음원 파일은 이 주소로만 받을 수 있습니다. 그러므로 프론트엔드는 다음 세 가지를 지켜야 합니다.
       - `audio_url`을 저장해 두었다가 나중에 다시 쓰지 않습니다. 이 주소는 `audio_url_expires_at`에 적힌 시각이 지나면 쓸 수 없게 됩니다.
-      - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시의 `expires`와 `signature`는 형태를 보여 주기 위한 것이며, 실제 모양은 저장소 서비스에 따라 다릅니다.
+      - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시는 형태를 보여 주기 위해 쿼리의 일부와 서명을 줄여 적은 것입니다.
       - 사용자가 곡을 오래 일시정지해 두었다가 다시 재생하는 경우처럼 주소가 만료된 뒤에 음원을 다시 받아야 한다면, `current_recommendation_id`를 `null`로 두고 위치 알림을 다시 보내서 새 후보 목록을 받습니다.
+    - 운영 환경의 `audio_url`은 `https://<계정 ID>.r2.cloudflarestorage.com/<버킷 이름>/audio/<음원 파일의 이름>?<서명 쿼리>`의 형태입니다. 호스트는 Cloudflare 계정마다 하나로 정해져 있고 버킷 이름은 경로에 들어갑니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 그래서 프론트엔드의 콘텐츠 보안 정책(CSP)은 `media-src`에 `https://*.r2.cloudflarestorage.com`을 허용해야 하며, 음원을 `fetch`로 직접 받아 다루면 `connect-src`에도 허용해야 합니다. 로컬에서는 설정값 `STORAGE_LOCAL_BASE_URL`([CONFIGURATION.md 3.5절](CONFIGURATION.md#35-음원-저장소))로 시작하는 주소입니다.
+    - 음원 저장소는 프론트엔드의 주소(`FRONTEND_URL`)에서 보내는 `GET`과 `HEAD` 요청, 그리고 `Range` 헤더를 CORS로 허용합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다(예: 크로스페이드).
 
 ### 4.8 반응 기록
 
@@ -803,12 +805,20 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ```json
     {
       "bundle_type": "music",
-      "music": { "track_count": 120, "new_track_count": 35, "segment_count": 1433 },
+      "music": {
+        "track_count": 2,
+        "new_track_count": 1,
+        "segment_count": 23,
+        "tracks": [
+          { "id": "track_0001100", "version_no": 2 },
+          { "id": "track_0001734", "version_no": 1 }
+        ]
+      },
       "ignored_fields": [
         { "file": "tracks.jsonl", "field": "album" }
       ],
       "normalized_embeddings": [
-        { "file": "segment_embeddings.muq-mulan.parquet", "count": 1433 }
+        { "file": "segment_embeddings.muq-mulan.parquet", "count": 23 }
       ]
     }
     ```
@@ -816,7 +826,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | 응답 필드 | 설명 |
     | --- | --- |
     | `bundle_type` | 적재한 묶음의 종류입니다. 응답은 이 값이 `book`이면 `book`을, `music`이면 `music`을 담으며, 두 필드를 함께 담지 않습니다. |
-    | `music` | 이번 적재의 요약입니다. `track_count`는 묶음에 들어 있어서 새 버전이 만들어진 곡의 수이고, `new_track_count`는 그 가운데 처음 적재한 곡의 수입니다. `segment_count`는 이번에 저장한 구간의 수입니다. 곡마다의 버전 번호와 구간은 4.12절의 경로로 확인합니다. |
+    | `music` | 이번 적재의 요약입니다. `track_count`는 묶음에 들어 있어서 새 버전이 만들어진 곡의 수이고, `new_track_count`는 그 가운데 처음 적재한 곡의 수입니다. `segment_count`는 이번에 저장한 구간의 수입니다. |
+    | `music.tracks` | 이번에 적재한 곡의 목록입니다. `id`는 곡 ID이고, `version_no`는 이번 적재로 만들어진 버전의 번호입니다. 처음 적재한 곡은 `version_no`가 `1`입니다. 목록은 곡 ID의 오름차순이며 길이는 `track_count`와 같습니다. 관리자 화면은 이 두 값으로 4.12절의 곡과 버전을 조회하는 화면에 링크합니다. |
     | `ignored_fields`, `normalized_embeddings` | 책 묶음의 응답과 같습니다. |
 
   - **Response Body** (`422 Unprocessable Entity`): 묶음이 규격에 어긋나면 아무것도 적재하지 않고 오류 목록을 응답합니다.
@@ -1271,12 +1282,14 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     ```
 
-  - **Request Query**: 곡이 많으므로 목록을 나누어 받습니다.
+  - **Request Query**: 곡이 많으므로 목록을 나누어 받고, 순서를 고르거나 곡을 찾을 수 있습니다.
 
     | 이름 | 설명 | 기본값 |
     | --- | --- | --- |
     | `limit` | 한 번에 받을 곡의 수입니다. 1 이상 200 이하의 정수입니다. | `50` |
     | `offset` | 앞에서 건너뛸 곡의 수입니다. 0 이상의 정수입니다. | `0` |
+    | `sort` | 곡이 나오는 순서입니다. `id`와 `recent` 가운데 하나입니다. `id`는 곡 ID의 오름차순이고, `recent`는 마지막으로 적재한 시각(`updated_at`)이 늦은 곡부터이며 시각이 같으면 곡 ID의 오름차순입니다. | `id` |
+    | `q` | 찾을 말입니다. 곡 ID가 이 값으로 시작하는 곡과, 제목이나 아티스트에 이 값이 들어 있는 곡만 나옵니다. 영문의 대소문자는 가리지 않습니다. 100자 이하이며, 빈 값은 보내지 않은 것과 같습니다. | (없음) |
 
   - **Request Body**: 없습니다.
   - **Response Body** (`200 OK`): `GET /api/admin/tracks?limit=2&offset=0`의 응답입니다.
@@ -1315,9 +1328,11 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     }
     ```
 
-  - **Response Body** (`400 Bad Request`): `limit`이나 `offset`이 정수가 아니거나 범위를 벗어나면 2.3절의 `VALIDATION_ERROR`를 응답합니다.
+  - **Response Body** (`400 Bad Request`): `limit`이나 `offset`이 정수가 아니거나 범위를 벗어날 때, `sort`가 위의 두 값이 아닐 때, `q`가 100자를 넘을 때 2.3절의 `VALIDATION_ERROR`를 응답합니다.
   - **설명**
-    - 곡은 곡 ID의 오름차순으로 나옵니다. `total_count`는 적재된 곡 전체의 수이며, `offset`이 이 값 이상이면 `tracks`는 빈 목록입니다.
+    - `total_count`는 `q`에 맞는 곡 전체의 수이고, `q`가 없으면 적재된 곡 전체의 수입니다. `offset`이 이 값 이상이면 `tracks`는 빈 목록입니다.
+    - 방금 올린 묶음의 곡을 보려면 `sort=recent`를 씁니다. 정확히 어느 곡이 그 묶음에 들어 있었는지는 적재 응답의 `music.tracks`(4.9절)에 있습니다.
+    - `q`는 글자 그대로 찾습니다. 곡 ID에 들어 있는 `_`나 `%`도 특별한 뜻 없이 그 글자로 찾으며, `q`의 앞뒤 공백은 떼고 찾습니다.
     - `current_version_no`는 검색에 쓰이는 최신 버전의 번호이고, `version_count`는 저장된 버전의 수입니다. `segment_count`는 최신 버전의 구간 수이며, `0`이면 그 곡은 검색에 나오지 않습니다.
     - `is_excluded`가 `true`인 곡은 구간이 있더라도 검색에 나오지 않습니다. 이 값은 백엔드 담당자가 SQL로만 바꿉니다([DECISIONS.md](DECISIONS.md)의 D-62).
     - `created_at`은 이 곡을 처음 적재한 시각이고, `updated_at`은 마지막으로 적재한 시각입니다.
@@ -1342,7 +1357,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       "attribution": "Quiet Streets by Example Artist, CC BY-NC-SA 3.0",
       "storage_key": "audio/track_0001100.mp3",
       "is_excluded": false,
-      "audio_url": "https://storage.example.com/audio/track_0001100.mp3?expires=1796126700&signature=3f9a1c",
+      "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001100.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261212T051233Z&X-Amz-Expires=3600&X-Amz-Signature=3f9a1c",
       "audio_url_expires_at": "2026-12-12T06:12:33Z",
       "created_at": "2026-12-10T02:14:07Z",
       "updated_at": "2026-12-12T05:12:33Z",
@@ -1426,7 +1441,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
         BE-->>FE: 403 NOT_ALLOWED
       else 관리자가 아님
         BE-->>FE: 403 ADMIN_ONLY
-      else limit, offset, version_no가 정수가 아니거나 범위를 벗어남
+      else limit, offset, sort, q, version_no가 형식에 맞지 않음
         BE-->>FE: 400 VALIDATION_ERROR
       else 요청을 받음
         BE->>DB: 곡, 버전, 구간, 구간의 벡터가 있는 모델을 조회
@@ -1446,5 +1461,4 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 ## 5. 프론트엔드와 더 합의할 것
 
 - 독자가 페이지를 빠르게 연달아 넘길 때 위치 알림 요청을 얼마나 묶어서 보낼지 정해야 합니다.
-- 프론트엔드가 음원을 어떤 방식으로 재생하는지 확인해야 합니다. 오디오 요소로 재생하면 저장소 쪽의 설정이 필요 없지만, Web Audio로 음원을 받아 다루면(예: 크로스페이드) 음원 저장소에 프론트엔드의 주소를 허용하는 설정이 필요합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). 음악 묶음을 적재하는 Epic에서 관리자 화면의 재생으로 함께 확인합니다.
 - 위치 알림 응답에서 `selection_reason`이 `designated`인 후보가 담을 정보의 형식과, 프론트엔드가 그 곡을 Spotify로 재생하는 방법을 정해야 합니다. 위치 알림을 만드는 Epic에서 정합니다(4.7절).
