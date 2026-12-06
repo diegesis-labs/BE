@@ -559,11 +559,77 @@ def test_empty_setting_makes_storage_that_always_fails(
 # --- 1차 리뷰 COR-3: 값은 있지만 클라이언트를 만들 수 없을 때 ------------------------------
 
 
-@pytest.mark.parametrize(
-    "account_id",
-    ["bad id", f" {ACCOUNT_ID}", f"{ACCOUNT_ID}\n", "a" * 300],
-    ids=["space-inside", "leading-space", "trailing-newline", "too-long"],
-)
+# 계정 ID의 꼴(16진수 32자)이 아닌 값. 앞의 넷은 boto3가 클라이언트를 만들다 거부하는 값이고,
+# 뒤의 것들은 boto3가 받아들여 다른 호스트로 서명하거나 서명할 때에야 실패하는 값이다.
+MALFORMED_ACCOUNT_IDS = {
+    "space-inside": "bad id",
+    "leading-space": f" {ACCOUNT_ID}",
+    "trailing-newline": f"{ACCOUNT_ID}\n",
+    "too-long": "a" * 300,
+    "port": "a:80",
+    "path": "a/b",
+    "full-endpoint": f"https://{ACCOUNT_ID}.r2.cloudflarestorage.com",
+    "host-with-dots": f"{ACCOUNT_ID}.r2.cloudflarestorage.com",
+    "one-short": ACCOUNT_ID[:-1],
+    "one-long": ACCOUNT_ID + "0",
+    "not-hex": "g" * 32,
+    "query": f"{ACCOUNT_ID[:-2]}?x",
+}
+
+
+@pytest.mark.parametrize("account_id", MALFORMED_ACCOUNT_IDS.values(), ids=MALFORMED_ACCOUNT_IDS)
+def test_malformed_account_id_is_refused_before_a_client_is_made(
+    account_id: str, monkeypatch: pytest.MonkeyPatch, socket_attempts: list[str]
+) -> None:
+    """3차 리뷰 BEH-1. 계정 ID가 16진수 32자가 아니면 어댑터를 만들 때 포트의 예외가 난다.
+
+    boto3에 넘기기 전에 가린다. boto3는 `a/b`나 전체 주소를 받아들여 다른 호스트로 서명하고,
+    `a:80`은 서명할 때에야 그 값을 메시지에 담은 예외로 실패하기 때문이다. 예외에는 값의 이름만
+    있고 값은 없다.
+    """
+    made: list[object] = []
+    real_session = boto3.session.Session
+
+    def recording_session(*args: object, **kwargs: object) -> object:
+        made.append(args)
+        return real_session()
+
+    monkeypatch.setattr(boto3.session, "Session", recording_session)
+
+    with pytest.raises(ObjectStorageError) as refused:
+        R2ObjectStorage(
+            account_id=account_id,
+            bucket=BUCKET,
+            access_key_id=ACCESS_KEY_ID,
+            secret_access_key=SECRET_ACCESS_KEY,
+            ttl_seconds=3600,
+        )
+
+    assert made == []
+    assert socket_attempts == []
+    assert "R2_ACCOUNT_ID" in str(refused.value)
+    assert account_id.strip() not in str(refused.value)
+    for secret in (ACCESS_KEY_ID, SECRET_ACCESS_KEY):
+        assert secret not in str(refused.value)
+
+
+@pytest.mark.parametrize("account_id", [ACCOUNT_ID, ACCOUNT_ID.upper(), "f" * 32, "0" * 32])
+def test_account_id_of_32_hex_digits_makes_a_storage(account_id: str) -> None:
+    """3차 리뷰 BEH-1의 가드. 꼴이 맞는 계정 ID는 대소문자와 상관없이 거부하지 않는다."""
+    storage = R2ObjectStorage(
+        account_id=account_id,
+        bucket=BUCKET,
+        access_key_id=ACCESS_KEY_ID,
+        secret_access_key=SECRET_ACCESS_KEY,
+        ttl_seconds=3600,
+    )
+
+    signed = storage.sign_get_url("audio/track_a.mp3")
+
+    assert urlsplit(signed.url).hostname == f"{account_id.lower()}.r2.cloudflarestorage.com"
+
+
+@pytest.mark.parametrize("account_id", MALFORMED_ACCOUNT_IDS.values(), ids=MALFORMED_ACCOUNT_IDS)
 def test_account_id_unusable_as_a_host_makes_storage_that_always_fails(
     account_id: str,
     app_env: None,
@@ -571,8 +637,8 @@ def test_account_id_unusable_as_a_host_makes_storage_that_always_fails(
     caplog: pytest.LogCaptureFixture,
     socket_attempts: list[str],
 ) -> None:
-    """1차 리뷰 COR-3. 네 값이 모두 있어도 계정 ID를 접속 주소의 호스트로 쓸 수 없으면 boto3가
-    클라이언트를 만들지 못한다. 그래도 만드는 일은 실패하지 않고, 두 기능이 부를 때마다 포트의
+    """1차 리뷰 COR-3, 3차 리뷰 BEH-1. 네 값이 모두 있어도 계정 ID가 16진수 32자가 아니면
+    클라이언트를 만들지 않는다. 그래도 만드는 일은 실패하지 않고, 두 기능이 부를 때마다 포트의
     예외를 던진다. 음원을 쓰지 않는 경로가 이 설정 때문에 500이 되면 안 되기
     때문이다(ADR-064, E5 S5.2).
     """
@@ -597,16 +663,16 @@ def test_account_id_unusable_as_a_host_makes_storage_that_always_fails(
         if record.name == "app.adapters.storage" and record.levelno >= logging.ERROR
     ]
     assert len(errors) == 2, caplog.text
-    # 2차 리뷰 TST-2·BEH-3. 이유는 예외의 종류와 문제가 된 값의 이름이다. 값이 비었다고 적지 않으며,
-    # 계정 ID의 값은 남기지 않는다.
+    # 2차 리뷰 TST-2·BEH-3. 이유는 문제가 된 값의 이름이다. 값이 비었다고 적지 않으며, 계정 ID의
+    # 값은 남기지 않는다.
     for message in [record.getMessage() for record in errors] + [
         str(signing.value),
         str(listing.value),
     ]:
-        assert "ValueError" in message
         assert "R2_ACCOUNT_ID" in message
         assert "비어 있" not in message
         assert account_id.strip() not in message
+    assert account_id.strip() not in caplog.text
     for secret in (ACCESS_KEY_ID, SECRET_ACCESS_KEY):
         assert secret not in caplog.text
         assert secret not in str(signing.value)

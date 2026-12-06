@@ -893,22 +893,29 @@ def test_without_r2_settings_books_load_and_music_fails_without_touching_the_net
     )
 
 
+@pytest.mark.parametrize(
+    "account_id",
+    ["bad id", "a:80", "a/b", f"https://{EXAMPLE_ACCOUNT_ID}.r2.cloudflarestorage.com"],
+    ids=["space-inside", "port", "path", "full-endpoint"],
+)
 def test_r2_account_id_unusable_as_a_host_fails_only_the_audio_paths(
+    account_id: str,
     clean_db: str,
     foreign_socket_attempts: list[str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """1차 리뷰 COR-3. R2의 네 값이 있지만 계정 ID를 호스트로 쓸 수 없어 boto3가 클라이언트를 만들지
-    못한다. 값이 비어 있을 때(TC-5.4.22)처럼 음원을 쓰는 경로만 500이고, 책 묶음의 적재와 곡 목록은
-    그대로 동작한다(ADR-064). 음원 저장소를 가짜로 바꾸지 않는다.
+    """1차 리뷰 COR-3, 3차 리뷰 BEH-1. R2의 네 값이 있지만 계정 ID가 16진수 32자가 아니어서
+    클라이언트를 만들지 않는다. 전체 주소나 경로가 든 값도 다른 호스트로 요청하지 않는다. 값이
+    비어 있을 때(TC-5.4.22)처럼 음원을 쓰는 경로만 500이고, 책 묶음의 적재와 곡 목록은 그대로
+    동작한다(ADR-064). 음원 저장소를 가짜로 바꾸지 않는다.
     """
     for name in list(os.environ):
         if name.upper().startswith("AWS_"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "missing-aws-config"))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "missing-aws-credentials"))
-    monkeypatch.setenv("R2_ACCOUNT_ID", "bad id")
+    monkeypatch.setenv("R2_ACCOUNT_ID", account_id)
     monkeypatch.setenv("R2_BUCKET", "diegesis-music")
     monkeypatch.setenv("R2_ACCESS_KEY_ID", "exampleAccessKeyId")
     monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "exampleSecretAccessKey")
@@ -925,7 +932,7 @@ def test_r2_account_id_unusable_as_a_host_fails_only_the_audio_paths(
     assert book.json() == success(1)
     assert listed.status_code == 200, listed.text
     assert listed.json() == {"total_count": 0, "tracks": []}
-    assert_internal_error(failed, "bad id")
+    assert_internal_error(failed, account_id)
     assert music_row_counts(clean_db) == NO_MUSIC_ROWS
     assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
     assert foreign_socket_attempts == []
