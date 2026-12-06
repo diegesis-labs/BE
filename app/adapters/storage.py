@@ -21,6 +21,7 @@ R2는 S3와 호환되는 API를 내주므로 boto3의 S3 클라이언트로 통�
 """
 
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -56,6 +57,8 @@ LIST_PAGE_SIZE = 1000
 CONNECT_TIMEOUT_SECONDS = 5
 READ_TIMEOUT_SECONDS = 10
 TOTAL_MAX_ATTEMPTS = 3
+# Cloudflare 계정 ID의 꼴. 16진수 32자다(docs/CONFIGURATION.md 3.5절).
+ACCOUNT_ID_PATTERN = re.compile(r"[0-9a-fA-F]{32}")
 
 
 def endpoint_url(account_id: str) -> str:
@@ -84,11 +87,15 @@ def _create_client(*, account_id: str, access_key_id: str, secret_access_key: st
     세션은 클라이언트마다 새로 만든다. boto3의 기본 세션은 모듈의 전역 상태이고 여러 스레드에서
     함께 만들면 안전하지 않기 때문이다. 만든 클라이언트는 여러 스레드에서 함께 써도 된다.
 
-    계정 ID를 접속 주소의 호스트로 쓸 수 없으면(공백이나 줄바꿈이 든 값, 너무 긴 값) boto3는
-    ValueError를 던진다. 이것도 포트의 예외로 바꾼다. 나머지 입력은 상수이거나 만들 때 검사하지
-    않는 토큰이므로, BotoCoreError가 아닌 ValueError이면 문제가 된 값은 R2_ACCOUNT_ID다. 메시지에는
-    예외의 종류와 그 값의 이름만 넣고 값은 넣지 않는다.
+    계정 ID가 16진수 32자가 아니면 boto3에 넘기지 않고 포트의 예외를 던진다. boto3는 경로나 전체
+    주소가 든 값을 받아들여 다른 호스트로 서명하고, 포트 번호가 든 값은 서명할 때에야 그 값을
+    메시지에 담아 실패하기 때문이다. 그 뒤에 boto3가 던지는 ValueError도 포트의 예외로 바꾼다.
+    메시지에는 예외의 종류와 값의 이름만 넣고 값은 넣지 않는다.
     """
+    if ACCOUNT_ID_PATTERN.fullmatch(account_id) is None:
+        raise ObjectStorageError(
+            "음원 저장소의 클라이언트를 만들지 못했다: R2_ACCOUNT_ID가 16진수 32자가 아니다"
+        )
     try:
         return boto3.session.Session().client(
             "s3",
