@@ -1,4 +1,4 @@
-"""`compose.yaml`의 테스트 (TC-0.5.4, 그리고 E1 T1.7.3의 로그인 설정값).
+"""`compose.yaml`의 테스트 (TC-0.5.4, E1 T1.7.3의 로그인 설정값, 그리고 E5의 TC-5.2.12).
 
 데이터베이스 서비스(`db`)의 이미지는 tests/support/test_postgres.py와 통합 테스트가 다룬다.
 이 파일은 마이그레이션 서비스(`migrate`)와 서버 서비스(`api`)를 본다.
@@ -20,6 +20,16 @@ SERVER_SERVICES = ["migrate", "api"]
 
 # 서버의 설정 클래스가 기본값 없이 요구하는 값 가운데 compose가 개발자의 `.env.local`에서 넘기는 것.
 LOGIN_SETTING_NAMES = ["FRONTEND_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]
+
+# 음원 저장소의 설정값 가운데 compose가 개발자의 `.env.local`에서 서버로 넘기는 것과 그 기본값
+# (docs/CONFIGURATION.md 3.5절). 설정 클래스에서 필수가 아니므로 값이 없어도 서버가 뜬다(ADR-064).
+STORAGE_SETTING_DEFAULTS = {
+    "R2_ACCOUNT_ID": "",
+    "R2_BUCKET": "",
+    "R2_ACCESS_KEY_ID": "",
+    "R2_SECRET_ACCESS_KEY": "",
+    "AUDIO_URL_TTL_SECONDS": "3600",
+}
 
 # compose의 변수 치환 `${NAME:-기본값}`. 변수가 없거나 비어 있으면 기본값을 쓴다.
 SUBSTITUTION = re.compile(r"\$\{(?P<name>[A-Z_][A-Z0-9_]*):-(?P<default>[^}]*)\}")
@@ -146,6 +156,36 @@ def test_google_values_default_to_empty(name: str, setting: str) -> None:
     # 뜬다(E1 S1.7). 그리고 실제 값이 이 파일에 적히면 안 된다.
     _, default = substitution(environment(name)[setting])
     assert default == ""
+
+
+# --- TC-5.2.12: 음원 저장소의 설정값 (docs/CONFIGURATION.md 3.5절, ADR-064) ---------
+# 로컬에서 띄운 서버도 R2의 음원 버킷을 읽는다(ADR-064). 그래서 `.env.local`에 넣은 R2의 값이
+# 컨테이너의 서버에 닿아야 한다. CI의 compose 스모크와 `.env.local`이 없는 사람은 이 값 없이
+# 띄우므로, 넘겨받은 값이 없어도 compose가 경고 없이 떠야 한다.
+
+
+@pytest.mark.parametrize("setting", list(STORAGE_SETTING_DEFAULTS))
+def test_api_gets_storage_setting_from_same_named_variable(setting: str) -> None:
+    env = environment("api")
+    assert setting in env, f"api의 environment에 {setting}이 없다"
+    # 값을 파일에 적지 않고 같은 이름의 변수(개발자의 `.env.local`이나 환경변수)에서 받는다.
+    variable, _ = substitution(env[setting])
+    assert variable == setting, f"api의 {setting}이 다른 변수 {variable}을 읽는다"
+
+
+@pytest.mark.parametrize(("setting", "expected"), list(STORAGE_SETTING_DEFAULTS.items()))
+def test_api_storage_setting_has_default(setting: str, expected: str) -> None:
+    # 기본값이 없으면(`${R2_BUCKET}`) 넘겨받은 값이 없을 때 compose가 경고를 낸다. R2의 네 값은 빈
+    # 값이 기본값이어서 실제 값이 이 파일에 적히지 않고, 유효 시간은 설정 클래스의 기본값과 같다.
+    _, default = substitution(environment("api")[setting])
+    assert default == expected
+
+
+def test_migrate_does_not_get_storage_settings() -> None:
+    # 마이그레이션은 음원 저장소를 쓰지 않고, 이 값들은 설정 클래스에서 필수가 아니다. 쓰지 않는
+    # 컨테이너에 R2의 비밀값을 넣지 않는다.
+    env = environment("migrate")
+    assert [setting for setting in STORAGE_SETTING_DEFAULTS if setting in env] == []
 
 
 # --- TC-0.5.4: 시작 순서 ----------------------------------------------------
