@@ -593,6 +593,16 @@ def test_account_id_unusable_as_a_host_makes_storage_that_always_fails(
         if record.name == "app.adapters.storage" and record.levelno >= logging.ERROR
     ]
     assert len(errors) == 2, caplog.text
+    # 2차 리뷰 TST-2·BEH-3. 이유는 예외의 종류와 문제가 된 값의 이름이다. 값이 비었다고 적지 않으며,
+    # 계정 ID의 값은 남기지 않는다.
+    for message in [record.getMessage() for record in errors] + [
+        str(signing.value),
+        str(listing.value),
+    ]:
+        assert "ValueError" in message
+        assert "R2_ACCOUNT_ID" in message
+        assert "비어 있" not in message
+        assert account_id.strip() not in message
     for secret in (ACCESS_KEY_ID, SECRET_ACCESS_KEY):
         assert secret not in caplog.text
         assert secret not in str(signing.value)

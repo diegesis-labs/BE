@@ -650,6 +650,26 @@ def test_music_bundle_naming_a_missing_file_under_a_book_key_is_loaded(
     assert music_row_counts(clean_db) == NORMAL_MUSIC_ROWS
 
 
+@pytest.mark.parametrize("key", ["sentences", "scenes"])
+def test_music_bundle_naming_its_own_vector_file_under_a_book_key_is_loaded(
+    clean_db: str, client: TestClient, key: str
+) -> None:
+    """2차 리뷰 BEH-1. 책 묶음의 키가 그 음악 묶음 자신의 벡터 파일을 가리킨다. 어댑터는 그 파일을
+    JSONL로도 읽어 오류를 내지만 벡터 파일로는 읽는다. 그 필드를 무시한 필드로 알리며 적재한다."""
+    token = add_admin_login(clean_db)
+    draft = normal_music_bundle()
+    draft.manifest["files"][key] = MUQ_VECTOR_FILE
+
+    response = upload_music(client, token, draft)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        **NORMAL_SUCCESS,
+        "ignored_fields": [{"file": "manifest.json", "field": f"files.{key}"}],
+    }
+    assert music_row_counts(clean_db) == NORMAL_MUSIC_ROWS
+
+
 # --- TC-5.4.20 ----------------------------------------------------------------
 
 

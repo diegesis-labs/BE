@@ -899,6 +899,26 @@ def test_unread_file_named_only_by_a_key_outside_the_spec_does_not_block_the_boo
     assert result.read_errors == ()
 
 
+def test_vector_file_named_by_a_key_outside_the_spec_does_not_block_the_book() -> None:
+    """2차 리뷰 BEH-1. 규격에 없는 키(files.tracks)가 그 묶음의 벡터 파일을 가리킨다.
+
+    어댑터는 그 이름을 JSONL로도 읽어 오류를 내지만, 벡터 파일로는 읽었다. 오류에는 파일의 이름만
+    있으므로 규격에 있는 키(files.embeddings)의 이름이라고 남기면, 무시한 필드 때문에 규격을 지킨
+    책을 거부하게 된다(docs/AI_CONTRACT.md 2절).
+    """
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = MUQ_VECTORS
+    read_as_jsonl = BundleError(file=MUQ_VECTORS, reason="UTF-8로 읽을 수 없는 바이트가 있습니다.")
+    bundle = to_read_bundle(draft)
+    assert MUQ_VECTORS in bundle.vector_files  # 전제: 벡터 파일로는 읽었다.
+
+    result = validate(dataclasses.replace(bundle, errors=[read_as_jsonl]))
+
+    assert_passes(result)
+    assert result.ignored_fields == (IgnoredField(file=MANIFEST, field="files.tracks"),)
+    assert result.read_errors == ()
+
+
 def test_read_errors_keep_the_book_files_even_if_a_key_outside_the_spec_names_them_too() -> None:
     """가드. 규격에 있는 키(files.scenes, files.embeddings)가 가리키는 파일의 읽기 오류는, 규격에
     없는 키가 같은 이름을 가리켜도 응답할 읽기 오류다. 순서도 그대로다."""

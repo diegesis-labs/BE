@@ -440,6 +440,27 @@ def test_book_bundle_naming_an_unreadable_file_under_a_music_key_is_loaded(
     assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
 
 
+def test_book_bundle_naming_its_own_vector_file_under_a_music_key_is_loaded(
+    clean_db: str, client: TestClient
+) -> None:
+    """2차 리뷰 BEH-1. files.tracks가 그 책 묶음 자신의 벡터 파일을 가리킨다.
+
+    어댑터는 그 파일을 JSONL로도 읽어 오류를 내지만, 벡터 파일로는 읽는다. 규격을 지킨 책 묶음은
+    files.tracks를 무시한 필드로 알리며 적재된다. Epic 3에서와 같다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = MUQ_VECTOR_FILE
+
+    response = upload(client, token, to_zip_bytes(draft))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == success(
+        1, ignored_fields=[{"file": "manifest.json", "field": "files.tracks"}]
+    )
+    assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
+
+
 MIB = 1024 * 1024
 
 

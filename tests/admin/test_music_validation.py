@@ -714,6 +714,23 @@ def test_unread_file_named_only_by_a_key_outside_the_spec_does_not_block_the_tra
     assert result.read_errors == ()
 
 
+@pytest.mark.parametrize("key", ["sentences", "scenes"])
+def test_vector_file_named_by_a_key_outside_the_spec_does_not_block_the_tracks(key: str) -> None:
+    """2차 리뷰 BEH-1. 책 묶음의 키가 그 음악 묶음의 벡터 파일을 가리킨다. 어댑터는 그 이름을
+    JSONL로도 읽어 오류를 내지만 벡터 파일로는 읽었다. 그 오류로 곡들을 거부하지 않는다."""
+    draft = normal_music_bundle()
+    draft.manifest["files"][key] = MUQ_VECTORS
+    read_as_jsonl = BundleError(file=MUQ_VECTORS, reason="UTF-8로 읽을 수 없는 바이트가 있습니다.")
+    bundle = music_to_read_bundle(draft, errors=[read_as_jsonl])
+    assert MUQ_VECTORS in bundle.vector_files  # 전제: 벡터 파일로는 읽었다.
+
+    result = validate(bundle)
+
+    assert_passes(result)
+    assert result.ignored_fields == (IgnoredField(file=MANIFEST, field=f"files.{key}"),)
+    assert result.read_errors == ()
+
+
 # --- TC-5.3.16 곡의 문자열 ---------------------------------------------------------------
 
 
