@@ -54,7 +54,7 @@ async def inspect_track_version(self, track_id: str, version_no: int) -> Inspect
 `integration` 테스트다. 테스트를 먼저 쓴다. 곡은 step 2의 저장 기능으로 넣는다. TC-5.5.1부터 TC-5.5.13까지를 옮긴다.
 
 - TC-5.5.3: "따로 커밋해 저장한다"는 저장할 때마다 커밋해 `updated_at`이 다르게 한다는 뜻이다. 한 트랜잭션에 넣은 세 곡은 `updated_at`이 같다.
-- TC-5.5.5: 하위 표 "찾을 말의 경우"의 **모든 행**을 매개변수로 옮긴다. 곡 넷은 표의 값 그대로 저장한다(`tests/support/music.py`에 도우미를 더해도 된다). `piano` 행의 기대는 `piano_demo`와 `track_0001101` 두 곡이다.
+- TC-5.5.5: 하위 표 "찾을 말의 경우"의 **모든 행**을 매개변수로 옮긴다. 곡 넷은 표의 값 그대로 저장한다(`tests/support/music.py`에 도우미를 더해도 된다). `pian` 행의 기대는 `piano_demo`와 `track_0001101` 두 곡이다.
 - TC-5.5.9: 모델 `test-random`과 `muq-mulan`의 벡터를 `test-random`부터 넣는다. 책 조회의 테스트처럼, 이름의 순서와 `embedding_models.id`의 순서가 반대가 되게 해서 이름으로 정렬하는지 본다.
 - TC-5.5.12: `recorded_statements`로 보낸 문장을 센다. 곡 3개·구간 3개인 상태와 곡 300개·구간 3,000개인 상태에서 세 기능의 문장 수가 각각 같고, 모든 문장이 `SELECT`이며, `embedding`이라는 컬럼을 고르지 않는다.
 - `tests/core/test_ports.py`에 `MusicRepository`가 `TrackInspector`를 만족한다는 확인을 더한다.

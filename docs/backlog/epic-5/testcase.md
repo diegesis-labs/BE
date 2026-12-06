@@ -267,7 +267,7 @@ TC-5.5.5의 합격 기준입니다. 저장하는 곡은 넷입니다.
 | `STREETS` | `track_0001100` |
 | `pianist` | `track_0001101` |
 | `artist` | `piano_demo`, `track_0001100` |
-| `piano` | `piano_demo` (곡 ID의 접두). `track_0001101`은 아티스트에 `Pianist`가 있으므로 함께 나옵니다. |
+| `pian` | `piano_demo` (곡 ID의 접두). `track_0001101`은 아티스트에 `Pianist`가 있으므로 함께 나옵니다. |
 | `demo` | `demo_song`. `piano_demo`는 곡 ID의 중간에 있으므로 나오지 않습니다. |
 | `%` | `demo_song` |
 | `_` | `demo_song` |
