@@ -8,7 +8,8 @@ tests/support/gated_app.py의 앱으로 본다.
 적재 경로의 200이 두 모양의 합으로 실리는지(TC-5.4.23)도 여기서 본다.
 
 실제 응답이 문서의 스키마에 맞는지는 그 경로의 테스트가 본다(tests/admin/test_router.py,
-tests/admin/test_router_music_integration.py,
+tests/admin/test_router_music_integration.py, tests/admin/test_tracks_router.py,
+tests/admin/test_tracks_router_integration.py,
 tests/auth/test_router.py, tests/books/test_router.py, tests/books/test_router_integration.py).
 """
 
@@ -73,6 +74,15 @@ EXPECTED_ERRORS: dict[tuple[str, str], dict[int, set[str]]] = {
         404: {"NOT_FOUND"},
     },
     ("GET", "/api/admin/books/{book_id}/versions/{version_no}/chapters/{chapter_no}"): {
+        **ADMIN_GATE_ERRORS,
+        400: {"VALIDATION_ERROR"},
+        404: {"NOT_FOUND"},
+    },
+    # 관리자용 곡 조회(API.md 4.12절). 404는 곡과 버전의 경로에, 400은 쿼리를 받는 목록과
+    # version_no를 받는 버전의 경로에만 있다. 곡 하나의 track_id는 제약 없는 문자열이다(ADR-057).
+    ("GET", "/api/admin/tracks"): {**ADMIN_GATE_ERRORS, 400: {"VALIDATION_ERROR"}},
+    ("GET", "/api/admin/tracks/{track_id}"): {**ADMIN_GATE_ERRORS, 404: {"NOT_FOUND"}},
+    ("GET", "/api/admin/tracks/{track_id}/versions/{version_no}"): {
         **ADMIN_GATE_ERRORS,
         400: {"VALIDATION_ERROR"},
         404: {"NOT_FOUND"},

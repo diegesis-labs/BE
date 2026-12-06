@@ -804,12 +804,14 @@ def test_only_the_router_imports_books_and_no_admin_file_imports_adapters() -> N
 
 
 def test_only_the_router_imports_music_and_only_its_repository() -> None:
-    """ADR-066: app/admin/에서 app/music/을 import하는 곳은 적재 경로(router.py)뿐이고, 가져오는
-    것은 app/music/repository.py의 저장소와 의존성 함수뿐이다.
+    """ADR-066: app/admin/에서 app/music/을 import하는 곳은 적재 경로(router.py)와 곡 조회
+    경로(tracks_router.py)뿐이고, 적재 경로가 가져오는 것은 app/music/repository.py의 저장소와
+    의존성 함수뿐이다. 곡 조회 경로가 무엇을 가져오는지는 tests/admin/test_tracks_router.py가
+    본다(TC-5.6.10).
     """
     router_imports = imported_modules(ADMIN_DIR / "router.py")
 
-    assert admin_files_importing("app.music") == {"router.py"}
+    assert admin_files_importing("app.music") == {"router.py", "tracks_router.py"}
     assert {
         name for name in router_imports if name == "app.music" or name.startswith("app.music.")
     } == {
