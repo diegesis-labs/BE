@@ -29,9 +29,12 @@ from botocore.exceptions import (
     BotoCoreError,
     ClientError,
     ConnectTimeoutError,
+    DataNotFoundError,
     EndpointConnectionError,
+    InvalidRegionError,
     ParamValidationError,
     ReadTimeoutError,
+    UnknownEndpointError,
 )
 from botocore.parsers import ResponseParserError
 from mypy_boto3_s3 import S3Client
@@ -40,6 +43,7 @@ from app.adapters.storage import (
     AUDIO_PREFIX,
     R2ObjectStorage,
     UnconfiguredObjectStorage,
+    UnusableObjectStorage,
     object_storage_from_settings,
 )
 from app.core.config import get_settings
@@ -607,6 +611,57 @@ def test_account_id_unusable_as_a_host_makes_storage_that_always_fails(
         assert secret not in caplog.text
         assert secret not in str(signing.value)
         assert secret not in str(listing.value)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        InvalidRegionError(region_name="auto"),
+        UnknownEndpointError(service_name="s3", region_name="auto"),
+        DataNotFoundError(data_path="endpoints"),
+    ],
+    ids=lambda failure: type(failure).__name__,
+)
+def test_botocore_failure_unrelated_to_the_account_id_does_not_name_it(
+    failure: BotoCoreError,
+    app_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """3차 리뷰 TST-3. 클라이언트를 만들다 botocore의 예외가 나면 이유에 그 예외의 종류만 넣는다.
+
+    앞의 둘은 BotoCoreError이면서 ValueError이기도 하다. 계정 ID의 ValueError보다 먼저 받아야
+    계정 ID와 상관없는 실패에 R2_ACCOUNT_ID라고 적지 않는다. 마지막은 ValueError가 아닌
+    BotoCoreError이며, 이것도 새지 않고 쓸 수 없는 저장소가 된다.
+    """
+    for name, value in R2_VALUES.items():
+        monkeypatch.setenv(name, value)
+
+    def failing_client(self: boto3.session.Session, *args: Any, **kwargs: Any) -> Any:
+        raise failure
+
+    monkeypatch.setattr(boto3.session.Session, "client", failing_client)
+    caplog.set_level(logging.DEBUG)
+
+    storage = object_storage_from_settings(get_settings())
+
+    assert isinstance(storage, UnusableObjectStorage)
+    with pytest.raises(ObjectStorageError) as signing:
+        storage.sign_get_url("audio/track_a.mp3")
+    with pytest.raises(ObjectStorageError) as listing:
+        storage.find_missing_keys(["audio/track_a.mp3"])
+
+    errors = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.adapters.storage" and record.levelno >= logging.ERROR
+    ]
+    assert len(errors) == 2, caplog.text
+    for message in [*errors, str(signing.value), str(listing.value)]:
+        assert type(failure).__name__ in message
+        assert "R2_ACCOUNT_ID" not in message
+        assert "비어 있" not in message
+        assert ACCOUNT_ID not in message
 
 
 def test_unconfigured_storage_never_returns_an_address() -> None:

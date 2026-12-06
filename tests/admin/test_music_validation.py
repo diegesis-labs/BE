@@ -21,6 +21,7 @@ TC-5.3.4(곡의 정보와 음원 키), TC-5.3.5 ~ TC-5.3.7, TC-5.3.13, TC-5.3.15
 
 import ast
 import copy
+import dataclasses
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -729,6 +730,32 @@ def test_vector_file_named_by_a_key_outside_the_spec_does_not_block_the_tracks(k
     assert_passes(result)
     assert result.ignored_fields == (IgnoredField(file=MANIFEST, field=f"files.{key}"),)
     assert result.read_errors == ()
+
+
+@pytest.mark.parametrize(
+    "outside_keys", [(), ("scenes",), ("sentences", "scenes")], ids=["none", "one", "two"]
+)
+def test_read_error_of_segments_naming_the_vector_file_is_kept_even_if_it_was_read_as_vectors(
+    outside_keys: tuple[str, ...],
+) -> None:
+    """3차 리뷰 TST-1. 규격에 있는 JSONL 키(files.segments)가 그 묶음의 벡터 파일을 가리킨다.
+
+    files.embeddings와 규격에 없는 키도 같은 이름을 가리키고, 그 파일은 벡터 파일로는 읽혔다.
+    JSONL로 읽다 난 오류는 files.segments의 오류이기도 하므로 응답할 읽기 오류다. 이 오류를 빼면
+    오류가 없는데 곡이 없는 결과가 되어 service가 500으로 끝난다.
+    """
+    draft = normal_music_bundle()
+    draft.manifest["files"]["segments"] = MUQ_VECTORS
+    for key in outside_keys:
+        draft.manifest["files"][key] = MUQ_VECTORS
+    read_as_jsonl = BundleError(file=MUQ_VECTORS, reason="UTF-8로 읽을 수 없는 바이트가 있습니다.")
+    bundle = without_file(music_to_read_bundle(draft), SEGMENTS, reported=False)
+    assert MUQ_VECTORS in bundle.vector_files  # 전제: 벡터 파일로는 읽었다.
+
+    result = validate(dataclasses.replace(bundle, errors=[read_as_jsonl]))
+
+    assert result.tracks is None
+    assert result.read_errors == (read_as_jsonl,)
 
 
 # --- TC-5.3.16 곡의 문자열 ---------------------------------------------------------------

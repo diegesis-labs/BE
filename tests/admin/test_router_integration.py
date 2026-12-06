@@ -461,6 +461,28 @@ def test_book_bundle_naming_its_own_vector_file_under_a_music_key_is_loaded(
     assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
 
 
+def test_book_bundle_naming_its_own_vector_file_as_scenes_and_under_a_music_key_is_invalid(
+    clean_db: str, client: TestClient
+) -> None:
+    """3차 리뷰 TST-1. files.scenes, files.embeddings, 그리고 규격에 없는 files.tracks가 모두 그 책
+    묶음 자신의 벡터 파일을 가리킨다.
+
+    어댑터는 그 파일을 벡터 파일로는 읽지만, 장면 파일(JSONL)로는 읽지 못한다. 그 읽기 오류는
+    규격에 있는 키의 오류이므로, 무시한 필드가 같은 이름을 가리켜도 그 파일을 가리키는 422다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = MUQ_VECTOR_FILE
+    draft.manifest["files"]["tracks"] = MUQ_VECTOR_FILE
+
+    response = upload(client, token, to_zip_bytes(draft))
+
+    detail = assert_bundle_invalid(response)
+    assert detail, response.text
+    assert {item["file"] for item in detail} == {MUQ_VECTOR_FILE}, detail
+    assert row_counts(clean_db) == NO_ROWS
+
+
 MIB = 1024 * 1024
 
 

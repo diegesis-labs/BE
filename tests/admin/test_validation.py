@@ -939,6 +939,32 @@ def test_read_errors_keep_the_book_files_even_if_a_key_outside_the_spec_names_th
     assert result.read_errors == (BundleError(file=SCENES, reason=UNREAD_FILE), vector_error)
 
 
+@pytest.mark.parametrize(
+    "outside_keys", [(), ("tracks",), ("tracks", "segments")], ids=["none", "one", "two"]
+)
+def test_read_error_of_scenes_naming_the_vector_file_is_kept_even_if_it_was_read_as_vectors(
+    outside_keys: tuple[str, ...],
+) -> None:
+    """3차 리뷰 TST-1. 규격에 있는 JSONL 키(files.scenes)가 그 묶음의 벡터 파일을 가리킨다.
+
+    files.embeddings와 규격에 없는 키도 같은 이름을 가리키고, 그 파일은 벡터 파일로는 읽혔다.
+    JSONL로 읽다 난 오류는 files.scenes의 오류이기도 하므로 응답할 읽기 오류다. 이 오류를 빼면
+    오류가 없는데 책이 없는 결과가 되어 service가 500으로 끝난다.
+    """
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = MUQ_VECTORS
+    for key in outside_keys:
+        draft.manifest["files"][key] = MUQ_VECTORS
+    read_as_jsonl = BundleError(file=MUQ_VECTORS, reason="UTF-8로 읽을 수 없는 바이트가 있습니다.")
+    bundle = without_file(to_read_bundle(draft), SCENES, reported=False)
+    assert MUQ_VECTORS in bundle.vector_files  # 전제: 벡터 파일로는 읽었다.
+
+    result = validate(dataclasses.replace(bundle, errors=[read_as_jsonl]))
+
+    assert result.book is None
+    assert result.read_errors == (read_as_jsonl,)
+
+
 def test_unknown_sentences_file_name_is_one_manifest_error() -> None:
     """files.sentences가 문자열이 아니면 manifest.json의 오류 하나다.
 

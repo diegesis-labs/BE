@@ -670,6 +670,28 @@ def test_music_bundle_naming_its_own_vector_file_under_a_book_key_is_loaded(
     assert music_row_counts(clean_db) == NORMAL_MUSIC_ROWS
 
 
+def test_music_bundle_naming_its_own_vector_file_as_segments_and_under_a_book_key_is_invalid(
+    clean_db: str, client: TestClient
+) -> None:
+    """3차 리뷰 TST-1. files.segments, files.embeddings, 그리고 규격에 없는 files.scenes가 모두 그
+    음악 묶음 자신의 벡터 파일을 가리킨다.
+
+    어댑터는 그 파일을 벡터 파일로는 읽지만, 구간 파일(JSONL)로는 읽지 못한다. 그 읽기 오류는
+    규격에 있는 키의 오류이므로, 무시한 필드가 같은 이름을 가리켜도 그 파일을 가리키는 422다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_music_bundle()
+    draft.manifest["files"]["segments"] = MUQ_VECTOR_FILE
+    draft.manifest["files"]["scenes"] = MUQ_VECTOR_FILE
+
+    response = upload_music(client, token, draft)
+
+    detail = assert_bundle_invalid(response)
+    assert detail, response.text
+    assert {item["file"] for item in detail} == {MUQ_VECTOR_FILE}, detail
+    assert music_row_counts(clean_db) == NO_MUSIC_ROWS
+
+
 # --- TC-5.4.20 ----------------------------------------------------------------
 
 

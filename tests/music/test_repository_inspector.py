@@ -809,6 +809,10 @@ async def test_missing_and_unholdable_targets_are_none_without_breaking_the_sess
 UNHOLDABLE_TEXTS = ["track\x00a", "\x00", "track\ud800a", "\udfff"]
 UNHOLDABLE_VERSION_NOS = [INT32_MAX + 1, INT32_MIN - 1, 99999999999999999999, -(10**20)]
 UNHOLDABLE_OFFSETS = [INT64_MAX + 1, INT64_MIN - 1, 10**20]
+# 담을 수 없는 건너뛸 수와 함께 보내는 찾을 말과, 정상 묶음의 곡 셋 가운데 그 말에 맞는 곡의 수.
+# "quiet"은 track_a의 제목에만 맞는다. 모든 곡에 맞는 말만 쓰면, 찾을 말 없이 곡 전체를 세는 틀린
+# 구현도 같은 수를 돌려준다(3차 리뷰 TST-2).
+OFFSET_QUERIES: list[tuple[str | None, int]] = [(None, 3), ("track", 3), ("quiet", 1)]
 
 
 async def test_values_the_database_cannot_hold_are_not_sent(
@@ -838,9 +842,10 @@ async def test_values_the_database_cannot_hold_are_not_sent(
                 assert await repository.inspect_track_version("track_a", number) is None
         async with recorded_statements(db_engine) as sent_for_offsets:
             for offset in UNHOLDABLE_OFFSETS:
-                assert await repository.inspect_tracks(
-                    limit=50, offset=offset, sort="id", query="track"
-                ) == InspectedTrackPage(total_count=3, tracks=())
+                for query, total_count in OFFSET_QUERIES:
+                    assert await repository.inspect_tracks(
+                        limit=50, offset=offset, sort="id", query=query
+                    ) == InspectedTrackPage(total_count=total_count, tracks=()), (offset, query)
         # 전제: 담을 수 있는 값은 문장을 보낸다. 기록이 아무것도 잡지 못해 초록이 되지 않게 한다.
         async with recorded_statements(db_engine) as sent_for_holdable:
             assert await repository.inspect_track("no_such_track") is None
@@ -851,7 +856,7 @@ async def test_values_the_database_cannot_hold_are_not_sent(
             )
 
     assert statements == []
-    assert len(sent_for_offsets) == len(UNHOLDABLE_OFFSETS)
+    assert len(sent_for_offsets) == len(UNHOLDABLE_OFFSETS) * len(OFFSET_QUERIES)
     assert page == InspectedTrackPage(total_count=3, tracks=())
     assert len(sent_for_holdable) >= 4
 
