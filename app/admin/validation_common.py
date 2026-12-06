@@ -11,6 +11,7 @@
   embedding_models를 등록된 모델과 대조하고, files.embeddings와의 짝을 보고, 줄의 id를 검사하고,
   벡터 파일을 검사하고, 어댑터가 읽지 못한 파일과 줄을 다룬다. 묶음마다의 검사기가 이것을
   이어받는다.
+- 어댑터의 읽기 오류 가운데 응답할 것을 고르는 일(spec_read_errors).
 - reason에 받은 값을 적는 도구(show, show_many).
 
 벡터 파일이 가리키는 것(책은 장면, 음악은 구간)의 낱말은 부르는 쪽이 noun으로 넘긴다. reason의
@@ -581,6 +582,35 @@ class BundleChecker:
             if error.file == name and error.line_no is not None:
                 line_nos[error.line_no] = None
         return list(line_nos)
+
+
+def spec_read_errors(bundle: ReadBundle, files_fields: frozenset[str]) -> tuple[BundleError, ...]:
+    """어댑터의 읽기 오류(ReadBundle.errors) 가운데 응답할 것. 규격에 없는 키에만 적힌 파일의 오류를
+    뺀다. 순서는 그대로다.
+
+    files_fields는 그 종류의 규격이 manifest.json의 files에 두는 키다. 어댑터는 묶음의 종류를 보지
+    않고 두 묶음의 키에 적힌 파일을 모두 읽으므로(ADR-048), errors에는 규격에 없는 키가 가리키는
+    파일의 오류도 들어 있다. 그 키는 무시한 필드이고, 규격에 없는 필드가 있어도 적재는 실패하지
+    않는다(docs/AI_CONTRACT.md 2절). 그래서 그 파일을 읽지 못했다고 묶음을 거부하지 않는다. 규격에
+    있는 키도 같은 이름을 가리키면 그 파일의 오류로 남긴다.
+    """
+    manifest = bundle.manifest
+    files = (
+        cast("Mapping[str, object]", manifest).get("files") if isinstance(manifest, dict) else None
+    )
+    if not isinstance(files, dict):
+        return tuple(bundle.errors)
+    in_spec: set[str] = set()
+    outside: set[str] = set()
+    for key, value in cast("Mapping[str, object]", files).items():
+        if isinstance(value, str):
+            (in_spec if key in files_fields else outside).add(value)
+        elif isinstance(value, dict) and key in files_fields:
+            # files.embeddings. 모델의 이름에서 벡터 파일의 이름으로 간다.
+            names = cast("Mapping[str, object]", value).values()
+            in_spec.update(name for name in names if isinstance(name, str))
+    ignored = outside - in_spec
+    return tuple(error for error in bundle.errors if error.file not in ignored)
 
 
 # --- 벡터 하나의 검사와 정규화 ------------------------------------------------------------

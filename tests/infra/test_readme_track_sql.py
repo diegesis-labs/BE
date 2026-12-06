@@ -395,10 +395,13 @@ def test_readme_has_no_hex_value_shaped_like_an_account_id_or_token() -> None:
 
 
 def test_long_hex_detector_finds_them() -> None:
-    # 위 테스트의 빈 목록이 검출기가 아무것도 찾지 못하기 때문이 아님을 확인한다.
+    # 위 테스트의 빈 목록이 검출기가 아무것도 찾지 못하기 때문이 아님을 확인한다. 예시가 아닌 계정
+    # ID 꼴의 값은 누가 봐도 지어낸 값으로 만든다. 실제 계정 ID처럼 보이는 값을 레포에 적지
+    # 않는다(1차 리뷰 SEC-1).
+    fake_account_id = "ab" * 16
     markdown = "\n".join(
         [
-            "R2_ACCOUNT_ID=9f3c2a1b4d5e6f708192a3b4c5d6e7f8",
+            f"R2_ACCOUNT_ID={fake_account_id}",
             "R2_SECRET_ACCESS_KEY=" + "A1" * 32,
             f"R2_ACCOUNT_ID={EXAMPLE_ACCOUNT_ID}",
             "16자리 0123456789abcdef",
@@ -406,7 +409,7 @@ def test_long_hex_detector_finds_them() -> None:
         ]
     )
 
-    assert long_hex_values(markdown) == ["9f3c2a1b4d5e6f708192a3b4c5d6e7f8", "A1" * 32]
+    assert long_hex_values(markdown) == [fake_account_id, "A1" * 32]
 
 
 # --- R2의 네 값을 넣는 곳 ---------------------------------------------------------------------

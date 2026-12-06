@@ -19,6 +19,7 @@ docs/backlog/epic-5/testcase.md의 TC-5.6.2 ~ TC-5.6.10을 확인한다. 계약�
 
 import logging
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -769,6 +770,22 @@ def test_track_is_the_record_with_the_signed_url_in_the_contract_shape(
     # 전제: 견본의 버전은 번호가 큰 것부터이며 구간 수가 서로 다르다.
     assert [(v.version_no, v.segment_count) for v in record.versions] == [(2, 2), (1, 3)]
     assert storage.calls == [("sign_get_url", record.storage_key)]
+
+
+def test_track_excluded_from_search_is_returned_with_is_excluded_true(
+    client: TestClient, inspector: FakeTrackInspector
+) -> None:
+    """1차 리뷰 TST-2(TC-5.5.13, D-62). 견본의 곡은 모두 is_excluded가 거짓이라, 응답의 값을 false로
+    고정한 경로도 위 테스트를 통과한다. 검색에서 뺀 곡의 응답은 저장소의 값 그대로 true다."""
+    inspector.tracks = tuple(
+        replace(track, is_excluded=True) if track.id == "track_a" else track
+        for track in inspector.tracks
+    )
+
+    response = get(client, TRACK_URL)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["is_excluded"] is True
 
 
 def test_version_segments_carry_the_bundle_segment_id_and_nulls(

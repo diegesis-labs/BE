@@ -899,6 +899,26 @@ def test_unread_file_named_only_by_a_key_outside_the_spec_does_not_block_the_boo
     assert result.read_errors == ()
 
 
+def test_read_errors_keep_the_book_files_even_if_a_key_outside_the_spec_names_them_too() -> None:
+    """가드. 규격에 있는 키(files.scenes, files.embeddings)가 가리키는 파일의 읽기 오류는, 규격에
+    없는 키가 같은 이름을 가리켜도 응답할 읽기 오류다. 순서도 그대로다."""
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = SCENES
+    draft.manifest["files"]["segments"] = MUQ_VECTORS
+    bundle = without_file(to_read_bundle(draft), SCENES)
+    vector_error = BundleError(file=MUQ_VECTORS, reason=UNREAD_FILE)
+    bundle = dataclasses.replace(
+        bundle,
+        vector_files={},
+        errors=[*bundle.errors, vector_error],
+    )
+
+    result = validate(bundle)
+
+    assert result.book is None
+    assert result.read_errors == (BundleError(file=SCENES, reason=UNREAD_FILE), vector_error)
+
+
 def test_unknown_sentences_file_name_is_one_manifest_error() -> None:
     """files.sentences가 문자열이 아니면 manifest.json의 오류 하나다.
 

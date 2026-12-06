@@ -13,8 +13,11 @@
    올려서 고칠 곳을 모두 알 수 있어야 하기 때문이다(ADR-044). 다만 검증이 종류나 버전을 받을 수 없어
    멈췄으면 그 오류 하나로 BUNDLE_INVALID를 올린다. 나머지 파일은 검사하지 않는 파일이므로 그 읽기
    오류도 응답하지 않는다(E3 S3.3, docs/API.md 4.9절).
-5. 읽기의 오류와 검증의 오류를 이 순서로 합친다. 하나라도 있으면 BUNDLE_INVALID를 올리고 저장하지
-   않는다. 묶음의 일부만 저장하는 경로는 없다(ADR-019). 오류의 수는 자르지 않는다.
+5. 읽기의 오류와 검증의 오류를 이 순서로 합친다. 읽기의 오류는 검증이 고른 것(read_errors)이다.
+   어댑터는 묶음의 종류를 보지 않고 두 묶음의 키에 적힌 파일을 모두 읽지만, 그 종류의 규격에 없는
+   키에만 적힌 파일은 무시한 필드의 파일이므로 그 읽기 오류로 거부하지 않는다(docs/AI_CONTRACT.md
+   2절). 하나라도 있으면 BUNDLE_INVALID를 올리고 저장하지 않는다. 묶음의 일부만 저장하는 경로는
+   없다(ADR-019). 오류의 수는 자르지 않는다.
 6. 오류가 없으면 저장소에 새 버전으로 저장하고 결과를 돌려준다.
 
 음악 묶음의 길:
@@ -37,9 +40,10 @@
   모른다.
 - 받는 규격 버전 번호는 책과 음악의 것을 따로 생성자로 받아 그대로 넘긴다. 설정을 읽지
   않는다(ADR-049).
-- 읽기, 검증, 음원의 확인은 이벤트 루프를 막지 않도록 스레드에서 돌린다. 큰 묶음을 읽는 몇 초
-  동안이나 음원 저장소의 응답을 기다리는 동안 다른 요청이 멈추면 안 되기 때문이다. 저장소(BookStore,
-  MusicStore)는 이벤트 루프에서 부른다. 데이터베이스 세션은 스레드를 넘지 않는다.
+- 읽기, 검증(곡 파일에서 곡 ID와 음원 키를 모으는 일을 포함한다), 음원의 확인은 이벤트 루프를
+  막지 않도록 스레드에서 돌린다. 큰 묶음을 읽는 몇 초 동안이나 음원 저장소의 응답을 기다리는 동안
+  다른 요청이 멈추면 안 되기 때문이다. 저장소(BookStore, MusicStore)는 이벤트 루프에서 부른다.
+  데이터베이스 세션은 스레드를 넘지 않는다.
 - 책 묶음의 길은 MusicStore와 ObjectStorage를 부르지 않는다. 음원 저장소의 설정이 비어 있어도 책
   묶음은 적재된다(ADR-064).
 - 음원 저장소가 던진 예외(ObjectStorageError)와 저장 중에 난 예외는 잡지 않고 그대로 올린다. 묶음의
@@ -185,9 +189,9 @@ class BundleService:
             raise _rejected(
                 read_errors=(), validation_errors=validation.errors, bundle_name="책 묶음"
             )
-        if bundle.errors or validation.errors:
+        if validation.read_errors or validation.errors:
             raise _rejected(
-                read_errors=bundle.errors,
+                read_errors=validation.read_errors,
                 validation_errors=validation.errors,
                 bundle_name="책 묶음",
             )
@@ -218,7 +222,8 @@ class BundleService:
 
     async def _load_music(self, bundle: ReadBundle) -> MusicLoadResult:
         """manifest.json을 읽은 음악 묶음을 검증하고, 음원을 확인하고, 저장한다(모듈 머리의 3~6)."""
-        referenced = referenced_tracks(bundle)
+        # 곡 파일의 모든 줄을 훑으므로 큰 묶음에서는 이벤트 루프를 오래 막는다. 스레드에서 돌린다.
+        referenced = await asyncio.to_thread(referenced_tracks, bundle)
         loaded_tracks = await self._music_store.find_loaded_tracks(
             track_ids=referenced.track_ids, storage_keys=referenced.storage_keys
         )
@@ -234,9 +239,9 @@ class BundleService:
             raise _rejected(
                 read_errors=(), validation_errors=validation.errors, bundle_name="음악 묶음"
             )
-        if bundle.errors or validation.errors:
+        if validation.read_errors or validation.errors:
             raise _rejected(
-                read_errors=bundle.errors,
+                read_errors=validation.read_errors,
                 validation_errors=validation.errors,
                 bundle_name="음악 묶음",
             )

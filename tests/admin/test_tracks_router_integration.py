@@ -450,6 +450,31 @@ def test_missing_targets_are_not_found_and_lists_past_the_end_are_empty(
     assert get_ok(client, token, TRACK_A_URL)["id"] == "track_a"
 
 
+def test_track_excluded_by_sql_is_listed_and_returned_with_is_excluded_true(
+    clean_db: str, client: TestClient
+) -> None:
+    """1차 리뷰 TST-2. TC-5.5.13을 경로까지 잇는다.
+
+    README의 SQL로 track_b를 검색에서 빼도(D-62) 관리자의 목록에서 빠지지 않고, 목록과 곡 하나의
+    응답 모두 is_excluded가 true다. 응답의 is_excluded를 false로 고정한 경로는 여기서 드러난다.
+    """
+    token = add_admin_login(clean_db)
+    load_old_and_normal(client, token)
+    execute(clean_db, "UPDATE tracks SET is_excluded = true WHERE id = 'track_b'")
+
+    listed = get_ok(client, token, LIST_PATH)
+    track_b = get_ok(client, token, "/api/admin/tracks/track_b")
+    track_a = get_ok(client, token, TRACK_A_URL)
+
+    assert [(item["id"], item["is_excluded"]) for item in listed["tracks"]] == [
+        ("track_a", False),
+        ("track_b", True),
+        ("track_c", False),
+    ]
+    assert track_b["is_excluded"] is True
+    assert track_a["is_excluded"] is False
+
+
 # --- TC-5.6.9 (응답 대조) ---------------------------------------------------------
 
 

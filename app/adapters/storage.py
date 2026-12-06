@@ -83,6 +83,9 @@ def _create_client(*, account_id: str, access_key_id: str, secret_access_key: st
 
     세션은 클라이언트마다 새로 만든다. boto3의 기본 세션은 모듈의 전역 상태이고 여러 스레드에서
     함께 만들면 안전하지 않기 때문이다. 만든 클라이언트는 여러 스레드에서 함께 써도 된다.
+
+    계정 ID를 접속 주소의 호스트로 쓸 수 없으면(공백이나 줄바꿈이 든 값, 너무 긴 값) boto3는
+    ValueError를 던진다. 이것도 포트의 예외로 바꾼다. 메시지에는 예외의 종류만 넣는다.
     """
     try:
         return boto3.session.Session().client(
@@ -93,7 +96,7 @@ def _create_client(*, account_id: str, access_key_id: str, secret_access_key: st
             aws_secret_access_key=secret_access_key,
             config=client_config(),
         )
-    except BotoCoreError as exc:
+    except (BotoCoreError, ValueError) as exc:
         raise ObjectStorageError(
             f"음원 저장소의 클라이언트를 만들지 못했다 ({type(exc).__name__})"
         ) from exc
@@ -269,11 +272,39 @@ class UnconfiguredObjectStorage:
         return ObjectStorageError(f"음원 저장소의 설정값이 비어 있다: {names}")
 
 
+class UnusableObjectStorage:
+    """R2의 설정값으로 클라이언트를 만들지 못해 쓸 수 없는 음원 저장소. ObjectStorage를 구조적으로
+    만족한다.
+
+    네 값이 모두 있지만 형식이 맞지 않을 때(예: 호스트로 쓸 수 없는 계정 ID)다. 두 기능 모두 부를
+    때마다 만들지 못한 이유(예외의 종류)를 로그에 남기고 ObjectStorageError를 던진다. 설정값은
+    남기지 않는다. 값이 비어 있을 때(UnconfiguredObjectStorage)와 같이, 서버는 이 상태로도 뜨며
+    음원을 쓰지 않는 경로는 그대로 동작한다(ADR-064).
+    """
+
+    def __init__(self, reason: str) -> None:
+        """reason은 클라이언트를 만들지 못한 ObjectStorageError의 메시지다. 설정값은 들어 있지
+        않다."""
+        self._reason = reason
+
+    def sign_get_url(self, key: str) -> SignedUrl:
+        raise self._unusable()
+
+    def find_missing_keys(self, keys: Sequence[str]) -> list[str]:
+        raise self._unusable()
+
+    def _unusable(self) -> ObjectStorageError:
+        logger.error("R2의 설정값으로 음원 저장소를 쓸 수 없다: %s", self._reason)
+        return ObjectStorageError(f"R2의 설정값으로 음원 저장소를 쓸 수 없다: {self._reason}")
+
+
 def object_storage_from_settings(settings: Settings) -> ObjectStorage:
     """설정으로 음원 저장소를 만든다. create_app()이 set_object_storage_factory로 넣는다.
 
-    R2의 네 값이 모두 있으면 R2ObjectStorage를, 하나라도 비어 있으면 UnconfiguredObjectStorage를
-    돌려준다. 값이 비어 있다고 만드는 일이 실패하지는 않는다.
+    R2의 네 값이 모두 있으면 R2ObjectStorage를, 하나라도 비어 있으면 UnconfiguredObjectStorage를,
+    네 값으로 클라이언트를 만들지 못하면 UnusableObjectStorage를 돌려준다. 설정이 어떻든 만드는
+    일은 실패하지 않는다. 음원을 쓰지 않는 경로(책 묶음의 적재, 곡 목록)도 이 의존성을 먼저 풀기
+    때문이다(ADR-064).
     """
     values = {
         "R2_ACCOUNT_ID": settings.r2_account_id,
@@ -284,10 +315,13 @@ def object_storage_from_settings(settings: Settings) -> ObjectStorage:
     missing = [name for name, value in values.items() if not value]
     if missing:
         return UnconfiguredObjectStorage(missing)
-    return R2ObjectStorage(
-        account_id=settings.r2_account_id,
-        bucket=settings.r2_bucket,
-        access_key_id=settings.r2_access_key_id,
-        secret_access_key=settings.r2_secret_access_key.get_secret_value(),
-        ttl_seconds=settings.audio_url_ttl_seconds,
-    )
+    try:
+        return R2ObjectStorage(
+            account_id=settings.r2_account_id,
+            bucket=settings.r2_bucket,
+            access_key_id=settings.r2_access_key_id,
+            secret_access_key=settings.r2_secret_access_key.get_secret_value(),
+            ttl_seconds=settings.audio_url_ttl_seconds,
+        )
+    except ObjectStorageError as exc:
+        return UnusableObjectStorage(str(exc))

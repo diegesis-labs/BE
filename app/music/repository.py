@@ -179,7 +179,8 @@ class MusicRepository:
 
         1. tracks에 곡 ID의 오름차순으로 행을 넣거나 곡 정보를 갱신한다. 이 문장이 그 행들을 그
            순서로 트랜잭션이 끝날 때까지 잠그므로, 같은 곡을 저장하는 다른 트랜잭션은 여기에서
-           기다린다(ADR-060).
+           기다린다(ADR-060). 이미 있는 곡의 storage_key가 넘겨받은 값과 다르면 RuntimeError를
+           올린다(_upsert_and_lock_tracks).
         2. 곡마다 가장 큰 version_no를 읽는다. 잠근 뒤에 읽어야 번호가 겹치지 않는다. 버전이 없던
            곡이 처음 적재한 곡이다.
         3. 이전 현재 버전의 is_current를 내린다. 4번보다 먼저 해야 현재 버전이 하나라는 부분 유니크
@@ -487,6 +488,13 @@ class MusicRepository:
         한 문장 안의 행은 적힌 순서대로 넣거나 잠그고, 문장도 그 순서로 보내므로 행은 곡 ID의
         오름차순으로 잠긴다. created_at과 is_excluded는 처음 넣을 때 데이터베이스의 기본값이 정하고,
         storage_key는 처음 넣은 값이다. 셋 다 갱신하지 않는다. updated_at은 데이터베이스의 now()다.
+
+        이미 있는 곡은 storage_key가 넘겨받은 값과 같을 때에만 갱신한다. 다르면 그 곡의 구간과
+        벡터가 다른 음원 파일을 기준으로 만든 것이므로 저장하지 않고 RuntimeError를 올린다
+        (ADR-061). 바뀐 키는 service의 검증이 먼저 거부하므로, 여기에 오는 것은 이미 적재된 곡을
+        읽은 뒤 다른 적재가 같은 곡을 먼저 넣은 경우뿐이다. 그 읽기는 행을 잠그지 않는다. 갱신하지
+        않은 행도 ON CONFLICT DO UPDATE가 잠그며, 잠근 뒤의 값으로 견준다. RETURNING은 넣거나 갱신한
+        행만 돌려주므로 돌려받지 못한 곡이 그 곡이다. 문장의 수는 늘지 않는다.
         """
         for chunk in _chunks(ordered):
             statement = pg_insert(TrackModel).values(
@@ -504,7 +512,7 @@ class MusicRepository:
                     for track in chunk
                 ]
             )
-            await self._session.execute(
+            rows = await self._session.execute(
                 statement.on_conflict_do_update(
                     index_elements=[TrackModel.id],
                     set_={
@@ -515,8 +523,17 @@ class MusicRepository:
                         "attribution": statement.excluded.attribution,
                         "updated_at": func.now(),
                     },
-                )
+                    where=TrackModel.storage_key == statement.excluded.storage_key,
+                ).returning(TrackModel.id)
             )
+            written = set(rows.scalars())
+            refused = [track.id for track in chunk if track.id not in written]
+            if refused:
+                # 곡 ID만 적는다. 음원 키는 로그에 남기지 않는다(app/admin/service.py).
+                raise RuntimeError(
+                    "이미 적재된 곡을 다른 음원 키로 저장하려 했다. 저장하지 않는다: "
+                    + ", ".join(refused)
+                )
 
     async def _latest_version_nos(self, track_ids: Sequence[str]) -> dict[str, int]:
         """곡 ID에서 그 곡의 가장 큰 version_no로. 버전이 없는 곡은 들지 않는다."""

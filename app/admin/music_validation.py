@@ -71,6 +71,7 @@ from app.admin.validation_common import (
     required_str,
     required_text,
     show,
+    spec_read_errors,
 )
 from app.core.ports import (
     BundleError,
@@ -166,12 +167,15 @@ class MusicValidation:
 
     - tracks는 저장할 곡들이며 묶음의 줄 순서다. 곡마다 segments는 그 곡을 가리키는 구간 줄의
       순서이고(구간이 없는 곡은 빈 튜플), 구간마다 embeddings는 모델 이름에서 정규화를 마친 벡터로
-      간다. 이 로직이 찾은 오류나 읽기의 오류(ReadBundle.errors)가 하나라도 있으면 None이다.
+      간다. 이 로직이 찾은 오류나 read_errors가 하나라도 있으면 None이다.
     - track_line_nos는 곡 ID에서 tracks.jsonl의 줄 번호로 간다. 형식에 맞고 처음 나온 곡 ID만
       담는다. service가 "음원이 저장소에 없다"는 오류를 그 곡의 줄에 올릴 때 쓴다.
     - tracks_file은 manifest.json의 files.tracks에 적힌 이름이다. 알 수 없으면(1번에서 끝났거나
       files.tracks를 읽을 수 없으면) 빈 문자열이다.
     - errors는 이 로직이 찾은 오류다. 읽기의 오류는 넣지 않는다. 합치는 것은 부르는 쪽의 일이다.
+    - read_errors는 읽기의 오류(ReadBundle.errors) 가운데 응답할 것이다. 음악 묶음의 규격에 없는
+      키(예: 책 묶음의 files.sentences)에만 적힌 파일의 오류는 뺀다(spec_read_errors). 그 키는
+      무시한 필드다(docs/AI_CONTRACT.md 2절). stopped이면 빈 튜플이다.
     - ignored_fields는 규격에 없는 필드이며, 파일마다 같은 필드는 한 번만 담는다.
     - normalized_embeddings는 정규화한 벡터가 있는 벡터 파일과 그 수다. 수가 0인 파일은 담지 않는다.
     - ignored_fields와 normalized_embeddings는 오류가 있어도 찾은 만큼 담는다. 오류가 있는 벡터는
@@ -187,6 +191,7 @@ class MusicValidation:
     ignored_fields: tuple[IgnoredField, ...]
     normalized_embeddings: tuple[NormalizedEmbeddings, ...]
     stopped: bool = False
+    read_errors: tuple[BundleError, ...] = ()
 
 
 def validate_music_bundle(
@@ -221,13 +226,15 @@ def validate_music_bundle(
     checker = _MusicChecker(bundle, registered_models, loaded_tracks)
     tracks = checker.check_music(cast("Mapping[str, object]", bundle.manifest))
     errors = tuple(checker.errors)
+    read_errors = spec_read_errors(bundle, _FILES_FIELDS)
     return MusicValidation(
-        tracks=None if errors or bundle.errors else tracks,
+        tracks=None if errors or read_errors else tracks,
         track_line_nos=dict(checker.track_line_nos),
         tracks_file=checker.tracks_file,
         errors=errors,
         ignored_fields=checker.ignored_fields(),
         normalized_embeddings=checker.normalized_embeddings(),
+        read_errors=read_errors,
     )
 
 
