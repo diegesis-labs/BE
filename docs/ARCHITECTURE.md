@@ -300,7 +300,7 @@ erDiagram
     uuid id PK
     uuid track_version_id FK "버전을 지우면 함께 지움 (ON DELETE CASCADE)"
     text external_id "AI 레포가 붙인 ID. 버전 안에서 겹치지 않음 (UNIQUE)"
-    int start_ms "구간이 시작하는 위치"
+    int start_ms "구간이 시작하는 위치. 0 이상 (CHECK)"
     int end_ms "구간이 끝나는 위치. start_ms보다 큼 (CHECK)"
     real valence "평가 라벨. 없을 수 있음 (NULL)"
     real arousal "평가 라벨. 없을 수 있음 (NULL)"

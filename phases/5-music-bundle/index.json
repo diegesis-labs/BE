@@ -5,7 +5,9 @@
     {
       "step": 0,
       "name": "music-models",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-06T15:37:20+0900",
+      "summary": "app/music/models.py에 TrackModel(tracks), TrackVersionModel(track_versions), TrackSegmentModel(track_segments), SegmentEmbeddingModel(segment_embeddings)을 선언하고 마이그레이션 migrations/versions/7ef6be8f2470_create_music_tables.py(revision 7ef6be8f2470, down_revision e4251c1bcbc8, downgrade는 네 테이블만 지움)를 만듦. 제약과 인덱스: ck_tracks_id_format(id ~ '^[a-z0-9_-]{1,64}$'), ck_tracks_duration_ms_positive, uq_tracks_storage_key, is_excluded 서버 기본값 false, uq_track_versions_track_id_version_no, uq_track_versions_track_id_where_current(부분 유니크, WHERE is_current), uq_track_segments_track_version_id_external_id, ck_track_segments_start_ms_nonnegative, ck_track_segments_end_ms_after_start_ms, CASCADE인 fk_track_versions_track_id_tracks, fk_track_segments_track_version_id_track_versions, fk_segment_embeddings_segment_id_track_segments, CASCADE 없는 fk_segment_embeddings_embedding_model_id_embedding_models, embedding은 차원 없는 vector. migrations/env.py와 tests/conftest.py의 MODEL_MODULES에 음악 모델을 더함. tests/music/test_models.py에 TC-5.1.1~TC-5.1.7과 컬럼 타입 검사(23개). ARCHITECTURE.md 6절의 start_ms에 '0 이상 (CHECK)'를 표기함"
     },
     {
       "step": 1,
@@ -82,5 +84,6 @@
       "name": "readme-sql",
       "status": "pending"
     }
-  ]
+  ],
+  "created_at": "2026-12-06T15:37:20+0900"
 }
