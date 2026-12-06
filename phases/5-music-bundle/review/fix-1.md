@@ -1,7 +1,7 @@
 # 5-music-bundle 리뷰 처분 — 1차
 
 > `review-1.md`의 결함 11건(critical 0 · major 3 · minor 8)에 대한 처분. 2026-12-06.
-> 고친 것 10건, 기각 0건, 사람 판단 필요 1건.
+> 고친 것 11건, 기각 0건, 사람 판단 필요 0건.
 
 ## 고쳤다
 
@@ -17,6 +17,7 @@
 | ARC-2 | minor | README의 R2 값이 비었을 때의 동작과 `.env.prod`의 필수 값, API.md 4.7절의 CORS 규칙을 정보를 맡은 절(CONFIGURATION 3.5·4.2절, INFRA 3.3절)로 가는 링크로 바꿨다. README 테스트는 링크와 4.2절의 필수 값을 본다 | `b4b4c8d` |
 | ARC-3 | minor | CONFIGURATION 4.2절의 "`R2_`로 시작하는 네 값은 … E5부터 필수입니다"를 지웠다 | `b4b4c8d` |
 | TST-4 | minor | 커밋은 소급하지 않는다. `.claude/commands/harness.md`의 step 설계 규칙 10에 "로직을 옮기며 넓히는 리팩터링 step도 RED를 남기게 지시한다"를 더했다 | `b4b4c8d` |
+| BEH-3 | minor | 사용자가 A로 정했다(코드를 계약에 맞춘다). `inspect_tracks`는 찾을 말을 담을 수 없을 때에만 문장 없이 `0`을 돌려주고, 64비트를 넘는 `offset`이나 `limit`에는 수만 세고 쪽을 비운다. `ports.py`의 `TrackInspector` docstring, TC-5.5.11 테스트, `test_values_the_database_cannot_hold_are_not_sent`의 기대를 함께 고쳤다 | `b8903e6` `6a51de0` |
 
 ### BEH-1 상세
 
@@ -37,9 +38,7 @@
 
 ## 사람 판단 필요
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
-|---|---|---|---|
-| BEH-3 | minor | 64비트를 넘는 `offset`에서 `total_count`를 `0`으로 낼지 실제 수로 낼지. API.md 4.12절과 E5 S5.5("수는 그대로")는 실제 수를, step12.md(닫힌 step)와 그것을 옮긴 두 테스트는 `0`을 지시해 서로 어긋난다 | A: 코드를 계약에 맞춘다 / B: API.md 4.12절에 예외를 적는다 |
+없음. 무인 처분이 넘긴 항목은 사용자(백엔드 담당자)가 2026-12-06에 정했고, 위의 "고쳤다" 표로 옮겼다. 아래의 상세는 넘길 때의 기록이다.
 
 ### BEH-3 상세
 
@@ -79,4 +78,4 @@ RED 커밋에서 새로 쓴 테스트는 모두 기대한 이유로 빨갰다. B
 - COR-1을 고친 뒤 "같은 새 곡을 서로 다른 음원으로 담은 묶음 둘이 동시에 올라오면 뒤의 것이 `500`"이 된다. testcase.md의 "판정하지 않는 것"과 API.md 4.9절은 다른 경합(서로 다른 두 곡이 같은 음원)의 `500`만 적었다. 이 경합도 적을지는 사람이 정한다. 고치지 않았다.
 - COR-3을 고친 뒤 R2 값의 형식이 틀렸을 때의 동작(음원을 쓰는 경로만 `500`이고 로그에 이유가 남음)은 값이 비었을 때와 같다. CONFIGURATION.md 3.5절은 비었을 때만 적었다. 고치지 않았다.
 
-<!-- disposition: fixed=10 rejected=0 needs-human=1 -->
+<!-- disposition: fixed=11 rejected=0 needs-human=0 -->

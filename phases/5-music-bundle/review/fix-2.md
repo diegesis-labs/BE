@@ -1,7 +1,7 @@
 # 5-music-bundle 리뷰 처분 — 2차
 
 > `review-2.md`의 결함 7건(critical 0 · major 0 · minor 7)에 대한 처분. 2026-12-06.
-> 고친 것 5건, 기각 0건, 사람 판단 필요 2건.
+> 고친 것 7건, 기각 0건, 사람 판단 필요 0건.
 
 ## 고쳤다
 
@@ -10,6 +10,8 @@
 | BEH-1 | minor | `spec_read_errors`가 규격 밖 키와 `files.embeddings`가 함께 가리키는 이름이라도, 그 파일이 `vector_files`에 읽혀 있으면 그 이름의 오류를 뺀다. 재현은 `test_validation.py`·`test_music_validation.py`·`test_router_integration.py`·`test_router_music_integration.py`의 `..._vector_file_named_by_a_key_outside_the_spec_...`와 `..._naming_its_own_vector_file_...` | `c8fad10` `81ac48f` |
 | TST-1 | minor | 키가 바뀐 기존 곡(track_a)을 새 곡(track_b)과 함께 저장하면 `RuntimeError`가 나고, 두 곡 모두 행과 버전이 남지 않는지 보는 `tests/music/test_repository.py::test_track_with_another_key_is_refused_even_if_saved_with_a_new_track`을 더했다 | `81ac48f` |
 | TST-2 | minor | `test_account_id_unusable_as_a_host_makes_storage_that_always_fails`가 ERROR 기록 둘과 두 예외의 메시지마다 `ValueError`와 `R2_ACCOUNT_ID`가 있고 "비어 있"과 계정 ID의 값이 없는지 단언한다 | `c8fad10` `81ac48f` |
+| BEH-2 | minor | 사용자가 A로 정했다(500을 받아들인다). 코드는 그대로다. API.md 4.9절에 이 경합의 응답을, testcase.md "이 Epic에서 판정하지 않는 것"에 한 줄을, ADR-065의 근거에 받아들인 경위를 적었다 | `1d9590c` |
+| BEH-3 | minor | 사용자가 A로 정했다. CONFIGURATION 3.5절에 "`R2_ACCOUNT_ID`가 접속 주소로 쓸 수 없는 값일 때에도 비어 있을 때와 같이 동작한다"를 적었다. 로그의 이름은 `81ac48f`에서 고쳤다 | `81ac48f` `1d9590c` |
 | ARC-1 | minor | README 57행과 229행은 값 목록을 빼고 CONFIGURATION 2절로 링크한다. 148행은 키 형식 문장을 빼고 `storage_key`로 확인하는 문장만 남겼다 | `03c139c` |
 | ARC-2 | minor | INFRA.md 3.6절의 "E5에서 설정값으로 추가하며"를 "R2의 접속 정보(CONFIGURATION 3.5절)도 다른 운영의 값과 같은 방법으로 보관합니다"로 고쳤다 | `03c139c` |
 
@@ -30,10 +32,7 @@
 
 ## 사람 판단 필요
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
-|---|---|---|---|
-| BEH-2 | minor | 같은 새 곡을 서로 다른 음원으로 담은 묶음 둘이 경합하면 뒤의 것이 500이다. API.md 4.9절 1010행("그다음 `version_no`를 받는다")과 873행(음원 이름을 바꾸면 `BUNDLE_INVALID`) 어느 쪽과도 맞지 않는다 | A: 500을 받아들이고 API.md·testcase.md·ADR-065에 적는다 / B: 경합도 `BUNDLE_INVALID`로 응답하게 코드와 E5 S5.4를 바꾼다 |
-| BEH-3 | minor | 형식이 틀린 `R2_ACCOUNT_ID`일 때의 동작(서버는 뜨고 음원을 쓰는 경로만 500)이 CONFIGURATION 3.5절에 없다. 로그의 이름은 고쳤고(`81ac48f`), 남은 것은 문서의 규칙이다 | A: 3.5절에 "비었을 때와 같이 동작한다"를 한 문장 더한다 / B: 시작할 때 형식을 검사해 서버가 뜨지 않게 한다 |
+없음. 무인 처분이 넘긴 항목은 사용자(백엔드 담당자)가 2026-12-06에 정했고, 위의 "고쳤다" 표로 옮겼다. 아래의 상세는 넘길 때의 기록이다.
 
 ### BEH-2 상세
 
@@ -89,4 +88,4 @@ RED 커밋에서 새로 쓴 테스트 10개가 모두 기대한 이유로 빨갰
 - 규격 밖 JSONL 키가 그 묶음의 벡터 파일을 가리키고 그 벡터 파일이 깨져 있으면, 422의 detail에 같은 파일의 오류가 둘 실린다. "UTF-8로 읽을 수 없는 바이트가 있습니다."(규격 밖 키로 JSONL로 읽은 것)와 "Parquet 파일로 읽을 수 없습니다."(벡터 파일)다. `ZipBundleReader`와 `spec_read_errors`로 직접 확인했다. 묶음은 맞게 거부되고 군더더기 오류 하나가 더할 뿐이며, 이름만으로는 두 오류를 가를 수 없다. 고치지 않았다.
 - 전례: 이번 라운드는 minor뿐이므로 `.claude/skills/phase-review/references/dimensions.md`에 더하지 않았다.
 
-<!-- disposition: fixed=5 rejected=0 needs-human=2 -->
+<!-- disposition: fixed=7 rejected=0 needs-human=0 -->
