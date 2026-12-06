@@ -59,7 +59,7 @@ $env:API_PORT="8081"; $env:DB_PORT="5433"; docker compose --env-file .env.local 
     docker compose --env-file .env.local up --build -d --wait
    ```
 
-네 값 가운데 하나라도 비어 있어도 서버는 뜹니다. 다만 음악 묶음의 적재와, 서명된 음원 주소를 담는 곡 조회(`GET /api/admin/tracks/{track_id}`)만 `500`으로 실패하고, 서버의 로그에 비어 있는 값의 이름이 남습니다.
+네 값 가운데 하나라도 비어 있을 때 서버가 어떻게 동작하는지는 [CONFIGURATION.md](docs/CONFIGURATION.md#35-음원-저장소) 3.5절에 있습니다.
 
 ### 허용 목록에 사람 넣고 빼기
 
@@ -239,7 +239,7 @@ COMMIT;
 
 ### 운영의 환경변수 값을 바꾸기
 
-1. `.env.prod`를 고칩니다. 형식은 [CONFIGURATION.md](docs/CONFIGURATION.md#42-envprod-파일의-예시) 4.2절에 있습니다. `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`의 네 값이 반드시 있어야 하며, 하나라도 없거나 비어 있으면 2번의 스크립트가 운영을 바꾸지 않고 멈춥니다.
+1. `.env.prod`를 고칩니다. 형식과 반드시 있어야 하는 값은 [CONFIGURATION.md](docs/CONFIGURATION.md#42-envprod-파일의-예시) 4.2절에 있습니다.
 2. 반영합니다.
    ```bash
     uv run python -m scripts.prod_env

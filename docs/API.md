@@ -720,7 +720,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시는 형태를 보여 주기 위해 쿼리의 일부와 서명을 줄여 적은 것입니다.
       - 사용자가 곡을 오래 일시정지해 두었다가 다시 재생하는 경우처럼 주소가 만료된 뒤에 음원을 다시 받아야 한다면, `current_recommendation_id`를 `null`로 두고 위치 알림을 다시 보내서 새 후보 목록을 받습니다.
     - 운영 환경의 `audio_url`은 `https://<계정 ID>.r2.cloudflarestorage.com/<버킷 이름>/audio/<음원 파일의 이름>?<서명 쿼리>`의 형태입니다. 호스트는 Cloudflare 계정마다 하나로 정해져 있고 버킷 이름은 경로에 들어갑니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 그래서 프론트엔드의 콘텐츠 보안 정책(CSP)은 `media-src`에 `https://*.r2.cloudflarestorage.com`을 허용해야 하며, 음원을 `fetch`로 직접 받아 다루면 `connect-src`에도 허용해야 합니다. 로컬에서 띄운 백엔드도 같은 버킷을 읽으므로, 로컬의 `audio_url`도 같은 형태입니다([ADR-064](ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)).
-    - 음원 저장소는 운영의 프론트엔드 주소(`FRONTEND_URL`)와 프론트엔드의 개발 서버(`http://localhost:5173`)에서 보내는 `GET`과 `HEAD` 요청, 그리고 `Range` 헤더를 CORS로 허용합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다(예: 크로스페이드).
+    - 음원 저장소는 프론트엔드에서 보내는 음원 요청을 CORS로 허용합니다. 허용하는 출처, 메서드, 헤더는 [INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)의 CORS 규칙에 있습니다. 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다(예: 크로스페이드).
 
 ### 4.8 반응 기록
 

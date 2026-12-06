@@ -31,6 +31,7 @@ from app.admin.music_validation import TRACK_ID_PATTERN
 from scripts.prod_env import PROD_REQUIRED_KEYS
 from tests.support.music import save_tracks_and_commit, sized_tracks
 from tests.support.readme import (
+    README,
     code_blocks,
     fetch,
     mutate,
@@ -437,9 +438,21 @@ def test_local_audio_section_names_the_r2_values_and_passes_them_to_compose() ->
         assert words[words.index("--env-file") + 1] == ".env.local"
 
 
-def test_prod_env_section_says_the_r2_values_are_required() -> None:
-    # scripts/prod_env.py가 .env.prod에 반드시 있어야 한다고 검사하는 R2의 네 값이다.
-    text = "\n".join(section_lines(read_readme(), PROD_ENV_SECTION))
+def test_prod_env_section_points_to_where_the_r2_values_are_required() -> None:
+    """scripts/prod_env.py가 .env.prod에 반드시 있어야 한다고 검사하는 R2의 네 값이다.
 
+    README는 그 목록을 옮겨 적지 않고 CONFIGURATION.md 4.2절로 링크한다. 한 정보는 한 문서에만
+    적기 때문이다(D-20). 그래서 README의 절이 그 절을 가리키는지와, 그 절이 네 값을 필수 값으로
+    적었는지를 본다.
+    """
+    text = "\n".join(section_lines(read_readme(), PROD_ENV_SECTION))
+    configuration = (README.parent / "docs" / "CONFIGURATION.md").read_text(encoding="utf-8")
+    [required_line] = [
+        line
+        for line in section_lines(configuration, "4.2 `.env.prod` 파일의 예시")
+        if line.startswith("- 필수 값(")
+    ]
+
+    assert "(docs/CONFIGURATION.md#42-envprod-파일의-예시)" in text
     for key in PROD_REQUIRED_KEYS:
-        assert f"`{key}`" in text, key
+        assert f"`{key}`" in required_line, key

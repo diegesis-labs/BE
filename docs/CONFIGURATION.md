@@ -191,7 +191,7 @@ R2_SECRET_ACCESS_KEY=<백엔드용 R2 API 토큰의 비밀값>
 
 - 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름(예: 아직 읽는 코드가 없는 3.4절의 값)이 있으면 오타로 봅니다.
 - `PORT`처럼 Cloud Run이 정하는 이름과, `K_`나 `CLOUD_RUN_`으로 시작하는 이름은 두지 않습니다.
-- 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다. `R2_`로 시작하는 네 값은 음악 묶음을 적재하는 Epic(E5)부터 필수입니다.
+- 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
 - `FRONTEND_URL`은 `https`로 시작해야 합니다. 지금의 값은 [INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)에 있습니다.
 - `DATABASE_URL`은 3.2절의 꼴이어야 합니다.
 
