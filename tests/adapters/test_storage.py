@@ -552,6 +552,53 @@ def test_empty_setting_makes_storage_that_always_fails(
         assert value not in str(listing.value)
 
 
+# --- 1차 리뷰 COR-3: 값은 있지만 클라이언트를 만들 수 없을 때 ------------------------------
+
+
+@pytest.mark.parametrize(
+    "account_id",
+    ["bad id", f" {ACCOUNT_ID}", f"{ACCOUNT_ID}\n", "a" * 300],
+    ids=["space-inside", "leading-space", "trailing-newline", "too-long"],
+)
+def test_account_id_unusable_as_a_host_makes_storage_that_always_fails(
+    account_id: str,
+    app_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    socket_attempts: list[str],
+) -> None:
+    """1차 리뷰 COR-3. 네 값이 모두 있어도 계정 ID를 접속 주소의 호스트로 쓸 수 없으면 boto3가
+    클라이언트를 만들지 못한다. 그래도 만드는 일은 실패하지 않고, 두 기능이 부를 때마다 포트의
+    예외를 던진다. 음원을 쓰지 않는 경로가 이 설정 때문에 500이 되면 안 되기
+    때문이다(ADR-064, E5 S5.2).
+    """
+    for name, value in R2_VALUES.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("R2_ACCOUNT_ID", account_id)
+    get_settings.cache_clear()
+    caplog.set_level(logging.DEBUG)
+
+    storage = object_storage_from_settings(get_settings())
+
+    with pytest.raises(ObjectStorageError) as signing:
+        storage.sign_get_url("audio/track_a.mp3")
+    with pytest.raises(ObjectStorageError) as listing:
+        storage.find_missing_keys(["audio/track_a.mp3"])
+
+    assert socket_attempts == []
+    # 왜 쓸 수 없는지를 부를 때마다 오류로 남긴다. 토큰의 값은 어디에도 없다.
+    errors = [
+        record
+        for record in caplog.records
+        if record.name == "app.adapters.storage" and record.levelno >= logging.ERROR
+    ]
+    assert len(errors) == 2, caplog.text
+    for secret in (ACCESS_KEY_ID, SECRET_ACCESS_KEY):
+        assert secret not in caplog.text
+        assert secret not in str(signing.value)
+        assert secret not in str(listing.value)
+
+
 def test_unconfigured_storage_never_returns_an_address() -> None:
     storage = UnconfiguredObjectStorage(["R2_BUCKET"])
 

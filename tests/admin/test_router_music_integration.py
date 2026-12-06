@@ -628,6 +628,28 @@ def test_music_vectors_are_normalized_and_unknown_field_is_ignored(
         assert stored[segment_id] == pytest.approx(values, abs=1e-6), segment_id
 
 
+def test_music_bundle_naming_a_missing_file_under_a_book_key_is_loaded(
+    clean_db: str, client: TestClient
+) -> None:
+    """1차 리뷰 BEH-1. files.sentences는 음악 묶음의 규격에 없는 필드다(docs/AI_CONTRACT.md 2절).
+
+    어댑터는 그 키의 파일도 읽으려 하지만, 그 파일이 묶음에 없다고 규격을 지킨 음악 묶음을 거부하지
+    않는다. 그 필드를 무시한 필드로 알리며 적재한다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_music_bundle()
+    draft.manifest["files"]["sentences"] = "notes.jsonl"
+
+    response = upload_music(client, token, draft)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        **NORMAL_SUCCESS,
+        "ignored_fields": [{"file": "manifest.json", "field": "files.sentences"}],
+    }
+    assert music_row_counts(clean_db) == NORMAL_MUSIC_ROWS
+
+
 # --- TC-5.4.20 ----------------------------------------------------------------
 
 
@@ -827,3 +849,41 @@ def test_without_r2_settings_books_load_and_music_fails_without_touching_the_net
     assert any(EXAMPLE_ACCOUNT_ID in attempt for attempt in foreign_socket_attempts), (
         foreign_socket_attempts
     )
+
+
+def test_r2_account_id_unusable_as_a_host_fails_only_the_audio_paths(
+    clean_db: str,
+    foreign_socket_attempts: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """1차 리뷰 COR-3. R2의 네 값이 있지만 계정 ID를 호스트로 쓸 수 없어 boto3가 클라이언트를 만들지
+    못한다. 값이 비어 있을 때(TC-5.4.22)처럼 음원을 쓰는 경로만 500이고, 책 묶음의 적재와 곡 목록은
+    그대로 동작한다(ADR-064). 음원 저장소를 가짜로 바꾸지 않는다.
+    """
+    for name in list(os.environ):
+        if name.upper().startswith("AWS_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "missing-aws-config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "missing-aws-credentials"))
+    monkeypatch.setenv("R2_ACCOUNT_ID", "bad id")
+    monkeypatch.setenv("R2_BUCKET", "diegesis-music")
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "exampleAccessKeyId")
+    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "exampleSecretAccessKey")
+    get_settings.cache_clear()
+    token = add_admin_login(clean_db)
+
+    with TestClient(create_app(), raise_server_exceptions=False) as client:
+        book = upload(client, token, to_zip_bytes(normal_bundle()))
+        client.cookies.clear()
+        listed = client.get("/api/admin/tracks", headers={"Cookie": f"diegesis_session={token}"})
+        failed = upload_music(client, token, normal_music_bundle())
+
+    assert book.status_code == 200, book.text
+    assert book.json() == success(1)
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == {"total_count": 0, "tracks": []}
+    assert_internal_error(failed, "bad id")
+    assert music_row_counts(clean_db) == NO_MUSIC_ROWS
+    assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
+    assert foreign_socket_attempts == []

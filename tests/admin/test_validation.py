@@ -38,7 +38,7 @@ from typing import Any, Literal, Self
 
 import pytest
 
-from app.admin.validation import BookValidation, validate_book_bundle
+from app.admin.validation import BookValidation, IgnoredField, validate_book_bundle
 from app.core.ports import (
     BookToStore,
     BundleError,
@@ -871,6 +871,32 @@ def test_named_file_missing_without_a_read_error_is_reported(file: str) -> None:
 
     assert error_keys(result) == [(file, None)], result.errors
     assert result.book is None
+
+
+# 음악 묶음의 키(files.tracks)는 책 묶음의 규격에 없다. 어댑터는 묶음의 종류를 보지 않고 그 키에
+# 적힌 파일도 읽으므로(ADR-048), 그 파일을 읽지 못한 오류가 읽은 묶음의 errors에 들어 있을 수 있다.
+OUTSIDE_SPEC_FILE = "not-here.jsonl"
+
+
+@pytest.mark.parametrize("line_no", [None, 1], ids=["whole-file", "one-line"])
+def test_unread_file_named_only_by_a_key_outside_the_spec_does_not_block_the_book(
+    line_no: int | None,
+) -> None:
+    """1차 리뷰 BEH-1. 규격에 없는 키는 무시한 필드이며, 그 키가 가리키는 파일을 읽지 못했다고 책을
+    거부하지 않는다(docs/AI_CONTRACT.md 2절). 그 읽기 오류는 응답할 읽기 오류에도 들지 않는다."""
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = OUTSIDE_SPEC_FILE
+    unread = BundleError(
+        file=OUTSIDE_SPEC_FILE,
+        reason=UNREAD_FILE if line_no is None else UNREAD_LINE,
+        line_no=line_no,
+    )
+
+    result = validate(dataclasses.replace(to_read_bundle(draft), errors=[unread]))
+
+    assert_passes(result)
+    assert result.ignored_fields == (IgnoredField(file=MANIFEST, field="files.tracks"),)
+    assert result.read_errors == ()
 
 
 def test_unknown_sentences_file_name_is_one_manifest_error() -> None:

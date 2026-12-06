@@ -425,12 +425,13 @@ async def test_unacceptable_kind_or_version_is_the_one_manifest_error_without_re
 async def test_book_shaped_bundle_marked_music_is_checked_as_a_music_bundle() -> None:
     """bundle_type이 music이면 음악 묶음의 길로 가서 음악 묶음의 규격으로 검증한다(E5 S5.4).
 
-    여전히 BUNDLE_INVALID이고 BookStore를 부르지 않지만, detail은 읽기의 오류와 음악 묶음 검증의
-    오류다. 음악 묶음 검증은 종류와 버전을 받으므로 멈추지 않고 manifest.json을 끝까지 본다.
+    여전히 BUNDLE_INVALID이고 BookStore를 부르지 않지만, detail은 음악 묶음 검증의 오류다. 음악 묶음
+    검증은 종류와 버전을 받으므로 멈추지 않고 manifest.json을 끝까지 본다. files.scenes는 음악
+    묶음의 규격에 없는 키이므로, 그 파일을 읽지 못한 오류는 응답하지 않는다(1차 리뷰 BEH-1).
     """
     draft = normal_bundle()
     draft.manifest["bundle_type"] = "music"
-    bundle, read_error = read_without_scenes(draft)
+    bundle, _ = read_without_scenes(draft)
     store = FakeBookStore()
     music_store = FakeMusicStore()
     storage = FakeObjectStorage(normal_audio_keys())
@@ -447,14 +448,62 @@ async def test_book_shaped_bundle_marked_music_is_checked_as_a_music_bundle() ->
         (MANIFEST, None),
         (MANIFEST, None),
     ]
-    assert detail == [
-        detail_item(read_error),
-        *(detail_item(error) for error in music_validation.errors),
-    ]
+    assert detail == [detail_item(error) for error in music_validation.errors]
     assert store.calls == []
     assert store.saved_books == []
     assert storage.calls == []
     assert saves(music_store) == []
+
+
+# --- 1차 리뷰 BEH-1 규격에 없는 키가 가리키는 파일의 읽기 오류 -----------------------------
+
+OUTSIDE_SPEC_FILE = "not-here.jsonl"
+
+
+def read_with_unread_outside_file(draft: BundleDraft) -> tuple[ReadBundle, BundleError]:
+    """files.tracks(책 묶음의 규격에 없는 키)에 적힌 파일을 어댑터가 읽지 못한 책 묶음과 그 오류."""
+    draft.manifest["files"]["tracks"] = OUTSIDE_SPEC_FILE
+    read_error = BundleError(
+        file=OUTSIDE_SPEC_FILE, reason="묶음의 최상위에 not-here.jsonl이(가) 없습니다."
+    )
+    return to_read_bundle(draft, errors=[read_error]), read_error
+
+
+async def test_unread_file_outside_the_book_spec_neither_blocks_nor_is_reported() -> None:
+    """규격에 없는 키는 무시한 필드다. 그 키가 가리키는 파일을 읽지 못했다고 책 묶음을 거부하지
+    않는다(docs/AI_CONTRACT.md 2절). Epic 3의 어댑터는 그 파일을 읽지 않았으므로 결과가 같다."""
+    bundle, _ = read_with_unread_outside_file(normal_bundle())
+    store = FakeBookStore()
+
+    result = await make_service(FakeBundleReader(bundle), store).load(DATA)
+
+    assert isinstance(result, BundleLoadResult)
+    assert result.ignored_fields == (IgnoredField(file=MANIFEST, field="files.tracks"),)
+    assert store.saved_books == [normal_book_to_store()]
+
+
+async def test_rejected_book_does_not_report_the_unread_file_outside_the_spec() -> None:
+    draft = normal_bundle()
+    draft.scenes[0]["valence"] = 1.5
+    bundle, _ = read_with_unread_outside_file(draft)
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), FakeBookStore()))
+
+    assert places(detail) == [(SCENES, 1)]
+
+
+async def test_unread_book_file_is_reported_even_if_a_key_outside_the_spec_names_it_too() -> None:
+    """가드. 규격에 있는 키(files.scenes)가 가리키는 파일이면, 규격에 없는 키도 같은 이름을
+    가리키더라도 그 파일의 읽기 오류다."""
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = SCENES
+    bundle, read_error = read_without_scenes(draft)
+    store = FakeBookStore()
+
+    detail = await rejected(make_service(FakeBundleReader(bundle), store))
+
+    assert detail == [detail_item(read_error)]
+    assert store.saved_books == []
 
 
 @pytest.mark.parametrize(
@@ -1239,6 +1288,35 @@ async def test_reading_validation_and_audio_check_run_off_the_event_loop(
     assert storage.threads[0] != loop_thread
     # 데이터베이스 세션은 스레드를 넘지 않는다. MusicStore는 이벤트 루프에서 부른다.
     assert music_store.thread_ids == [loop_thread] * 3
+
+
+async def test_collecting_the_referenced_tracks_runs_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """1차 리뷰 COR-4. 이미 적재된 곡을 묻기 전에 곡 파일의 모든 줄을 훑는 일도 묶음을 읽고 검증하는
+    일이므로 스레드에서 돌린다(E5 S5.4). 큰 묶음에서 이벤트 루프를 1초 넘게 막을 수 있다."""
+    loop_thread = threading.get_ident()
+    collecting_threads: list[int] = []
+    original = service_module.referenced_tracks
+
+    def spy(bundle: ReadBundle) -> Any:
+        collecting_threads.append(threading.get_ident())
+        return original(bundle)
+
+    monkeypatch.setattr(service_module, "referenced_tracks", spy)
+    music_store = ThreadRecordingMusicStore()
+
+    await make_music_service(music_reader(), music_store).load(DATA)
+
+    assert len(collecting_threads) == 1
+    assert collecting_threads[0] != loop_thread
+    assert finds(music_store) == [
+        (
+            "find_loaded_tracks",
+            ("track_a", "track_b", "track_c"),
+            ("audio/track_a.mp3", "audio/track_b.mp3", "audio/track_c.mp3"),
+        )
+    ]
 
 
 # --- 검증의 약속을 어긴 결과 (음악 묶음) --------------------------------------------------

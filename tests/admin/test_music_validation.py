@@ -34,6 +34,7 @@ from app.admin.music_validation import (
     referenced_tracks,
     validate_music_bundle,
 )
+from app.admin.validation_common import IgnoredField
 from app.core.ports import BundleError, EmbeddingModelInfo, LoadedTrack, ReadBundle, TrackToStore
 from tests.admin.test_validation import (
     FORBIDDEN_IMPORTS,
@@ -688,6 +689,29 @@ def test_tracks_file_missing_without_a_read_error_is_reported() -> None:
     bundle = without_file(music_to_read_bundle(normal_music_bundle()), TRACKS, reported=False)
 
     assert_single_error(validate(bundle), TRACKS, None)
+
+
+@pytest.mark.parametrize("line_no", [None, 1], ids=["whole-file", "one-line"])
+def test_unread_file_named_only_by_a_key_outside_the_spec_does_not_block_the_tracks(
+    line_no: int | None,
+) -> None:
+    """1차 리뷰 BEH-1. 책 묶음의 키(files.sentences)는 음악 묶음의 규격에 없는 무시한 필드다.
+    어댑터가 그 키의 파일을 읽지 못했어도 곡들을 거부하지 않고, 응답할 읽기 오류에도 넣지 않는다."""
+    draft = normal_music_bundle()
+    draft.manifest["files"]["sentences"] = "notes.jsonl"
+    unread = BundleError(
+        file="notes.jsonl",
+        reason=(
+            "묶음에 이 파일이 없습니다." if line_no is None else "JSON으로 읽을 수 없는 줄입니다."
+        ),
+        line_no=line_no,
+    )
+
+    result = validate(music_to_read_bundle(draft, errors=[unread]))
+
+    assert_passes(result)
+    assert result.ignored_fields == (IgnoredField(file=MANIFEST, field="files.sentences"),)
+    assert result.read_errors == ()
 
 
 # --- TC-5.3.16 곡의 문자열 ---------------------------------------------------------------

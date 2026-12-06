@@ -414,6 +414,32 @@ def test_bundle_missing_a_named_file_is_bundle_invalid_naming_that_file(
     assert row_counts(clean_db) == NO_ROWS
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"not-here.jsonl": b"this line is not json\n"}],
+    ids=["file-missing", "line-not-json"],
+)
+def test_book_bundle_naming_an_unreadable_file_under_a_music_key_is_loaded(
+    clean_db: str, client: TestClient, extra: dict[str, bytes]
+) -> None:
+    """1차 리뷰 BEH-1. files.tracks는 책 묶음의 규격에 없는 필드다(docs/AI_CONTRACT.md 2절, 4.1절).
+
+    어댑터는 묶음의 종류를 보지 않고 그 키의 파일도 읽는다. 그 파일이 없거나 JSON이 아니어도 규격을
+    지킨 책 묶음은 그 필드를 무시한 필드로 알리며 적재된다. Epic 3에서와 같다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = "not-here.jsonl"
+
+    response = upload(client, token, to_zip_bytes(draft, extra=extra))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == success(
+        1, ignored_fields=[{"file": "manifest.json", "field": "files.tracks"}]
+    )
+    assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
+
+
 MIB = 1024 * 1024
 
 

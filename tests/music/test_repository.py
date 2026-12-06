@@ -436,26 +436,69 @@ async def test_saving_a_track_again_adds_version_2_and_keeps_version_1_and_exclu
     }
 
 
-async def test_saving_a_track_again_keeps_its_storage_key_even_if_another_key_is_given(
+async def test_saving_a_track_again_with_another_key_is_refused_and_keeps_its_key(
     db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
-    """TC-5.1.9의 반증 조건. 이미 있는 곡의 storage_key는 저장으로 바뀌지 않는다.
+    """TC-5.1.9의 반증 조건과 1차 리뷰 COR-1. 이미 있는 곡의 storage_key는 저장으로 바뀌지 않는다.
 
     정상 묶음과 옛 묶음의 track_a는 음원 키가 같으므로, storage_key를 덮어쓰는 구현도 TC-5.1.9를
     통과한다. 그래서 다른 키를 넘겨 본다. 구간의 위치가 처음 적재한 음원 파일을 기준으로 하므로
-    키는 바뀌면 안 되며(docs/AI_CONTRACT.md 3.5절), 바뀐 키를 거부하는 것은 service의 일이다.
+    키는 바뀌면 안 되며(docs/AI_CONTRACT.md 3.5절, ADR-061), 다른 음원을 기준으로 만든 구간과 벡터를
+    그 곡의 현재 버전으로 붙여서도 안 된다. 바뀐 키는 service의 검증이 먼저 거부하므로, 저장소에
+    오는 것은 검증과 저장 사이에 다른 적재가 끼어든 경우뿐이다(아래의 테스트). 저장소는 예외를
+    올린다.
     """
     [old_a] = old_tracks()
     track_a = replace(normal_tracks()[0], storage_key="audio/track_a_renamed.mp3")
     await save_tracks_and_commit(db_session_factory, [old_a])
+    before = await stored_tracks(db_engine)
+    [version_1] = await stored_versions(db_engine, "track_a")
 
-    assert await save_tracks_and_commit(db_session_factory, [track_a]) == [
-        saved("track_a", 2, is_new=False)
-    ]
+    with pytest.raises(RuntimeError, match="track_a"):
+        await save_tracks_and_commit(db_session_factory, [track_a])
 
+    assert await stored_tracks(db_engine) == before
+    assert before["track_a"].storage_key == "audio/track_a.mp3"
+    assert await stored_versions(db_engine, "track_a") == [version_1]
+
+
+async def test_concurrent_save_of_a_new_track_with_another_key_is_refused(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """1차 리뷰 COR-1. 두 세션이 아직 없는 곡 track_a를 서로 다른 음원 키로 저장한다.
+
+    두 묶음 모두 이미 적재된 곡을 찾을 때 track_a를 보지 못했으므로 검증을 통과한다. 그 조회는 행을
+    잠그지 않는다. 둘째 저장은 첫 세션이 커밋할 때까지 tracks의 행에서 기다린다. 그 뒤에 음원 키를
+    견주지 않고 갱신하면, 둘째 묶음이 다른 음원(audio/other.mp3)을 기준으로 만든 구간과 벡터가 첫
+    묶음의 음원(audio/track_a.mp3)에 현재 버전으로 붙고 아무도 알아채지 못한다. 둘째 저장은 실패해야
+    하고, 그 세션을 되돌린 뒤에는 첫 저장만 남아야 한다.
+    """
+    first_track = normal_tracks()[0]
+    second_track = replace(old_tracks()[0], storage_key="audio/other.mp3")
+
+    async with db_session_factory() as first, db_session_factory() as second:
+        first_result = await MusicRepository(first).save_track_versions([first_track])
+        second_save = asyncio.create_task(
+            MusicRepository(second).save_track_versions([second_track])
+        )
+        try:
+            done, _ = await asyncio.wait({second_save}, timeout=WAIT_BEFORE_COMMIT_SECONDS)
+            # 첫 세션이 커밋하기 전에는 둘째 저장이 끝나지 않는다.
+            assert done == set()
+            await first.commit()
+            with pytest.raises(RuntimeError, match="track_a"):
+                await asyncio.wait_for(second_save, timeout=SAVE_TIMEOUT_SECONDS)
+            await second.rollback()
+        finally:
+            second_save.cancel()
+
+    assert first_result == [saved("track_a", 1, is_new=True)]
     stored = (await stored_tracks(db_engine))["track_a"]
-    assert stored.storage_key == "audio/track_a.mp3"
-    assert (stored.title, stored.duration_ms) == ("Quiet Streets", 180000)
+    assert track_columns(stored) == expected_track(first_track)
+    [version] = await stored_versions(db_engine, "track_a")
+    assert (version.version_no, version.is_current) == (1, True)
+    assert await stored_segments(db_engine, version.id) == expected_segments(first_track)
+    assert await stored_vectors(db_engine, version.id) == expected_vectors(first_track)
 
 
 # --- TC-5.1.10 -----------------------------------------------------------------------
