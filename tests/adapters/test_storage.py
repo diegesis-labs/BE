@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import boto3.session
@@ -34,6 +34,7 @@ from botocore.exceptions import (
     ReadTimeoutError,
 )
 from botocore.parsers import ResponseParserError
+from mypy_boto3_s3 import S3Client
 
 from app.adapters.storage import (
     AUDIO_PREFIX,
@@ -96,6 +97,9 @@ def socket_attempts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 class FakeS3Client:
     """어댑터가 쓰는 S3 클라이언트의 가짜. 네트워크에 닿지 않는다.
 
+    어댑터가 부르는 두 메서드(generate_presigned_url, list_objects_v2)만 있다. 어댑터가 다른
+    메서드를 부르면 AttributeError로 실패한다.
+
     - pages: list_objects_v2가 불릴 때마다 차례로 하나씩 돌려줄 응답. 예외이면 그것을 던진다. 준비한
       것보다 많이 불리면 AssertionError로 실패한다.
     - sign_error: 있으면 generate_presigned_url이 호출을 기록한 뒤 그 예외를 던진다.
@@ -155,7 +159,8 @@ def make_storage(*, ttl_seconds: int = 3600, client: FakeS3Client | None = None)
         access_key_id=ACCESS_KEY_ID,
         secret_access_key=SECRET_ACCESS_KEY,
         ttl_seconds=ttl_seconds,
-        client=client,
+        # 가짜는 타입 스텁의 S3Client를 상속하지 않으므로 그 타입으로 바꿔서 넘긴다.
+        client=None if client is None else cast(S3Client, client),
         now=lambda: FIXED_NOW,
     )
 
@@ -337,30 +342,33 @@ def test_listed_keys_outside_audio_prefix_do_not_count() -> None:
 # --- TC-5.2.6: 저장소에 닿지 못하면 포트의 예외 -----------------------------------------
 
 
+def client_error(code: str, message: str, status: int) -> ClientError:
+    """botocore가 목록 요청의 오류 응답으로 만드는 ClientError."""
+    return ClientError(
+        {
+            "Error": {"Code": code, "Message": message},
+            "ResponseMetadata": {
+                "RequestId": "",
+                "HostId": "",
+                "HTTPStatusCode": status,
+                "HTTPHeaders": {},
+                "RetryAttempts": 0,
+            },
+        },
+        "ListObjectsV2",
+    )
+
+
 def storage_errors() -> list[Exception]:
-    return [
+    errors: list[Exception] = [
         EndpointConnectionError(endpoint_url=ENDPOINT_URL),
         ConnectTimeoutError(endpoint_url=ENDPOINT_URL),
         ReadTimeoutError(endpoint_url=ENDPOINT_URL),
-        ClientError(
-            {
-                "Error": {"Code": "AccessDenied", "Message": "Access Denied"},
-                "ResponseMetadata": {"HTTPStatusCode": 403},
-            },
-            "ListObjectsV2",
-        ),
-        ClientError(
-            {
-                "Error": {
-                    "Code": "NoSuchBucket",
-                    "Message": "The specified bucket does not exist.",
-                },
-                "ResponseMetadata": {"HTTPStatusCode": 404},
-            },
-            "ListObjectsV2",
-        ),
+        client_error("AccessDenied", "Access Denied", 403),
+        client_error("NoSuchBucket", "The specified bucket does not exist.", 404),
         ResponseParserError("Unable to parse response"),
     ]
+    return errors
 
 
 @pytest.mark.parametrize("failing_page", [0, 1], ids=["first-page", "second-page"])
@@ -372,8 +380,12 @@ def storage_errors() -> list[Exception]:
 def test_storage_failure_becomes_port_error(failing_page: int, error_index: int) -> None:
     """TC-5.2.6: 연결 오류, 시간 초과, 권한 없음, 버킷 없음은 모두 포트의 예외다. 둘째 쪽도 같다."""
     error = storage_errors()[error_index]
-    pages: list[Mapping[str, object] | Exception] = [page(ALL_KEYS[:1000], token="token-1"), error]
-    client = FakeS3Client(pages[failing_page:])
+    # 실패하는 쪽 앞에는 다음 쪽이 있다고 답하는 정상 쪽을 둔다.
+    pages: list[Mapping[str, object] | Exception] = [
+        page(ALL_KEYS[:1000], token="token-1"),
+        error,
+    ][1 - failing_page :]
+    client = FakeS3Client(pages)
 
     with pytest.raises(ObjectStorageError) as info:
         make_storage(client=client).find_missing_keys(["audio/k0001.mp3", "audio/none.mp3"])

@@ -603,6 +603,7 @@ OpenAPI 문서는 경로마다 그 경로가 거치는 함수에 적힌 오류�
 | 데이터베이스 접근과 구조 변경 관리 | SQLAlchemy(비동기), Alembic              | [ADR-009](ADR.md#adr-009-데이터베이스-접근-도구와-개발-도구)                  |
 | 통합 테스트용 데이터베이스      | testcontainers                        | [ADR-011](ADR.md#adr-011-통합-테스트용-데이터베이스)                       |
 | 묶음의 벡터 파일(Parquet) 읽기 | pyarrow                               | [ADR-046](ADR.md#adr-046-parquet를-읽는-도구)                       |
+| 음원 저장소(R2)와의 통신 | boto3                                 | [ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구) |
 | 로그인                 | Google OAuth 2.0(httpx로 직접 통신), 서버에 저장하는 로그인 상태와 쿠키 | [ADR-006](ADR.md#adr-006-로그인과-접근-제한), [ADR-028](ADR.md#adr-028-google과-통신하는-방법) |
 | 패키지 관리와 코드 품질       | uv, ruff, pyright, pytest, actionlint | [ADR-009](ADR.md#adr-009-데이터베이스-접근-도구와-개발-도구)                  |
 | 배포                  | Docker 컨테이너                           | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md)          |
