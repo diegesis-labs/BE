@@ -1,4 +1,5 @@
-"""묶음을 읽는 zip 어댑터의 테스트 (TC-3.2.1 ~ TC-3.2.9, ADR-045, ADR-046, ADR-048).
+"""묶음을 읽는 zip 어댑터의 테스트 (TC-3.2.1 ~ TC-3.2.9, TC-5.3.1, TC-5.3.2, ADR-045, ADR-046,
+ADR-048).
 
 묶음은 모두 테스트 안에서 만든다(E3 "못 박을 것"). 정상 묶음은 tests/support/bundles.py의
 normal_bundle()이고, to_zip_bytes()로 zip의 바이트로 바꾼다. 각 케이스는 적힌 곳만 바꾼다.
@@ -31,6 +32,11 @@ from app.adapters.bundle import ZipBundleReader, _unique_names
 from app.core.config import get_settings
 from app.core.ports import JsonLine, ReadBundle, VectorRow
 from tests.support.bundles import normal_bundle, to_read_bundle, to_zip_bytes
+from tests.support.music_bundles import (
+    music_to_read_bundle,
+    music_to_zip_bytes,
+    normal_music_bundle,
+)
 
 # 1MB는 1024×1024바이트다(docs/CONFIGURATION.md 3.6절). 값을 계산하지 않고 글자로 적는다.
 ONE_MB = 1_048_576
@@ -1319,3 +1325,256 @@ def test_from_settings_turns_megabytes_into_bytes_with_1024_squared(
 
     assert reader.read(bundle_with_total_size(expected)).errors == []
     assert error_keys(reader.read(bundle_with_total_size(expected + 1))) == [("", None)]
+
+
+# --- TC-5.3.1 음악 묶음 -------------------------------------------------------------
+#
+# 어댑터는 manifest.json의 files.tracks와 files.segments에 적힌 JSONL 파일도 책 묶음의 파일과 같은
+# 규칙으로 읽는다(E5 T5.3.1). 정상 묶음은 tests/support/music_bundles.py의
+# normal_music_bundle()이다.
+
+TRACKS = "tracks.jsonl"
+SEGMENTS = "segments.jsonl"
+SEGMENT_VECTORS = "segment_embeddings.muq-mulan.parquet"
+
+
+def test_normal_music_bundle_is_read_without_errors_as_put_in() -> None:
+    """TC-5.3.1: manifest, 곡 3줄(1~3), 구간 3줄(1~3), 벡터 3행(id와 실수 512개)이 넣은 그대로다."""
+    draft = normal_music_bundle()
+
+    bundle = read(music_to_zip_bytes(draft))
+
+    assert bundle.errors == []
+    assert bundle.manifest_read is True
+    assert bundle.manifest == draft.manifest
+    assert set(bundle.jsonl_files) == {TRACKS, SEGMENTS}
+    tracks = bundle.jsonl_files[TRACKS]
+    assert [line.line_no for line in tracks] == [1, 2, 3]
+    assert [line.value for line in tracks] == draft.tracks
+    assert [cast(dict[str, Any], line.value)["id"] for line in tracks] == [
+        "track_a",
+        "track_b",
+        "track_c",
+    ]
+    segments = bundle.jsonl_files[SEGMENTS]
+    assert [line.line_no for line in segments] == [1, 2, 3]
+    assert [line.value for line in segments] == draft.segments
+    # 평가 라벨도 넣은 그대로다.
+    assert segments[1].value == {
+        "id": "a2",
+        "track_id": "track_a",
+        "start_ms": 40000,
+        "end_ms": 95000,
+        "valence": 0.25,
+        "arousal": -0.5,
+        "tags": ["calm", "soft"],
+        "gems": ["peacefulness"],
+    }
+    assert set(bundle.vector_files) == {SEGMENT_VECTORS}
+    rows = bundle.vector_files[SEGMENT_VECTORS]
+    assert [row.id for row in rows] == ["a1", "a2", "b1"]
+    for row, (_, values) in zip(rows, draft.vectors[SEGMENT_VECTORS], strict=True):
+        assert row.embedding is not None
+        assert len(row.embedding) == 512
+        assert all(type(value) is float for value in row.embedding)
+        assert list(row.embedding) == values
+    # 위의 하나하나를 모아, 오류 없이 읽힌 정상 묶음(music_to_read_bundle)과 통째로 같다.
+    assert bundle == music_to_read_bundle(draft)
+
+
+def test_book_bundle_is_read_as_before_by_the_reader_that_reads_music_files() -> None:
+    """TC-5.3.1: 음악 묶음을 읽는 어댑터로 책 묶음을 읽은 결과는 TC-3.2.1과 같다."""
+    reader = ZipBundleReader(max_uncompressed_bytes=GENEROUS_LIMIT)
+
+    music = reader.read(music_to_zip_bytes(normal_music_bundle()))
+    book = reader.read(to_zip_bytes(normal_bundle()))
+
+    assert music.errors == []
+    assert book == to_read_bundle(normal_bundle())
+    assert set(book.jsonl_files) == {SENTENCES, SCENES}
+    assert set(book.vector_files) == {VECTORS}
+
+
+def test_music_files_are_read_under_the_names_written_in_manifest() -> None:
+    draft = normal_music_bundle()
+    draft.manifest["files"] = {
+        "tracks": "songs.jsonl",
+        "segments": "구간.jsonl",
+        "embeddings": {"muq-mulan": "vectors.bin"},
+    }
+    draft.vectors = {"vectors.bin": draft.vectors[SEGMENT_VECTORS]}
+
+    bundle = read(music_to_zip_bytes(draft))
+
+    assert bundle == music_to_read_bundle(draft)
+    assert set(bundle.jsonl_files) == {"songs.jsonl", "구간.jsonl"}
+    assert set(bundle.vector_files) == {"vectors.bin"}
+
+
+@pytest.mark.parametrize(
+    "bundle_type",
+    [
+        pytest.param(None, id="no-bundle-type"),
+        pytest.param("book", id="book"),
+        pytest.param("audio", id="unknown-bundle-type"),
+    ],
+)
+def test_tracks_file_is_read_whatever_the_bundle_type_says(bundle_type: str | None) -> None:
+    """어댑터는 묶음의 종류(bundle_type)를 보지 않고 files에 적힌 키의 파일을 읽는다(ADR-048).
+
+    files에는 tracks만 적는다. zip에 든 segments.jsonl과 벡터 파일은 적히지 않았으므로 읽지 않는다.
+    """
+    draft = normal_music_bundle()
+    if bundle_type is None:
+        del draft.manifest["bundle_type"]
+    else:
+        draft.manifest["bundle_type"] = bundle_type
+    draft.manifest["files"] = {"tracks": TRACKS}
+
+    bundle = read(music_to_zip_bytes(draft))
+
+    assert bundle.errors == []
+    assert bundle.manifest == draft.manifest
+    assert bundle.jsonl_files == {TRACKS: music_to_read_bundle(draft).jsonl_files[TRACKS]}
+    assert len(bundle.jsonl_files[TRACKS]) == 3
+    assert bundle.vector_files == {}
+
+
+def test_does_not_check_the_music_spec() -> None:
+    """곡과 구간의 규격(필수 필드, 곡 ID의 형식, 범위, 참조)은 보지 않는다(ADR-048).
+
+    그것은 app/admin/의 검증 로직이 한다.
+    """
+    draft = normal_music_bundle()
+    draft.tracks[0] = {"id": "Track A", "duration_ms": -1}
+    draft.tracks[1] = ["not", "an", "object"]
+    draft.segments[0] = {"id": "a1", "track_id": "nowhere", "start_ms": 90, "end_ms": 10}
+    draft.segments[1]["valence"] = 1.5
+    draft.vectors[SEGMENT_VECTORS] = [("no-such-segment", [0.0, 0.0])]
+
+    bundle = read(music_to_zip_bytes(draft))
+
+    assert bundle.errors == []
+    assert bundle == music_to_read_bundle(draft)
+
+
+# --- TC-5.3.2 음악 묶음의 파일이나 줄을 읽지 못함 ----------------------------------------
+
+
+def test_missing_segments_file_does_not_stop_reading_the_other_music_files() -> None:
+    """TC-5.3.2: file이 segments.jsonl인 오류 하나이고, 곡 파일과 벡터 파일은 읽은 값이 있다."""
+    draft = normal_music_bundle()
+    expected = music_to_read_bundle(draft)
+
+    bundle = read(music_to_zip_bytes(draft, overrides={SEGMENTS: None}))
+
+    assert error_keys(bundle) == [(SEGMENTS, None)]
+    assert bundle.manifest == draft.manifest
+    assert SEGMENTS not in bundle.jsonl_files
+    assert bundle.jsonl_files == {TRACKS: expected.jsonl_files[TRACKS]}
+    assert bundle.vector_files == expected.vector_files
+    # 전제: 비교한 값이 비어 있지 않다.
+    assert len(bundle.jsonl_files[TRACKS]) == 3
+    assert len(bundle.vector_files[SEGMENT_VECTORS]) == 3
+
+
+def test_bad_line_of_the_tracks_file_is_an_error_of_that_line_only() -> None:
+    """TC-5.3.2: tracks.jsonl의 2번째 줄이 JSON이 아니면 line_no 2인 오류 하나이고, 1번째와
+    3번째 줄은 읽은 값이 있다. 다른 파일도 그대로 읽는다.
+    """
+    draft = normal_music_bundle()
+    lines = [json.dumps(value, ensure_ascii=False) for value in draft.tracks]
+    lines[1] = "{" + BAD_LINE_MARKER
+    content = ("\n".join(lines) + "\n").encode()
+    expected = music_to_read_bundle(draft)
+
+    bundle = read(music_to_zip_bytes(draft, overrides={TRACKS: content}))
+
+    assert error_keys(bundle) == [(TRACKS, 2)]
+    assert BAD_LINE_MARKER not in bundle.errors[0].reason
+    assert bundle.jsonl_files[TRACKS] == [
+        JsonLine(line_no=1, value=draft.tracks[0]),
+        JsonLine(line_no=3, value=draft.tracks[2]),
+    ]
+    assert bundle.jsonl_files[SEGMENTS] == expected.jsonl_files[SEGMENTS]
+    assert bundle.vector_files == expected.vector_files
+
+
+def test_every_missing_music_file_is_an_error_of_its_own() -> None:
+    bundle = read(
+        music_to_zip_bytes(
+            normal_music_bundle(),
+            overrides={TRACKS: None, SEGMENTS: None, SEGMENT_VECTORS: None},
+        )
+    )
+
+    assert error_keys(bundle) == [(TRACKS, None), (SEGMENTS, None), (SEGMENT_VECTORS, None)]
+    assert bundle.manifest_read is True
+    assert bundle.jsonl_files == {}
+    assert bundle.vector_files == {}
+
+
+# --- 음악 묶음의 파일에도 걸리는 기존 규칙 (ADR-045, ADR-050) ------------------------------
+
+
+def test_music_bundle_over_the_size_limit_is_rejected_before_opening_any_entry(
+    entry_open_counter: list[str],
+) -> None:
+    base = declared_total(music_to_zip_bytes(normal_music_bundle()))
+    data = music_to_zip_bytes(
+        normal_music_bundle(), extra={"padding.bin": b"\0" * (ONE_MB + 1 - base)}
+    )
+    assert declared_total(data) == ONE_MB + 1
+    entry_open_counter.clear()
+
+    bundle = read(data, limit=ONE_MB)
+
+    assert error_keys(bundle) == [("", None)]
+    assert_unread_bundle(bundle)
+    assert entry_open_counter == []
+
+
+@pytest.mark.parametrize("compress_type", UNBOUNDED_METHODS)
+def test_music_jsonl_compressed_with_a_method_that_cannot_be_bounded_is_not_opened(
+    compress_type: int, opened_entries: list[str]
+) -> None:
+    draft = normal_music_bundle()
+    data = recompressed(music_to_zip_bytes(draft), TRACKS, compress_type)
+    opened_entries.clear()
+
+    bundle = read(data)
+
+    assert error_keys(bundle) == [(TRACKS, None)]
+    assert TRACKS not in opened_entries
+    expected = music_to_read_bundle(draft)
+    assert bundle.jsonl_files == {SEGMENTS: expected.jsonl_files[SEGMENTS]}
+    assert bundle.vector_files == expected.vector_files
+
+
+def test_segments_file_name_with_a_folder_in_manifest_is_not_read(
+    opened_entries: list[str],
+) -> None:
+    draft = normal_music_bundle()
+    draft.manifest["files"]["segments"] = "data/segments.jsonl"
+    data = music_to_zip_bytes(draft)
+    assert "data/segments.jsonl" in zipfile.ZipFile(io.BytesIO(data)).namelist()
+    opened_entries.clear()
+
+    bundle = read(data)
+
+    assert error_keys(bundle) == [("data/segments.jsonl", None)]
+    assert "data/segments.jsonl" not in opened_entries
+    expected = music_to_read_bundle(normal_music_bundle())
+    assert bundle.jsonl_files == {TRACKS: expected.jsonl_files[TRACKS]}
+    assert bundle.vector_files == expected.vector_files
+
+
+def test_music_bundle_is_read_in_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    draft = normal_music_bundle()
+    data = music_to_zip_bytes(draft)
+
+    with files_cannot_be_created(monkeypatch) as file_calls:
+        bundle = read(data)
+
+    assert file_calls == []
+    assert bundle == music_to_read_bundle(draft)
