@@ -1,8 +1,9 @@
 """BundleReader 포트의 zip 구현(ADR-045, ADR-046, ADR-048).
 
 올린 묶음 파일(zip)의 바이트를 메모리에서 열고, manifest.json과 거기에 적힌 JSONL 파일과 벡터
-파일(Parquet)을 읽는다. 하는 판단은 "읽을 수 있는가"뿐이다. 규격(필수 필드, 값의 타입과 범위, 참조,
-벡터의 차원과 값)은 보지 않으며, 그것은 app/admin/의 검증 로직이 한다(ADR-048).
+파일(Parquet)을 읽는다. 책 묶음과 음악 묶음을 같은 규칙으로 읽으며, 묶음의 종류(bundle_type)는 보지
+않는다. 하는 판단은 "읽을 수 있는가"뿐이다. 규격(필수 필드, 값의 타입과 범위, 참조, 벡터의 차원과
+값)은 보지 않으며, 그것은 app/admin/의 검증 로직이 한다(ADR-048).
 
 - 예외를 던지지 않는다. zipfile, json, pyarrow, 디코딩이 내는 예외를 모두 받아, 읽지 못한 것을
   BundleError로 돌려준다(app/core/ports.py).
@@ -35,8 +36,9 @@ from app.core.ports import BundleError, JsonLine, ReadBundle, VectorRow
 MANIFEST_FILE = "manifest.json"
 # 설정값의 1MB는 1024×1024바이트다(docs/CONFIGURATION.md 3.6절, ADR-045).
 BYTES_PER_MB = 1024 * 1024
-# manifest.json의 files에서 JSONL 파일의 이름이 적힌 키(docs/AI_CONTRACT.md 4.1절).
-JSONL_FILE_KEYS = ("sentences", "scenes")
+# manifest.json의 files에서 JSONL 파일의 이름이 적힌 키. 책 묶음의 키(docs/AI_CONTRACT.md 4.1절)와
+# 음악 묶음의 키(3.1절)다. 묶음의 종류(bundle_type)는 보지 않고, files에 적힌 키의 파일을 읽는다.
+JSONL_FILE_KEYS = ("sentences", "scenes", "tracks", "segments")
 # 벡터 파일에서 값을 읽는 열. 다른 열의 값은 읽지 않는다(docs/AI_CONTRACT.md 3.4절, 4.4절). 다만
 # pyarrow는 파일을 열 때 꼬리의 메타데이터에서 모든 열과 행 그룹의 정보를 해석한다(3차 리뷰 SEC-1).
 ID_COLUMN = "id"
