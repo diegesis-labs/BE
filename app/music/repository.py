@@ -69,7 +69,8 @@ from app.music.models import (
 _ROWS_PER_STATEMENT = 1000
 
 # 데이터베이스가 담을 수 없는 글자. U+0000은 text에 담기지 않고, 짝이 없는 서로게이트는 UTF-8로
-# 나타낼 수 없다(docs/GLOSSARY.md). 묶음의 검증(app/admin/validation.py)이 거부하는 글자와 같다.
+# 나타낼 수 없다(docs/GLOSSARY.md). 묶음의 검증(app/admin/validation_common.py)이 거부하는 글자와
+# 같다.
 _UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
 
