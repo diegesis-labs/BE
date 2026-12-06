@@ -16,6 +16,8 @@
   헤더가 없거나(chunked) 실제보다 작게 적혀 있어도 판정이 같다. 상한과 같은 크기는 받는다. 그리고
   본문은 상한에 multipart의 경계와 헤더만큼의 여유(MULTIPART_OVERHEAD_BYTES)를 더한 만큼까지만 받고,
   넘으면 다 읽기 전에 413으로 거절한다. 상한이 없는 본문을 모두 받아 두지 않기 위해서다.
+- 응답은 묶음의 종류에 따라 두 모양 가운데 하나다(app/admin/schemas.py). 경로는 service의 결과를 그
+  종류의 응답 형식으로 바꾸기만 한다. 책 묶음의 응답에는 music이, 음악 묶음의 응답에는 book이 없다.
 - 상태 코드를 섞지 않는다. file 필드에 파일이 없으면 400 VALIDATION_ERROR, 크기 초과는 413
   CONTENT_TOO_LARGE, 묶음 자체의 문제는 service가 올리는 422 BUNDLE_INVALID다. multipart가 아닌
   본문, 깨진 multipart, 파일이 아닌 값도 파일이 없는 것과 같다. zip이 아닌 파일은 service가 422로
@@ -47,7 +49,11 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Message, Receive
 
-from app.admin.schemas import BundleLoadResponse
+from app.admin.schemas import (
+    BookBundleLoadResponse,
+    BundleLoadResponse,
+    MusicBundleLoadResponse,
+)
 from app.admin.service import BUNDLE_INVALID, BundleLoadResult, BundleService, MusicLoadResult
 from app.books.repository import BooksRepository, get_books_repository
 from app.core.config import Settings, get_settings
@@ -234,21 +240,40 @@ def _missing_file() -> RequestValidationError:
     )
 
 
-def _response(result: BundleLoadResult | MusicLoadResult) -> BundleLoadResponse:
-    """service의 결과를 API.md 4.9절의 응답으로 바꾼다. 빈 목록도 그대로 담는다."""
+def _response(
+    result: BundleLoadResult | MusicLoadResult,
+) -> BookBundleLoadResponse | MusicBundleLoadResponse:
+    """service의 결과를 API.md 4.9절의 그 종류의 응답으로 바꾼다. 빈 목록도 그대로 담는다.
+
+    music.tracks는 service가 돌려준 순서(곡 ID의 오름차순) 그대로 담는다.
+    """
+    common = {
+        "ignored_fields": [
+            {"file": item.file, "field": item.field} for item in result.ignored_fields
+        ],
+        "normalized_embeddings": [
+            {"file": item.file, "count": item.count} for item in result.normalized_embeddings
+        ],
+    }
     if isinstance(result, MusicLoadResult):
-        # 음악 묶음의 응답 형식은 아직 schemas.py에 없다. 응답하지 못하므로 예외로 끝내고, 요청의
-        # 트랜잭션은 되돌려진다.
-        raise RuntimeError("음악 묶음의 적재 결과를 담을 응답 형식이 없습니다.")
-    return BundleLoadResponse.model_validate(
+        return MusicBundleLoadResponse.model_validate(
+            {
+                "bundle_type": result.bundle_type,
+                "music": {
+                    "track_count": result.track_count,
+                    "new_track_count": result.new_track_count,
+                    "segment_count": result.segment_count,
+                    "tracks": [
+                        {"id": track.id, "version_no": track.version_no} for track in result.tracks
+                    ],
+                },
+                **common,
+            }
+        )
+    return BookBundleLoadResponse.model_validate(
         {
             "bundle_type": result.bundle_type,
             "book": {"id": result.book_id, "version_no": result.version_no},
-            "ignored_fields": [
-                {"file": item.file, "field": item.field} for item in result.ignored_fields
-            ],
-            "normalized_embeddings": [
-                {"file": item.file, "count": item.count} for item in result.normalized_embeddings
-            ],
+            **common,
         }
     )

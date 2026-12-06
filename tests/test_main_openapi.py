@@ -5,7 +5,10 @@
 EXPECTED_ERRORS에 적고, 관문을 건 경로를 더했을 때 그 오류가 저절로 실리는지는
 tests/support/gated_app.py의 앱으로 본다.
 
+적재 경로의 200이 두 모양의 합으로 실리는지(TC-5.4.23)도 여기서 본다.
+
 실제 응답이 문서의 스키마에 맞는지는 그 경로의 테스트가 본다(tests/admin/test_router.py,
+tests/admin/test_router_music_integration.py,
 tests/auth/test_router.py, tests/books/test_router.py, tests/books/test_router_integration.py).
 """
 

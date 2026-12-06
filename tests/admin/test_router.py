@@ -1,8 +1,9 @@
 """묶음 적재 경로(app/admin/router.py)의 단위 테스트.
 
 docs/backlog/epic-3/testcase.md의 TC-3.5.5, TC-3.5.6, TC-3.5.11과, 관문이 본문보다 먼저라는 것,
-파일의 이름과 Content-Type으로 묶음의 종류를 판단하지 않는다는 것을 확인한다. 계약은 docs/API.md
-4.9절이다.
+파일의 이름과 Content-Type으로 묶음의 종류를 판단하지 않는다는 것을 확인한다. 그리고
+docs/backlog/epic-5/testcase.md의 TC-5.4.23 가운데 두 종류의 실제 응답이 문서의 스키마에 맞는지를
+가짜 음악 저장소와 음원 저장소로 확인한다. 계약은 docs/API.md 4.9절이다.
 
 - 앱은 create_app()으로 만든다. 경로를 따로 만든 앱에만 붙여서 확인하면, create_app()이 경로를
   등록하지 않아도 초록이 되기 때문이다.
