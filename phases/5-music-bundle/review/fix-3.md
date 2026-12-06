@@ -1,7 +1,7 @@
 # 5-music-bundle 리뷰 처분 — 3차
 
 > `review-3.md`의 결함 6건(critical 0 · major 0 · minor 6)에 대한 처분. 2026-12-07.
-> 고친 것 4건, 기각 0건, 사람 판단 필요 2건.
+> 고친 것 6건, 기각 0건, 사람 판단 필요 0건.
 
 ## 고쳤다
 
@@ -11,6 +11,8 @@
 | TST-2 | minor | `tests/music/test_repository_inspector.py::test_values_the_database_cannot_hold_are_not_sent`의 담을 수 없는 `offset` 루프가 찾을 말 `None`·`"track"`(3곡)·`"quiet"`(1곡)을 모두 보내고 `total_count`를 각각 단언한다 | `0c093eb` |
 | TST-3 | minor | `tests/adapters/test_storage.py::test_botocore_failure_unrelated_to_the_account_id_does_not_name_it`가 `Session.client`에서 `InvalidRegionError`·`UnknownEndpointError`·`DataNotFoundError`를 던지게 하고, `UnusableObjectStorage`인지와 로그·예외의 이유에 예외의 종류가 있고 `R2_ACCOUNT_ID`가 없는지 단언한다 | `0c093eb` |
 | ARC-2 | minor | 사실은 INFRA 3.3절 "버킷" 행에 둔다. README "로컬에서 음원 기능 쓰기"와 CONFIGURATION 3.5절 머리 문장은 INFRA 3.3절로, ARCHITECTURE 8절의 `ObjectStorage` 행은 ADR-064로 링크한다 | `e7741a9` |
+| BEH-1 | minor | 사용자가 B로 정했다(코드에서 검사한다). `_create_client`가 계정 ID를 16진수 32자(`ACCOUNT_ID_PATTERN`)로 검사해, 맞지 않으면 boto3에 넘기지 않고 `R2_ACCOUNT_ID`라는 이름만 담은 포트의 예외를 던진다. `object_storage_from_settings`는 그때 `UnusableObjectStorage`를 돌려주므로 서버는 뜨고 음원을 쓰는 경로만 500이다. 검사하는 형식은 처분 기록이 든 호스트 이름 한 마디보다 좁다. 재현은 `tests/adapters/test_storage.py`의 `test_malformed_account_id_is_refused_before_a_client_is_made`(값 열둘), 넓힌 `test_account_id_unusable_as_a_host_makes_storage_that_always_fails`, 가드 `test_account_id_of_32_hex_digits_makes_a_storage`, 그리고 `test_router_music_integration.py`의 넓힌 통합 테스트(값 넷). CONFIGURATION 3.5절의 문장도 그 형식으로 좁혔다 | `44f4c3b` `fee9dec` `904ef98` |
+| ARC-1 | minor | 사용자가 B(BEH-1)를 골라 설정값의 검사 규칙이 생겼으므로 ADR-064에 남겼다. 결정에 "계정 ID의 형식이 틀렸을 때" 항목을, 근거에 경위를 더했다 | `904ef98` |
 
 ### TST-1 상세
 
@@ -29,10 +31,7 @@
 
 ## 사람 판단 필요
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
-|---|---|---|---|
-| BEH-1 | minor | CONFIGURATION 3.5절은 "`R2_ACCOUNT_ID`가 접속 주소로 쓸 수 없는 값"이면 빈 값과 같이 동작하고 로그에 이름만 남긴다고 적었다. 그런데 코드가 그렇게 하는 범위는 더 좁다 | A: 문장을 실제 범위로 좁힌다(문서만) / B: 계정 ID를 호스트 이름 한 마디로 검사해 `UnusableObjectStorage`로 만든다(코드·테스트) |
-| ARC-1 | minor | 2차 BEH-3에서 사용자가 고른 A가 어느 기록 문서에도 없다. A는 형식이 틀린 계정 ID도 빈 값과 같이 다루고 서버를 막지 않는 결정이다 | A: BEH-1이 정해진 뒤 ADR-064 근거에 한 줄을 남긴다 / B: 기록하지 않을 사소한 변경으로 보고 기각한다 |
+없음. 무인 처분이 넘긴 두 항목은 사용자(백엔드 담당자)가 2026-12-07에 정했고, 위의 "고쳤다" 표로 옮겼다. 아래의 상세는 넘길 때의 기록이다. 사용자의 지시에 따라 이 수정 뒤에는 리뷰 세션을 다시 띄우지 않는다.
 
 ### BEH-1 상세
 
@@ -103,4 +102,4 @@
   - 셋 모두 ADR-064로 링크하며, 사실을 다시 정하기보다 이유로 쓴다.
 - 전례: 이번 라운드는 minor뿐이므로 `.claude/skills/phase-review/references/dimensions.md`에 더하지 않았다.
 
-<!-- disposition: fixed=4 rejected=0 needs-human=2 -->
+<!-- disposition: fixed=6 rejected=0 needs-human=0 -->
