@@ -52,7 +52,10 @@
 ## 같은 입력에는 같은 바이트
 
 다시 만들 때마다 내용이 달라지면 무엇을 올렸는지 알 수 없다. 그래서 실행마다 달라지는 것을 쓰지
-않는다.
+않는다. 예시 음악 묶음을 만드는 스크립트(make_sample_music_bundle.py)도 같은 규칙으로 만들므로,
+벡터, manifest.json, JSONL, Parquet, zip을 만드는 함수(placeholder_vectors, manifest_bytes,
+jsonl_bytes, parquet_bytes, zip_bytes)와 고정된 시각을 이 파일에서 가져다 쓴다. 이 함수들을
+고치면 두 묶음이 함께 바뀐다.
 
 - 무작위 벡터의 시드는 책의 ID다. 값은 책의 ID를 시드로 한 SHAKE-256(hashlib)의 출력에서 만든다.
   `random` 모듈은 쓰지 않는다. ruff의 S311이 그 모듈을 쓴 코드를 막기 때문이다(ADR-027). 실행마다
@@ -421,14 +424,14 @@ def build_bundle(book: SourceBook, scenes: Sequence[SceneRange]) -> SampleBundle
     vectors = placeholder_vectors(book.id, len(scene_ids))
 
     entries = (
-        (MANIFEST_FILE, (json.dumps(manifest, **_JSON_OPTIONS, indent=2) + "\n").encode("utf-8")),
-        (SENTENCES_FILE, _jsonl_bytes(sentences)),
-        (SCENES_FILE, _jsonl_bytes(scene_lines)),
-        (EMBEDDINGS_FILE, _parquet_bytes(scene_ids, vectors)),
+        (MANIFEST_FILE, manifest_bytes(manifest)),
+        (SENTENCES_FILE, jsonl_bytes(sentences)),
+        (SCENES_FILE, jsonl_bytes(scene_lines)),
+        (EMBEDDINGS_FILE, parquet_bytes(scene_ids, vectors)),
     )
     return SampleBundle(
         book_id=book.id,
-        data=_zip_bytes(entries),
+        data=zip_bytes(entries),
         sentence_count=len(sentences),
         scene_count=len(scene_lines),
     )
@@ -455,14 +458,15 @@ def _scene_line(number: int, scene: SceneRange) -> dict[str, Any]:
     return line
 
 
-def placeholder_vectors(book_id: str, count: int) -> list[list[float]]:
-    """책의 ID를 시드로 한 무작위 벡터 count개. 길이 1로 정규화한 32비트 실수다.
+def placeholder_vectors(seed: str, count: int) -> list[list[float]]:
+    """seed(책이나 곡의 ID)를 시드로 한 무작위 벡터 count개. 길이 1로 정규화한 32비트 실수다.
 
-    SHAKE-256의 출력을 4바이트씩 부호 없는 정수로 읽어 -1 이상 1 미만의 값으로 바꾼다. 같은 책의
-    ID에는 언제나 같은 값이, 다른 책의 ID에는 다른 값이 나온다.
+    SHAKE-256의 출력을 4바이트씩 부호 없는 정수로 읽어 -1 이상 1 미만의 값으로 바꾼다. 같은 ID에는
+    언제나 같은 값이, 다른 ID에는 다른 값이 나온다. 한 ID의 벡터 count개는 출력의 서로 다른 자리에서
+    읽으므로 서로 다르다.
     """
     values_count = MODEL_DIM * count
-    stream = hashlib.shake_256(book_id.encode("utf-8")).digest(4 * values_count)
+    stream = hashlib.shake_256(seed.encode("utf-8")).digest(4 * values_count)
     words = struct.unpack(f"<{values_count}I", stream)
     vectors: list[list[float]] = []
     for start in range(0, values_count, MODEL_DIM):
@@ -481,14 +485,19 @@ def _as_float32(values: Sequence[float]) -> list[float]:
 _JSON_OPTIONS: dict[str, Any] = {"ensure_ascii": False, "allow_nan": False}
 
 
-def _jsonl_bytes(lines: Sequence[dict[str, Any]]) -> bytes:
+def manifest_bytes(manifest: dict[str, Any]) -> bytes:
+    """manifest.json의 내용. 들여쓰기 2칸이고 끝에 줄바꿈이 하나 있다."""
+    return (json.dumps(manifest, **_JSON_OPTIONS, indent=2) + "\n").encode("utf-8")
+
+
+def jsonl_bytes(lines: Sequence[dict[str, Any]]) -> bytes:
     text = "".join(
         json.dumps(line, **_JSON_OPTIONS, separators=(",", ":")) + "\n" for line in lines
     )
     return text.encode("utf-8")
 
 
-def _parquet_bytes(ids: Sequence[str], vectors: Sequence[Sequence[float]]) -> bytes:
+def parquet_bytes(ids: Sequence[str], vectors: Sequence[Sequence[float]]) -> bytes:
     table = pa.table(
         {
             "id": pa.array(ids, pa.string()),
@@ -500,7 +509,7 @@ def _parquet_bytes(ids: Sequence[str], vectors: Sequence[Sequence[float]]) -> by
     return sink.getvalue().to_pybytes()
 
 
-def _zip_bytes(entries: Sequence[tuple[str, bytes]]) -> bytes:
+def zip_bytes(entries: Sequence[tuple[str, bytes]]) -> bytes:
     """항목을 적힌 순서대로, 고정된 시각과 속성과 압축으로 zip의 최상위에 담는다."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
