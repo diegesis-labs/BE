@@ -509,7 +509,7 @@ flowchart TD
 | 포트                                     | MVP에서 쓰는 어댑터                     | 나중에 바꿀 수 있는 것          |
 | -------------------------------------- | -------------------------------- | ---------------------- |
 | `VectorSearch`                         | pgvector                         | Qdrant 같은 전용 벡터 데이터베이스 |
-| `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | `app/adapters/storage.py`의 Cloudflare R2 어댑터. 로컬에서도 같은 버킷을 읽습니다 | S3, GCS            |
+| `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | `app/adapters/storage.py`의 Cloudflare R2 어댑터([ADR-064](ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)) | S3, GCS            |
 | `IdentityProvider`                     | Google                           | 다른 소셜 로그인              |
 | `BundleReader`                         | zip 묶음                           | AI 모델 서비스 호출 (2차 마일스톤) |
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |

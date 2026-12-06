@@ -51,7 +51,7 @@ $env:API_PORT="8081"; $env:DB_PORT="5433"; docker compose --env-file .env.local 
 
 ### 로컬에서 음원 기능 쓰기
 
-음악 묶음의 적재(음원이 있는지 확인)와 관리자의 곡 조회(서명된 음원 주소)는 Cloudflare R2의 음원 버킷을 씁니다. 로컬에서 띄운 서버도 운영과 같은 버킷을 읽기 전용 토큰으로 읽으며, 음원을 로컬에 따로 두지 않습니다([ADR-064](docs/ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)).
+음악 묶음의 적재(음원이 있는지 확인)와 관리자의 곡 조회(서명된 음원 주소)는 Cloudflare R2의 음원 버킷을 씁니다. 로컬에서 띄운 서버가 읽는 버킷과 쓰는 토큰은 [INFRA.md](docs/INFRA.md#33-음원-저장소cloudflare-r2) 3.3절에 있습니다.
 
 1. 백엔드 담당자에게 값을 받아 `.env.local`에 `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`를 넣습니다. 값의 뜻은 [CONFIGURATION.md](docs/CONFIGURATION.md#35-음원-저장소) 3.5절에 있습니다.
 2. `--env-file .env.local`을 붙여 다시 띄웁니다. compose가 이 파일에서 서버에 넘기는 값은 [CONFIGURATION.md](docs/CONFIGURATION.md#2-처음-시작할-때) 2절에 있습니다.
