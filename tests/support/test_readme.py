@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.support.readme import code_blocks, run_blocks, section_lines, section_sql
+from tests.support.readme import code_blocks, mutate, run_blocks, section_lines, section_sql
 
 TITLE = "찾는 절"
 
@@ -114,6 +114,35 @@ def test_section_sql_returns_only_sql_blocks_of_the_section_in_order() -> None:
 def test_section_sql_fails_when_nothing_would_run(markdown: str) -> None:
     with pytest.raises(ValueError):
         section_sql(markdown, TITLE)
+
+
+def test_mutate_changes_only_the_section() -> None:
+    markdown = "\n".join(
+        [
+            "## 앞 절",
+            "```sql",
+            "DELETE FROM books;",
+            "```",
+            f"## {TITLE}",
+            "```sql",
+            "DELETE FROM books WHERE id = 'a';",
+            "```",
+            "## 다음 절",
+            "DELETE FROM books WHERE id = 'b';",
+        ]
+    )
+
+    changed = mutate(markdown, TITLE, r"^DELETE FROM books\b.*$", "DELETE FROM book;")
+
+    assert changed == markdown.replace("DELETE FROM books WHERE id = 'a';", "DELETE FROM book;")
+
+
+def test_mutate_fails_when_nothing_is_changed() -> None:
+    # 바꿀 글자가 그 절에 없으면, 틀린 문서로 확인하는 테스트가 README 그대로를 확인하게 된다.
+    markdown = f"## 앞 절\nDELETE FROM books;\n## {TITLE}\nSELECT 1;\n"
+
+    with pytest.raises(AssertionError):
+        mutate(markdown, TITLE, r"DELETE FROM books", "DELETE FROM book")
 
 
 def test_unclosed_code_block_fails() -> None:
