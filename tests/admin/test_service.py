@@ -310,6 +310,7 @@ async def test_result_carries_ignored_fields_and_normalized_embeddings_of_the_va
         IgnoredField(file=SCENES, field="literary_tags"),
     }
     assert expected.normalized_embeddings == (NormalizedEmbeddings(file=MUQ_VECTORS, count=2),)
+    assert isinstance(result, BundleLoadResult)
     assert result.ignored_fields == expected.ignored_fields
     assert result.normalized_embeddings == expected.normalized_embeddings
     assert (result.book_id, result.version_no) == ("sample-novel", 2)
@@ -625,6 +626,7 @@ async def test_registered_models_are_read_from_the_store_on_every_load() -> None
     ]
     result = await service.load(DATA)
 
+    assert isinstance(result, BundleLoadResult)
     assert (result.book_id, result.version_no) == ("sample-novel", 1)
     assert [set(scene.embeddings) for scene in store.saved_books[0].scenes] == [
         {"muq-mulan", "new-model"}
@@ -651,6 +653,7 @@ async def test_accepted_schema_version_no_is_the_one_given_to_the_constructor() 
     reader.result = to_read_bundle(draft)
     result = await service.load(DATA)
 
+    assert isinstance(result, BundleLoadResult)
     assert (result.book_id, result.version_no) == ("sample-novel", 1)
     assert len(store.saved_books) == 1
 
@@ -821,7 +824,7 @@ async def test_loads_normal_music_bundle_checking_the_audio_once_before_saving()
     )
     # 저장소에서 읽는 둘은 그 사이의 순서를 따지지 않는다. 음원의 확인은 그 뒤에 한 번이고, 저장은
     # 음원을 확인한 뒤에 한 번이다.
-    names = [call[0] for call in calls]
+    names = [str(call[0]) for call in calls]
     assert sorted(names[:2]) == ["find_loaded_tracks", "list_embedding_models"]
     assert names[2:] == ["find_missing_keys", "save_track_versions"]
     checked_keys = calls[2][1]

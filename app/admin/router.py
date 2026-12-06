@@ -30,8 +30,10 @@
   정상으로 끝나면 커밋되고 예외가 나면 되돌려진다. 그래서 BUNDLE_INVALID나 저장 중의 예외가 나면
   아무것도 남지 않는다.
 - 어댑터를 import하지 않는다. 묶음 읽기는 create_app()이 set_bundle_reader_factory로 넣어 둔 함수로
-  요청마다 만든다(docs/ARCHITECTURE.md 8절). 책 저장은 app/books/repository.py의 의존성 함수로
-  받는다(ADR-033, ADR-048). 테스트는 app.dependency_overrides로 둘을 가짜로 바꾼다.
+  요청마다 만든다(docs/ARCHITECTURE.md 8절). 책 저장과 음악 저장은 app/books/repository.py와
+  app/music/repository.py의 의존성 함수로 받고(ADR-033, ADR-048, ADR-066), 음원 저장소는
+  app/core/storage.py의 get_object_storage로 받는다. 테스트는 app.dependency_overrides로 이것들을
+  가짜로 바꾼다.
 - 설정은 요청을 받았을 때 읽는다. create_app()과 모듈의 import는 설정을 읽지
   않는다(tests/test_main.py).
 """
@@ -46,12 +48,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Message, Receive
 
 from app.admin.schemas import BundleLoadResponse
-from app.admin.service import BUNDLE_INVALID, BundleLoadResult, BundleService
+from app.admin.service import BUNDLE_INVALID, BundleLoadResult, BundleService, MusicLoadResult
 from app.books.repository import BooksRepository, get_books_repository
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorKind, raises, validation_error_openapi_response
 from app.core.gate import require_admin
-from app.core.ports import BundleReader
+from app.core.ports import BundleReader, ObjectStorage
+from app.core.storage import get_object_storage
+from app.music.repository import MusicRepository, get_music_repository
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -104,16 +108,24 @@ def get_bundle_reader(request: Request) -> BundleReader:
 def get_bundle_service(
     reader: Annotated[BundleReader, Depends(get_bundle_reader)],
     store: Annotated[BooksRepository, Depends(get_books_repository)],
+    music_store: Annotated[MusicRepository, Depends(get_music_repository)],
+    object_storage: Annotated[ObjectStorage, Depends(get_object_storage)],
 ) -> BundleService:
     """적재 service. FastAPI 의존성이다.
 
-    요청의 묶음 읽기, 책 저장소, 이 요청에서 읽은 BOOK_BUNDLE_SCHEMA_VERSION_NO로 만든다. 저장소의
-    세션은 첫 질의를 보낼 때 데이터베이스에 접속한다(get_db_session).
+    요청의 묶음 읽기, 책 저장소, 음악 저장소, 앱의 음원 저장소와, 이 요청에서 읽은
+    BOOK_BUNDLE_SCHEMA_VERSION_NO와 MUSIC_BUNDLE_SCHEMA_VERSION_NO로 만든다. 두 저장소의 세션은
+    요청의 세션 하나이며, 첫 질의를 보낼 때 데이터베이스에 접속한다(get_db_session). 음원 저장소는
+    만들 때 네트워크에 닿지 않는다(app/core/storage.py).
     """
+    settings = get_settings()
     return BundleService(
         reader=reader,
         store=store,
-        book_schema_version_no=get_settings().book_bundle_schema_version_no,
+        book_schema_version_no=settings.book_bundle_schema_version_no,
+        music_store=music_store,
+        object_storage=object_storage,
+        music_schema_version_no=settings.music_bundle_schema_version_no,
     )
 
 
@@ -222,8 +234,12 @@ def _missing_file() -> RequestValidationError:
     )
 
 
-def _response(result: BundleLoadResult) -> BundleLoadResponse:
+def _response(result: BundleLoadResult | MusicLoadResult) -> BundleLoadResponse:
     """service의 결과를 API.md 4.9절의 응답으로 바꾼다. 빈 목록도 그대로 담는다."""
+    if isinstance(result, MusicLoadResult):
+        # 음악 묶음의 응답 형식은 아직 schemas.py에 없다. 응답하지 못하므로 예외로 끝내고, 요청의
+        # 트랜잭션은 되돌려진다.
+        raise RuntimeError("음악 묶음의 적재 결과를 담을 응답 형식이 없습니다.")
     return BundleLoadResponse.model_validate(
         {
             "bundle_type": result.bundle_type,
