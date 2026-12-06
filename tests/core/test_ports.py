@@ -878,6 +878,27 @@ def test_track_inspector_records_are_frozen_and_carry_the_declared_fields(
         setattr(record, next(iter(field_types)), "changed")
 
 
+def test_music_repository_satisfies_track_inspector_port() -> None:
+    """MusicRepository는 관리자용 곡 조회 service의 TrackInspector를 만족하고, 의존성 함수가 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다. 같은 저장소가 MusicStore도 만족한다
+    (ADR-066).
+    """
+    session = cast(AsyncSession, object())
+    repository = MusicRepository(session)
+    inspector: TrackInspector = repository
+    store: MusicStore = repository
+    from_dependency: TrackInspector = get_music_repository(session)
+
+    assert inspector is store
+    assert isinstance(from_dependency, MusicRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(MusicRepository, name))
+        for name in public_methods(TrackInspector)
+    )
+
+
 def test_fake_track_inspector_satisfies_track_inspector_port() -> None:
     """FakeTrackInspector(tests/support/music.py)는 TrackInspector를 구조적으로 만족한다.
 
