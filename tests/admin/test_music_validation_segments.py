@@ -359,6 +359,20 @@ def test_end_beyond_the_largest_value_is_an_error_on_that_line() -> None:
     assert result.tracks is None
 
 
+def test_end_beyond_the_largest_value_is_an_error_even_when_the_track_length_is_unknown() -> None:
+    """end_ms가 MAX_MS를 넘는지는 곡의 길이와 상관없이 검사한다. 곡의 duration_ms를 읽을 수 없어
+    길이를 견주지 않을 때에도 그 구간의 줄에 오류 하나가 나온다."""
+    draft = changed(
+        put_field("tracks", 1, "duration_ms", "180000"),
+        put_field("segments", 1, "end_ms", 2147483648),
+    )
+
+    result = validate_draft(draft)
+
+    assert sorted(error_keys(result)) == [(SEGMENTS, 1), (TRACKS, 1)], result.errors
+    assert result.tracks is None
+
+
 def test_end_equal_to_the_track_length_passes() -> None:
     """TC-5.3.8: 2번째 줄의 end_ms를 곡의 길이와 같은 180000으로 바꾸면 통과한다."""
     tracks = assert_passes(validate_draft(changed(put_field("segments", 2, "end_ms", 180000))))
