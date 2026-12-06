@@ -593,6 +593,10 @@ def spec_read_errors(bundle: ReadBundle, files_fields: frozenset[str]) -> tuple[
     파일의 오류도 들어 있다. 그 키는 무시한 필드이고, 규격에 없는 필드가 있어도 적재는 실패하지
     않는다(docs/AI_CONTRACT.md 2절). 그래서 그 파일을 읽지 못했다고 묶음을 거부하지 않는다. 규격에
     있는 키도 같은 이름을 가리키면 그 파일의 오류로 남긴다.
+
+    다만 규격에 있는 벡터 키(files.embeddings)만 같은 이름을 가리키고 그 파일을 벡터 파일로는
+    읽었으면(vector_files에 있음), 그 이름의 오류는 규격에 없는 키로 JSONL로 읽다 난 것이므로
+    뺀다. 오류에는 파일의 이름만 있고 어느 키로 읽다 났는지는 없기 때문이다.
     """
     manifest = bundle.manifest
     files = (
@@ -601,6 +605,7 @@ def spec_read_errors(bundle: ReadBundle, files_fields: frozenset[str]) -> tuple[
     if not isinstance(files, dict):
         return tuple(bundle.errors)
     in_spec: set[str] = set()
+    in_spec_vectors: set[str] = set()
     outside: set[str] = set()
     for key, value in cast("Mapping[str, object]", files).items():
         if isinstance(value, str):
@@ -608,8 +613,9 @@ def spec_read_errors(bundle: ReadBundle, files_fields: frozenset[str]) -> tuple[
         elif isinstance(value, dict) and key in files_fields:
             # files.embeddings. 모델의 이름에서 벡터 파일의 이름으로 간다.
             names = cast("Mapping[str, object]", value).values()
-            in_spec.update(name for name in names if isinstance(name, str))
-    ignored = outside - in_spec
+            in_spec_vectors.update(name for name in names if isinstance(name, str))
+    unread_vectors = in_spec_vectors - bundle.vector_files.keys()
+    ignored = outside - in_spec - unread_vectors
     return tuple(error for error in bundle.errors if error.file not in ignored)
 
 

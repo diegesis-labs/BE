@@ -462,6 +462,31 @@ async def test_saving_a_track_again_with_another_key_is_refused_and_keeps_its_ke
     assert await stored_versions(db_engine, "track_a") == [version_1]
 
 
+async def test_track_with_another_key_is_refused_even_if_saved_with_a_new_track(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """2차 리뷰 TST-1. 실제 묶음에는 곡이 여럿이므로, 키가 바뀐 곡을 새 곡과 함께 저장한다.
+
+    한 청크에서 새 곡(track_b)은 넣어지고 키가 바뀐 곡(track_a)만 갱신되지 않는다. 청크의 곡이 모두
+    갱신되지 않았을 때에만 예외를 올리는 구현은 이 경우를 놓치고, 다른 음원을 기준으로 만든 구간을
+    track_a의 현재 버전으로 붙인다. 저장소는 예외를 올리고, 되돌린 뒤에는 새 곡도 남지 않는다.
+    """
+    [old_a] = old_tracks()
+    _, track_b, _ = normal_tracks()
+    track_a = replace(normal_tracks()[0], storage_key="audio/track_a_renamed.mp3")
+    await save_tracks_and_commit(db_session_factory, [old_a])
+    before = await stored_tracks(db_engine)
+    [version_1] = await stored_versions(db_engine, "track_a")
+
+    with pytest.raises(RuntimeError, match="track_a"):
+        await save_tracks_and_commit(db_session_factory, [track_a, track_b])
+
+    assert await stored_tracks(db_engine) == before
+    assert set(before) == {"track_a"}
+    assert await stored_versions(db_engine, "track_a") == [version_1]
+    assert await stored_versions(db_engine, "track_b") == []
+
+
 async def test_concurrent_save_of_a_new_track_with_another_key_is_refused(
     db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
 ) -> None:

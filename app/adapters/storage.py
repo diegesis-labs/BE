@@ -85,7 +85,9 @@ def _create_client(*, account_id: str, access_key_id: str, secret_access_key: st
     함께 만들면 안전하지 않기 때문이다. 만든 클라이언트는 여러 스레드에서 함께 써도 된다.
 
     계정 ID를 접속 주소의 호스트로 쓸 수 없으면(공백이나 줄바꿈이 든 값, 너무 긴 값) boto3는
-    ValueError를 던진다. 이것도 포트의 예외로 바꾼다. 메시지에는 예외의 종류만 넣는다.
+    ValueError를 던진다. 이것도 포트의 예외로 바꾼다. 나머지 입력은 상수이거나 만들 때 검사하지
+    않는 토큰이므로, BotoCoreError가 아닌 ValueError이면 문제가 된 값은 R2_ACCOUNT_ID다. 메시지에는
+    예외의 종류와 그 값의 이름만 넣고 값은 넣지 않는다.
     """
     try:
         return boto3.session.Session().client(
@@ -96,9 +98,15 @@ def _create_client(*, account_id: str, access_key_id: str, secret_access_key: st
             aws_secret_access_key=secret_access_key,
             config=client_config(),
         )
-    except (BotoCoreError, ValueError) as exc:
+    except BotoCoreError as exc:
+        # botocore의 예외 가운데 ValueError이기도 한 것(InvalidRegionError 등)도 여기서 받는다.
         raise ObjectStorageError(
             f"음원 저장소의 클라이언트를 만들지 못했다 ({type(exc).__name__})"
+        ) from exc
+    except ValueError as exc:
+        raise ObjectStorageError(
+            "음원 저장소의 클라이언트를 만들지 못했다: R2_ACCOUNT_ID를 접속 주소의 호스트로 쓸 수 "
+            f"없다 ({type(exc).__name__})"
         ) from exc
 
 
@@ -277,9 +285,10 @@ class UnusableObjectStorage:
     만족한다.
 
     네 값이 모두 있지만 형식이 맞지 않을 때(예: 호스트로 쓸 수 없는 계정 ID)다. 두 기능 모두 부를
-    때마다 만들지 못한 이유(예외의 종류)를 로그에 남기고 ObjectStorageError를 던진다. 설정값은
-    남기지 않는다. 값이 비어 있을 때(UnconfiguredObjectStorage)와 같이, 서버는 이 상태로도 뜨며
-    음원을 쓰지 않는 경로는 그대로 동작한다(ADR-064).
+    때마다 만들지 못한 이유(예외의 종류와, 계정 ID 때문이면 R2_ACCOUNT_ID라는 이름)를 로그에 남기고
+    ObjectStorageError를 던진다. 설정값은 남기지 않는다. 값이 비어 있을 때
+    (UnconfiguredObjectStorage)와 같이, 서버는 이 상태로도 뜨며 음원을 쓰지 않는 경로는 그대로
+    동작한다(ADR-064).
     """
 
     def __init__(self, reason: str) -> None:
