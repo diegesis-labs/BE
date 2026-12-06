@@ -247,18 +247,17 @@ class MusicRepository:
            구간은 세지 않는다. 구간이 없는 곡은 0이고, is_excluded인 곡도 나온다.
 
         LIMIT과 OFFSET은 값과 상관없이 언제나 bigint로 보낸다. 2^31 이상의 건너뛸 수도 오류 없이
-        빈 쪽이 되고, 문장의 글자가 값에 따라 바뀌지 않는다. 담을 수 없는 찾을 말이나 64비트를 넘는
-        수를 받으면 문장을 보내지 않고 빈 쪽(전체의 수 0)을 돌려준다(ADR-054).
+        빈 쪽이 되고, 문장의 글자가 값에 따라 바뀌지 않는다. 담을 수 없는 찾을 말을 받으면 문장을
+        보내지 않고 빈 쪽(전체의 수 0)을 돌려준다. 64비트를 넘는 limit이나 offset을 받으면 수만 세고
+        곡을 읽는 문장은 보내지 않는다. 전체의 수는 그대로이고 곡들만 비어 있다(ADR-054).
         """
-        if (
-            not _storable_bigint(limit)
-            or not _storable_bigint(offset)
-            or (query is not None and not _storable_text(query))
-        ):
+        if query is not None and not _storable_text(query):
             return InspectedTrackPage(total_count=0, tracks=())
         total_count = await self._session.scalar(
             _matching_tracks(select(func.count()).select_from(TrackModel), query)
         )
+        if not _storable_bigint(limit) or not _storable_bigint(offset):
+            return InspectedTrackPage(total_count=total_count or 0, tracks=())
         version_count = (
             select(func.count())
             .select_from(TrackVersionModel)
