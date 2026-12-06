@@ -1,0 +1,86 @@
+{
+  "project": "Diegesis BE",
+  "phase": "5-music-bundle",
+  "steps": [
+    {
+      "step": 0,
+      "name": "music-models",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "music-ports",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "music-repository",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "storage-settings",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "storage-adapter",
+      "status": "pending"
+    },
+    {
+      "step": 5,
+      "name": "bundle-reader-music",
+      "status": "pending"
+    },
+    {
+      "step": 6,
+      "name": "validation-common",
+      "status": "pending"
+    },
+    {
+      "step": 7,
+      "name": "music-validation-tracks",
+      "status": "pending"
+    },
+    {
+      "step": 8,
+      "name": "music-validation-segments",
+      "status": "pending"
+    },
+    {
+      "step": 9,
+      "name": "load-service",
+      "status": "pending"
+    },
+    {
+      "step": 10,
+      "name": "load-router",
+      "status": "pending"
+    },
+    {
+      "step": 11,
+      "name": "inspector-service",
+      "status": "pending"
+    },
+    {
+      "step": 12,
+      "name": "inspector-repository",
+      "status": "pending"
+    },
+    {
+      "step": 13,
+      "name": "inspector-router",
+      "status": "pending"
+    },
+    {
+      "step": 14,
+      "name": "sample-music-bundle",
+      "status": "pending"
+    },
+    {
+      "step": 15,
+      "name": "readme-sql",
+      "status": "pending"
+    }
+  ]
+}

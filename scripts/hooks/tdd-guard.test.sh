@@ -88,6 +88,8 @@ expect allow "$P/app/__main__.py"                 "서버 진입점(uvicorn 실�
 expect deny  "$P/app/music/__main__.py"           "__main__.py 예외는 app/__main__.py뿐이다"
 expect allow "$P/app/admin/books_schemas.py"      "관리자용 책 조회의 응답 형식 선언"
 expect deny  "$P/app/music/books_schemas.py"      "books_schemas.py 예외는 app/admin/의 것뿐이다"
+expect allow "$P/app/admin/tracks_schemas.py"     "관리자용 곡 조회의 응답 형식 선언"
+expect deny  "$P/app/music/tracks_schemas.py"     "tracks_schemas.py 예외는 app/admin/의 것뿐이다"
 
 echo "app/ 밖"
 expect allow "$P/tests/music/test_router.py"      "테스트 파일 자신"

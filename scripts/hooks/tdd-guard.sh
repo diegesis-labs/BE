@@ -127,8 +127,13 @@ esac
 #                     */schemas.py와 같은 선언 파일이며, 판정하는 함수를 넣지 않는다. 응답이 이
 #                     형식대로 나가는지는 tests/admin/test_books_router*.py가 확인한다
 #                     (Epic 4, phases/4-books-reader/step6.md).
+#   app/admin/tracks_schemas.py — 관리자용 곡 조회의 응답 형식 선언이다. 위의 books_schemas.py와 같은
+#                     이유로 조회의 형식을 이 이름으로 따로 둔다(ADR-066). 선언 파일이며, 판정하는
+#                     함수를 넣지 않는다. 응답이 이 형식대로 나가는지는
+#                     tests/admin/test_tracks_router*.py가 확인한다
+#                     (Epic 5, phases/5-music-bundle/step13.md).
 case "$REL" in
-  app/__main__.py | app/admin/books_schemas.py) exit 0 ;;
+  app/__main__.py | app/admin/books_schemas.py | app/admin/tracks_schemas.py) exit 0 ;;
 esac
 
 # --- 대응 테스트 찾기 ---

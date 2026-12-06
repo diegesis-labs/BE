@@ -24,6 +24,10 @@
       "dir": "4-books-reader",
       "status": "completed",
       "completed_at": "2026-12-02T21:47:22+0900"
+    },
+    {
+      "dir": "5-music-bundle",
+      "status": "pending"
     }
   ]
 }
