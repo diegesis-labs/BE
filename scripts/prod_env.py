@@ -30,8 +30,10 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 ## 하는 일
 
 1. `.env.prod`를 확인한다. 필수 키와 빈 값, Cloud Run이 정하는 이름, 설정 클래스에 없는 이름,
-   `DATABASE_URL`과 `FRONTEND_URL`의 꼴, 그리고 설정 클래스가 그 값들을 받는지를 본다. 설정
-   클래스는 `.env.prod`의 값만 보며, 환경변수와 작업 폴더의 `.env.local`은 보지 않는다.
+   `DATABASE_URL`과 `FRONTEND_URL`의 꼴, 그리고 설정 클래스가 그 값들을 받는지를 본다. 필수 키는
+   설정 클래스에서 기본값이 없는 키(`REQUIRED_KEYS`)와, 설정 클래스에서는 필수가 아니지만 운영에는
+   있어야 하는 키(`PROD_REQUIRED_KEYS`)다. 설정 클래스는 `.env.prod`의 값만 보며, 환경변수와 작업
+   폴더의 `.env.local`은 보지 않는다.
 2. `--image`가 `sha-<커밋>` 태그인지 확인한다. 1과 2에서는 gcloud를 부르지 않는다.
 3. 서비스, Job, 시크릿이 있는지와 시크릿마다 최신 버전의 번호와 값을 조회한다. "없음"은 성공한
    조회의 빈 결과로만 판단한다. 인증이 만료되어 실패한 조회를 "없음"으로 읽으면 이미 있는 것을
@@ -140,6 +142,11 @@ SETTING_KEYS = {name.upper(): name for name in Settings.model_fields}
 REQUIRED_KEYS = tuple(
     name.upper() for name, info in Settings.model_fields.items() if info.is_required()
 )
+# 설정 클래스에서는 필수가 아니지만 운영에는 있어야 하는 키. 설정 클래스에서 필수가 아니므로
+# REQUIRED_KEYS에 저절로 들어가지 않아, 이름을 따로 적는다. R2의 네 값은 없거나 비어 있어도 서버가
+# 뜨고 음원을 쓰는 기능만 실패하므로, 운영에서 빠지는 것은 여기서 막는다(ADR-064). 빈 값은
+# check_values가 설정 클래스의 모든 키에서 거부한다.
+PROD_REQUIRED_KEYS = ("R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 # Cloud Run이 컨테이너에 넣는 이름. 서비스의 환경변수로 둘 수 없다.
 RESERVED_NAMES = frozenset({"PORT"})
 RESERVED_PREFIXES = ("K_", "CLOUD_RUN_")
@@ -277,7 +284,11 @@ def settings_problems(values: Mapping[str, str]) -> list[Problem]:
 
 def check_values(values: Mapping[str, str]) -> list[Problem]:
     """`.env.prod`의 값에서 틀린 것을 모두 찾는다. gcloud를 부르지 않는다."""
-    problems = [Problem(key, "필수 키가 없다") for key in REQUIRED_KEYS if key not in values]
+    problems = [
+        Problem(key, "필수 키가 없다")
+        for key in (*REQUIRED_KEYS, *PROD_REQUIRED_KEYS)
+        if key not in values
+    ]
     for key, value in values.items():
         if is_reserved(key):
             problems.append(Problem(key, "Cloud Run이 정하는 이름이라 둘 수 없다"))

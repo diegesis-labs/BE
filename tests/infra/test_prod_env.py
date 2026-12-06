@@ -731,6 +731,8 @@ def test_서비스와_Job에_같은_숫자_버전의_참조를_걸고_이미지�
         "FRONTEND_URL": 2,
         "GOOGLE_CLIENT_ID": 3,
         "GOOGLE_CLIENT_SECRET": 2,
+        # R2의 네 값은 최신 버전(1)의 값이 같으므로 새 버전을 올리지 않는다.
+        **dict.fromkeys(R2_VALUES, 1),
         "LOG_LEVEL": 1,
     }
     assert secret_refs(service) == {

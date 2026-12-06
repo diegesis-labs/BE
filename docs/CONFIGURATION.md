@@ -46,9 +46,9 @@ cp .env.example .env.local
 
 docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `docker compose --env-file .env.local up ...`처럼 `--env-file .env.local`을 붙입니다. compose는 이름이 `.env`인 파일만 저절로 읽기 때문입니다. 띄우는 명령은 [README](../README.md#로컬에서-서버-띄우기)에 있습니다.
 
-이때 `.env.local`의 값 가운데 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 세 값만 서버에 들어갑니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 세 값만 그렇게 받기 때문입니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
+이때 `.env.local`의 값 가운데 서버에 들어가는 것은 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`과 3.5절의 다섯 값(`R2_`로 시작하는 네 값과 `AUDIO_URL_TTL_SECONDS`)뿐입니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 값들만 그렇게 받기 때문입니다. 마이그레이션 컨테이너는 이 가운데 앞의 세 값만 받습니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
 
-`.env.local`이 없거나 세 값이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
+`.env.local`이 없거나 이 값들이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `R2_`로 시작하는 네 값도 비어 있으므로 음원을 쓰는 기능만 실패하고(3.5절), `AUDIO_URL_TTL_SECONDS`는 `3600`이 됩니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
 
 ## 3. 설정값 목록
 
@@ -116,7 +116,7 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 
 `R2_`로 시작하는 네 값 가운데 하나라도 비어 있어도 서버는 시작합니다. 다만 음원을 쓰는 기능(음악 묶음의 적재, 서명된 음원 주소의 발급)은 `500 INTERNAL_ERROR`로 실패하고, 어느 값이 비어 있는지를 로그에 남깁니다. 로컬에서 이 기능을 쓰려면 백엔드 담당자에게 읽기 전용 토큰을 받아 `.env.local`에 네 값을 넣습니다. 운영에서는 네 값이 모두 있어야 하며, `scripts/prod_env.py`가 이를 검사합니다(4.2절).
 
-음원의 키는 `audio/<음원 파일의 이름>`입니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 이 절의 값은 음악 묶음을 적재하는 Epic(E5)에서 설정 클래스에 추가합니다.
+음원의 키는 `audio/<음원 파일의 이름>`입니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)).
 
 음원 파일은 서명된 주소로만 받을 수 있습니다([ARCHITECTURE.md](ARCHITECTURE.md#2-전체-구성)). 서명된 주소의 형태는 [API.md 4.7절](API.md#47-위치-알림)에 있습니다.
 
@@ -127,7 +127,7 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 | `BUNDLE_MAX_SIZE_MB` | 관리자 API로 올릴 수 있는 산출물 묶음(zip 파일)의 최대 크기입니다. MB 단위입니다. 배포 환경이 받는 요청 본문의 크기(32MiB)보다 작아야 합니다([ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)). | `30` | `20` |
 | `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB` | 묶음을 푼 크기의 합의 상한입니다. MB 단위입니다. 묶음은 메모리에서 풀어 읽으므로, 서버 인스턴스의 메모리보다 충분히 작아야 합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)). | `100` | `200` |
 | `BOOK_BUNDLE_SCHEMA_VERSION_NO` | 백엔드가 받는 책 묶음의 규격 버전 번호입니다. 책 묶음의 `manifest.json`에 적힌 `schema_version_no`가 이 값과 다르면 적재를 거부합니다([ADR-049](ADR.md#adr-049-받는-규격-버전-번호를-설정값으로-둔다)). | `1` | `2` |
-| `MUSIC_BUNDLE_SCHEMA_VERSION_NO` | 백엔드가 받는 음악 묶음의 규격 버전 번호입니다. 책 묶음의 번호와 따로 셉니다. 음악 묶음을 적재하는 Epic(E5)에서 설정 클래스에 추가합니다. | `1` | `2` |
+| `MUSIC_BUNDLE_SCHEMA_VERSION_NO` | 백엔드가 받는 음악 묶음의 규격 버전 번호입니다. 책 묶음의 번호와 따로 셉니다. 음악 묶음의 `manifest.json`에 적힌 `schema_version_no`가 이 값과 다르면 적재를 거부합니다([ADR-049](ADR.md#adr-049-받는-규격-버전-번호를-설정값으로-둔다)). | `1` | `2` |
 
 크기를 정하는 두 값의 1MB는 1024×1024바이트입니다. 이 절의 값은 모두 1 이상의 정수여야 하며, 0이나 음수를 넣으면 서버가 시작하지 않습니다. 규격 버전 번호는 묶음을 읽는 코드가 이해하는 규격의 번호이므로, 규격이 바뀌면 코드를 그 규격에 맞게 고친 뒤에 이 값을 올립니다.
 

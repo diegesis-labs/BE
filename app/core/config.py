@@ -44,9 +44,19 @@ class Settings(BaseSettings):
     # 계산은 값을 쓰는 곳이 한다. 0 이하이면 어떤 묶음도 받지 못하므로 서버가 뜨지 않아야 한다.
     bundle_max_size_mb: int = Field(default=30, ge=1)
     bundle_max_uncompressed_size_mb: int = Field(default=100, ge=1)
-    # 받는 책 묶음의 규격 버전 번호(ADR-049).
-    # 음악 묶음의 번호는 음악 묶음을 적재하는 Epic에서 더한다.
+    # 받는 묶음의 규격 버전 번호(ADR-049). 책 묶음과 음악 묶음의 번호는 따로 센다.
     book_bundle_schema_version_no: int = Field(default=1, ge=1)
+    music_bundle_schema_version_no: int = Field(default=1, ge=1)
+
+    # 음원 저장소(docs/CONFIGURATION.md 3.5절). R2의 네 값은 없거나 비어 있어도 서버가 뜬다. 그때는
+    # 음원을 쓰는 기능만 실패하며, 운영에서 값이 빠지는 것은 scripts/prod_env.py가 막는다(ADR-064).
+    r2_account_id: str = ""
+    r2_bucket: str = ""
+    r2_access_key_id: str = ""
+    # google_client_secret과 같은 이유로 SecretStr로 둔다.
+    r2_secret_access_key: SecretStr = SecretStr("")
+    # 서명된 주소의 유효 시간(초). 서명된 주소는 7일(604800초)보다 오래 유효할 수 없다.
+    audio_url_ttl_seconds: int = Field(default=3600, ge=1, le=604800)
 
     @field_validator("frontend_url")
     @classmethod
