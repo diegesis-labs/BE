@@ -1,8 +1,8 @@
 """포트의 자리 (docs/ARCHITECTURE.md 8절, ADR-029).
 
 핵심 로직이 바깥 세계나 저장소에 기대하는 약속(Protocol)은 모두 app/core/ports.py에 둔다.
-기능 폴더의 service가 저장소에 기대하는 AuthStore와 BookStore도 여기에 있다. 포트가 여러 파일에
-흩어지면 무엇이 갈아 끼울 수 있는 자리인지 한눈에 보이지 않기 때문이다.
+기능 폴더의 service가 저장소에 기대하는 AuthStore, BookStore, MusicStore도 여기에 있다. 포트가
+여러 파일에 흩어지면 무엇이 갈아 끼울 수 있는 자리인지 한눈에 보이지 않기 때문이다.
 
 포트는 특정 기술의 이름을 알지 못한다. 그래서 ports.py는 표준 라이브러리 가운데 선언에 쓰는
 모듈만 import한다(묶음을 여는 zipfile, 벡터 파일을 읽는 pyarrow, 데이터베이스의 SQLAlchemy는
@@ -41,10 +41,19 @@ from app.core.ports import (
     InspectedScene,
     InspectedVersion,
     InspectedVersionEntry,
+    LoadedTrack,
     LoginLookup,
     MentionedTrack,
+    MusicStore,
+    ObjectStorage,
+    ObjectStorageError,
+    SavedTrackVersion,
+    SegmentToStore,
+    SignedUrl,
+    TrackToStore,
 )
 from tests.support.books import FakeBookInspector, FakeBookReader
+from tests.support.music import FakeMusicStore, FakeObjectStorage
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -94,6 +103,8 @@ def test_ports_module_declares_store_ports() -> None:
         "BookStore",
         "BookReader",
         "BookInspector",
+        "MusicStore",
+        "ObjectStorage",
     } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
@@ -506,4 +517,160 @@ def test_fake_book_inspector_satisfies_book_inspector_port() -> None:
     assert all(
         inspect.iscoroutinefunction(getattr(FakeBookInspector, name))
         for name in public_methods(BookInspector)
+    )
+
+
+# --- MusicStore (ADR-060, ADR-066) ----------------------------------------------------
+
+
+def test_music_store_has_the_three_store_methods() -> None:
+    """음악 저장 포트는 등록된 모델, 이미 적재된 곡, 곡들의 저장 셋을 가진다(E5 T5.1.2).
+
+    세 메서드는 모두 코루틴 함수다. 이미 적재된 곡을 찾는 기능은 ID와 음원 키의 목록을 이름으로
+    받는다.
+    """
+    assert public_methods(MusicStore) == {
+        "list_embedding_models": ["self"],
+        "find_loaded_tracks": ["self", "track_ids", "storage_keys"],
+        "save_track_versions": ["self", "tracks"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(MusicStore, name))
+        for name in public_methods(MusicStore)
+    )
+    find_parameters = inspect.signature(MusicStore.find_loaded_tracks).parameters
+    assert all(
+        find_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("track_ids", "storage_keys")
+    )
+
+
+# --- ObjectStorage (ADR-062, ADR-064, ADR-065) ----------------------------------------
+
+
+def test_object_storage_has_only_the_two_sync_read_methods() -> None:
+    """음원 저장소 포트는 서명된 주소의 발급과 없는 키의 확인 둘만 가진다(E5 T5.2.1).
+
+    두 메서드는 동기 함수다. 객체를 올리거나 지우는 기능이 없다. 백엔드는 버킷에 쓰지 않는다
+    (ADR-062, ADR-064).
+    """
+    assert public_methods(ObjectStorage) == {
+        "sign_get_url": ["self", "key"],
+        "find_missing_keys": ["self", "keys"],
+    }
+    assert not any(
+        inspect.iscoroutinefunction(getattr(ObjectStorage, name))
+        for name in public_methods(ObjectStorage)
+    )
+
+
+def test_object_storage_error_is_an_exception_of_its_own() -> None:
+    # 저장소를 쓸 수 없다는 것을 다른 예외(검증 오류 등)와 가려 잡을 수 있어야 한다(ADR-061).
+    assert issubclass(ObjectStorageError, Exception)
+    assert ObjectStorageError is not Exception
+
+
+# 음악 저장과 음원 저장소의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다.
+# 평가 라벨 네 값은 묶음에 없으면 None이다(ADR-041).
+_MUSIC_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        SegmentToStore(
+            external_id="a1",
+            start_ms=0,
+            end_ms=1,
+            valence=None,
+            arousal=None,
+            tags=None,
+            gems=None,
+            embeddings={},
+        ),
+        {
+            "external_id": str,
+            "start_ms": int,
+            "end_ms": int,
+            "valence": float | None,
+            "arousal": float | None,
+            "tags": tuple[str, ...] | None,
+            "gems": tuple[str, ...] | None,
+            "embeddings": Mapping[str, Sequence[float]],
+        },
+    ),
+    (
+        TrackToStore(
+            id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC BY 4.0",
+            attribution="a",
+            storage_key="audio/track_a.mp3",
+            segments=(),
+        ),
+        {
+            "id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "attribution": str,
+            "storage_key": str,
+            "segments": tuple[SegmentToStore, ...],
+        },
+    ),
+    (
+        LoadedTrack(id="track_a", storage_key="audio/track_a.mp3"),
+        {"id": str, "storage_key": str},
+    ),
+    (
+        SavedTrackVersion(id="track_a", version_no=1, is_new=True),
+        {"id": str, "version_no": int, "is_new": bool},
+    ),
+    (
+        SignedUrl(url="https://example.com/audio/track_a.mp3", expires_at=_AT),
+        {"url": str, "expires_at": datetime},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _MUSIC_RECORDS,
+    ids=[type(record).__name__ for record, _ in _MUSIC_RECORDS],
+)
+def test_music_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, next(iter(field_types)), "changed")
+
+
+def test_fake_music_store_satisfies_music_store_port() -> None:
+    """FakeMusicStore(tests/support/music.py)는 MusicStore를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    store: MusicStore = FakeMusicStore()
+
+    assert isinstance(store, FakeMusicStore)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeMusicStore, name))
+        for name in public_methods(MusicStore)
+    )
+
+
+def test_fake_object_storage_satisfies_object_storage_port() -> None:
+    """FakeObjectStorage(tests/support/music.py)는 ObjectStorage를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 두 메서드가 코루틴 함수가 아닌지 본다.
+    """
+    storage: ObjectStorage = FakeObjectStorage()
+
+    assert isinstance(storage, FakeObjectStorage)
+    assert not any(
+        inspect.iscoroutinefunction(getattr(FakeObjectStorage, name))
+        for name in public_methods(ObjectStorage)
     )
