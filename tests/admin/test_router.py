@@ -33,8 +33,10 @@ from app.books.repository import get_books_repository
 from app.core import security
 from app.core.config import get_settings
 from app.core.gate import get_login_lookup
-from app.core.ports import BundleError, ReadBundle
+from app.core.ports import BundleError, ObjectStorageError, ReadBundle
+from app.core.storage import get_object_storage
 from app.main import create_app
+from app.music.repository import get_music_repository
 from tests.support.auth_fakes import FakeAuthStore
 from tests.support.bundles import (
     FakeBookStore,
@@ -45,7 +47,11 @@ from tests.support.bundles import (
     vector_file_name,
 )
 from tests.support.imports import imported_modules
-from tests.support.openapi import conforms_to_documented_error
+from tests.support.music import FakeMusicStore, FakeObjectStorage
+from tests.support.music_bundles import music_to_read_bundle, normal_audio_keys, normal_music_bundle
+from tests.support.openapi import conforms_to_documented_error, mismatches
+from tests.support.openapi import operation as operation_of
+from tests.support.openapi import response_schema as schema_of_response
 from tests.support.settings import TEST_FRONTEND_URL
 
 pytestmark = pytest.mark.usefixtures("app_env")
@@ -523,9 +529,10 @@ def test_openapi_documents_the_route_with_a_multipart_file(client: TestClient) -
     assert form["properties"]["file"]["type"] == "string"
     assert form["properties"]["file"]["format"] == "binary"
 
-    success = resolve(
-        document, operation["responses"]["200"]["content"]["application/json"]["schema"]
-    )
+    # 성공 응답은 묶음의 종류마다 한 모양이며 bundle_type으로 갈린다(TC-5.4.23).
+    # 책 묶음의 모양을 본다.
+    union = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    success = resolve(document, {"$ref": union["discriminator"]["mapping"]["book"]})
     # 빈 목록인 필드도 응답에서 빠지지 않는다.
     assert set(success["required"]) == {
         "bundle_type",
@@ -627,6 +634,108 @@ def test_actual_error_responses_match_the_documented_schema(
     assert conforms_to_documented_error(document, "POST", BUNDLES_PATH, status, body) == []
 
 
+# --- TC-5.4.23 ----------------------------------------------------------------
+
+STORAGE_FAILURE_TEXT = "routerStorageFailure-secret-0a6f"
+
+
+def invalid_music_bundle() -> ReadBundle:
+    """TC-5.4.13의 묶음. tracks.jsonl의 1번째 줄과 segments.jsonl의 2번째 줄에 오류가 있다."""
+    draft = normal_music_bundle()
+    draft.tracks[0]["id"] = "Track A"
+    draft.segments[1]["gems"] = ["fear"]
+    return music_to_read_bundle(draft)
+
+
+def success_schema(document: dict[str, Any]) -> Any:
+    """적재 경로의 200 응답 스키마."""
+    return schema_of_response(
+        document, operation_of(document, "POST", BUNDLES_PATH)["responses"]["200"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "status"),
+    [
+        ("book-success", 200),  # TC-3.5.1
+        ("music-success", 200),  # TC-5.4.11
+        ("music-invalid", 422),  # TC-5.4.13
+        ("storage-fails", 500),  # TC-5.4.16
+    ],
+)
+def test_actual_responses_of_both_bundle_kinds_match_the_documented_schema(
+    app: FastAPI, reader: FakeBundleReader, case: str, status: int
+) -> None:
+    """TC-5.4.23. 책 묶음과 음악 묶음의 실제 응답이 문서가 그 상태에 적은 스키마에 맞는다."""
+    music_store = FakeMusicStore()
+    storage = FakeObjectStorage(
+        normal_audio_keys(),
+        error=ObjectStorageError(STORAGE_FAILURE_TEXT) if case == "storage-fails" else None,
+    )
+    app.dependency_overrides[get_music_repository] = lambda: music_store
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    if case in ("music-success", "storage-fails"):
+        reader.result = music_to_read_bundle(normal_music_bundle())
+    elif case == "music-invalid":
+        reader.result = invalid_music_bundle()
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        document = client.get(OPENAPI_PATH).json()
+        response = upload(client, b"zip")
+
+    assert response.status_code == status, response.text
+    body = response.json()
+    if status == 200:
+        assert body["bundle_type"] == ("music" if case == "music-success" else "book")
+        assert mismatches(document, success_schema(document), body) == []
+    else:
+        assert STORAGE_FAILURE_TEXT not in response.text
+        assert conforms_to_documented_error(document, "POST", BUNDLES_PATH, status, body) == []
+
+
+def test_documented_success_schema_rejects_a_mixed_or_incomplete_shape(client: TestClient) -> None:
+    """TC-5.4.23. 문서의 200 스키마는 종류에 맞지 않는 키를 담은 응답을 받지 않는다.
+
+    음악 묶음의 응답에 "book": null을 담거나, 두 필드를 함께 담거나, 종류의 필드를 빼면 어긋난다.
+    문서가 book과 music이 모두 선택인 한 모양이면 이 가운데 일부를 받아들인다.
+    """
+    document = client.get(OPENAPI_PATH).json()
+    schema = success_schema(document)
+    music = {
+        "bundle_type": "music",
+        "music": {
+            "track_count": 1,
+            "new_track_count": 1,
+            "segment_count": 0,
+            "tracks": [{"id": "track_a", "version_no": 1}],
+        },
+        "ignored_fields": [],
+        "normalized_embeddings": [],
+    }
+    book = {
+        "bundle_type": "book",
+        "book": {"id": "sample-novel", "version_no": 1},
+        "ignored_fields": [],
+        "normalized_embeddings": [],
+    }
+    # 전제: 두 모양 그대로는 맞는다.
+    assert mismatches(document, schema, music) == []
+    assert mismatches(document, schema, book) == []
+
+    wrong = [
+        {**music, "book": None},
+        {**music, "book": book["book"]},
+        {**book, "music": None},
+        {key: value for key, value in music.items() if key != "music"},
+        {key: value for key, value in book.items() if key != "book"},
+        {**music, "bundle_type": "book"},
+        {**music, "bundle_type": "audio"},
+        {**music, "music": {**music["music"], "tracks": [{"id": "track_a", "version_no": "1"}]}},
+    ]
+    for value in wrong:
+        assert mismatches(document, schema, value) != [], value
+
+
 # --- 인코딩할 수 없는 이름 (1차 리뷰 COR-2) ------------------------------------------
 # 응답은 UTF-8로 보내므로 짝이 없는 서로게이트를 그대로 담을 수 없다. JSON의 \ud800 같은
 # 이스케이프로 manifest.json의 파일 이름이나 JSONL의 키에 들어올 수 있다. 응답에는 reason의 값처럼
@@ -691,3 +800,19 @@ def test_only_the_router_imports_books_and_no_admin_file_imports_adapters() -> N
 
     assert admin_files_importing("app.books") == {"router.py", "books_router.py"}
     assert admin_files_importing("app.adapters") == set()
+
+
+def test_only_the_router_imports_music_and_only_its_repository() -> None:
+    """ADR-066: app/admin/에서 app/music/을 import하는 곳은 적재 경로(router.py)뿐이고, 가져오는
+    것은 app/music/repository.py의 저장소와 의존성 함수뿐이다.
+    """
+    router_imports = imported_modules(ADMIN_DIR / "router.py")
+
+    assert admin_files_importing("app.music") == {"router.py"}
+    assert {
+        name for name in router_imports if name == "app.music" or name.startswith("app.music.")
+    } == {
+        "app.music.repository",
+        "app.music.repository.MusicRepository",
+        "app.music.repository.get_music_repository",
+    }

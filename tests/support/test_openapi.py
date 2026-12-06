@@ -67,10 +67,41 @@ DOCUMENT: dict[str, Any] = {
                 "required": ["code", "detail"],
             },
             "Item": ITEM,
+            "BookShape": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "const": "book"},
+                    "book": {"type": "string"},
+                },
+                "required": ["kind", "book"],
+            },
+            "MusicShape": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "const": "music"},
+                    "music": {"type": "integer"},
+                },
+                "required": ["kind", "music"],
+            },
+            # kind를 고정하지 않아 BookShape와 함께 맞을 수 있는 모양.
+            "LooseShape": {
+                "type": "object",
+                "properties": {"kind": {"type": "string"}, "book": {"type": "string"}},
+                "required": ["kind"],
+            },
         }
     },
 }
 C_SCHEMA = {"$ref": "#/components/schemas/CResponse"}
+BOOK_REF = "#/components/schemas/BookShape"
+MUSIC_REF = "#/components/schemas/MusicShape"
+LOOSE_REF = "#/components/schemas/LooseShape"
+# FastAPI가 Field(discriminator=...)로 선언한 합을 싣는 모양.
+UNION = {
+    "oneOf": [{"$ref": BOOK_REF}, {"$ref": MUSIC_REF}],
+    "title": "Response",
+    "discriminator": {"propertyName": "kind", "mapping": {"book": BOOK_REF, "music": MUSIC_REF}},
+}
 
 
 def test_documented_errors_reads_codes_per_status_from_400_up() -> None:
@@ -233,3 +264,107 @@ def test_status_the_document_does_not_list_is_reported() -> None:
     assert found, found
     assert any("500" in problem for problem in found), found
     assert conforms_to_documented_error(DOCUMENT, "POST", "/x", 403, {"code": "A"}) == []
+
+
+# --- oneOf와 discriminator ------------------------------------------------------
+
+
+def test_value_matching_its_branch_of_a_discriminated_union_has_no_mismatch() -> None:
+    assert mismatches(DOCUMENT, UNION, {"kind": "book", "book": "b"}) == []
+    assert mismatches(DOCUMENT, UNION, {"kind": "music", "music": 3}) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "where"),
+    [
+        # 다른 갈래의 키를 null로 담아도 어긋난다. 문서에 없는 키다.
+        ({"kind": "music", "music": 3, "book": None}, "book: 문서에 없는 키다"),
+        ({"kind": "music", "music": 3, "book": "b"}, "book: 문서에 없는 키다"),
+        # 가르는 값이 가리키는 갈래의 필드가 없다.
+        ({"kind": "music", "book": "b"}, "music: 필수인데 없다"),
+        ({"kind": "music", "music": "3"}, "music"),
+        ({"kind": "audio", "music": 3}, "kind"),
+        ({"kind": 1, "music": 3}, "kind"),
+        ({"music": 3}, "kind"),
+        ("music", "객체가 아니다"),
+        (None, "객체가 아니다"),
+    ],
+)
+def test_each_kind_of_discriminated_union_mismatch_is_reported(value: object, where: str) -> None:
+    found = mismatches(DOCUMENT, UNION, value)
+
+    assert found, value
+    assert any(where in problem for problem in found), found
+
+
+def test_one_of_requires_exactly_one_matching_branch() -> None:
+    """discriminator가 없는 oneOf는 갈래 하나에만 맞아야 한다. 둘에 함께 맞거나 하나도 맞지 않으면
+    어긋난다.
+    """
+    one_of = {"oneOf": [{"$ref": BOOK_REF}, {"$ref": LOOSE_REF}]}
+
+    assert mismatches(DOCUMENT, one_of, {"kind": "other"}) == []
+    both = mismatches(DOCUMENT, one_of, {"kind": "book", "book": "b"})
+    assert any("2개" in problem for problem in both), both
+    none = mismatches(DOCUMENT, one_of, {"book": "b"})
+    assert any("어느 갈래에도" in problem for problem in none), none
+
+
+def test_discriminated_union_also_requires_exactly_one_matching_branch() -> None:
+    """가르는 값이 가리키는 갈래에 맞더라도, 다른 갈래에도 함께 맞으면 oneOf에 어긋난다."""
+    union = {
+        "oneOf": [{"$ref": BOOK_REF}, {"$ref": LOOSE_REF}],
+        "discriminator": {
+            "propertyName": "kind",
+            "mapping": {"book": BOOK_REF, "loose": LOOSE_REF},
+        },
+    }
+
+    found = mismatches(DOCUMENT, union, {"kind": "book", "book": "b"})
+
+    assert any("2개" in problem for problem in found), found
+
+
+@pytest.mark.parametrize(
+    ("schema", "match"),
+    [
+        pytest.param(
+            {"discriminator": {"propertyName": "kind", "mapping": {"book": BOOK_REF}}},
+            "discriminator",
+            id="discriminator-without-one-of",
+        ),
+        pytest.param(
+            {"oneOf": [{"$ref": BOOK_REF}], "discriminator": {"propertyName": "kind"}},
+            "mapping",
+            id="discriminator-without-mapping",
+        ),
+        pytest.param(
+            {
+                "oneOf": [{"$ref": BOOK_REF}],
+                "discriminator": {
+                    "propertyName": "kind",
+                    "mapping": {"book": BOOK_REF, "music": MUSIC_REF},
+                },
+            },
+            "oneOf",
+            id="mapping-outside-one-of",
+        ),
+        pytest.param(
+            {
+                "oneOf": [{"$ref": BOOK_REF}],
+                "discriminator": {
+                    "propertyName": "kind",
+                    "mapping": {"book": BOOK_REF},
+                    "x-extra": True,
+                },
+            },
+            "x-extra",
+            id="unknown-discriminator-key",
+        ),
+    ],
+)
+def test_discriminator_it_cannot_check_is_an_error_rather_than_skipped(
+    schema: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        mismatches(DOCUMENT, schema, {"kind": "book", "book": "b"})

@@ -603,7 +603,7 @@ def test_bundle_upload_documentation_is_unchanged(monkeypatch: pytest.MonkeyPatc
     bundle_operation = operation(document, "POST", BUNDLES_PATH)
     assert bundle_operation == operation(baseline, "POST", BUNDLES_PATH)
     reachable = schemas_reachable_from(document, bundle_operation)
-    assert "BundleLoadResponse" in reachable
+    assert {"BookBundleLoadResponse", "MusicBundleLoadResponse"} <= reachable
     for name in reachable:
         assert document["components"]["schemas"][name] == baseline["components"]["schemas"][name]
 

@@ -16,7 +16,13 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from tests.support.gated_app import ADMIN_ROUTE, USER_ROUTE, create_gated_app
-from tests.support.openapi import documented_errors, operations, resolve, response_schema
+from tests.support.openapi import (
+    documented_errors,
+    operation,
+    operations,
+    resolve,
+    response_schema,
+)
 
 pytestmark = pytest.mark.usefixtures("app_env")
 
@@ -152,3 +158,71 @@ def test_fastapi_default_validation_schemas_are_not_in_the_document(
 
     assert "HTTPValidationError" not in schemas
     assert "ValidationError" not in schemas
+
+
+# --- TC-5.4.23 ----------------------------------------------------------------
+
+BUNDLES_PATH = "/api/admin/bundles"
+# 두 모양이 함께 담는 필드.
+COMMON_LOAD_FIELDS = {"bundle_type", "ignored_fields", "normalized_embeddings"}
+
+
+def test_bundle_load_success_is_documented_as_a_union_split_by_bundle_type(
+    document: dict[str, Any],
+) -> None:
+    """TC-5.4.23. 적재 경로의 200은 책 묶음과 음악 묶음의 두 모양의 합이고 bundle_type으로 갈린다.
+
+    프론트엔드가 문서에서 타입을 만든다(API.md 4.9절). book과 music이 모두 선택인 한 모양이면,
+    두 필드를 함께 담거나 하나도 담지 않은 응답도 맞는 것으로 타입이 만들어진다.
+    """
+    schema = response_schema(
+        document, operation(document, "POST", BUNDLES_PATH)["responses"]["200"]
+    )
+
+    [union_keyword] = [keyword for keyword in ("oneOf", "anyOf") if keyword in schema]
+    branches = schema[union_keyword]
+    assert schema["discriminator"]["propertyName"] == "bundle_type"
+    mapping = schema["discriminator"]["mapping"]
+    assert set(mapping) == {"book", "music"}
+    assert sorted(branch["$ref"] for branch in branches) == sorted(mapping.values())
+
+    book = resolve(document, {"$ref": mapping["book"]})
+    music = resolve(document, {"$ref": mapping["music"]})
+    for kind, shape, field in (("book", book, "book"), ("music", music, "music")):
+        assert shape["type"] == "object", kind
+        assert set(shape["properties"]) == COMMON_LOAD_FIELDS | {field}, kind
+        assert set(shape["required"]) == COMMON_LOAD_FIELDS | {field}, kind
+        assert shape["properties"]["bundle_type"]["const"] == kind
+    assert "book" not in music["properties"]
+    assert "music" not in book["properties"]
+
+    loaded = resolve(document, music["properties"]["music"])
+    assert set(loaded["properties"]) == {
+        "track_count",
+        "new_track_count",
+        "segment_count",
+        "tracks",
+    }
+    assert set(loaded["required"]) == set(loaded["properties"])
+    for name in ("track_count", "new_track_count", "segment_count"):
+        assert loaded["properties"][name]["type"] == "integer", name
+    tracks = loaded["properties"]["tracks"]
+    assert tracks["type"] == "array"
+    item = resolve(document, tracks["items"])
+    assert set(item["properties"]) == set(item["required"]) == {"id", "version_no"}
+    assert item["properties"]["id"]["type"] == "string"
+    assert item["properties"]["version_no"]["type"] == "integer"
+
+    loaded_book = resolve(document, book["properties"]["book"])
+    assert set(loaded_book["properties"]) == set(loaded_book["required"]) == {"id", "version_no"}
+
+
+def test_no_schema_name_carries_a_module_path(document: dict[str, Any]) -> None:
+    """TC-5.4.23. 문서의 스키마 이름에 모듈 경로(app__...)가 붙은 것이 없다.
+
+    응답 형식의 이름이 다른 폴더의 것과 겹치면 FastAPI가 이름에 모듈 경로를 붙인다.
+    """
+    names = set(document["components"]["schemas"])
+
+    assert {"BookBundleLoadResponse", "MusicBundleLoadResponse"} <= names
+    assert [name for name in names if name.startswith("app__")] == []

@@ -377,6 +377,27 @@ def test_music_bundle_is_bundle_invalid(clean_db: str, client: TestClient) -> No
     assert row_counts(clean_db) == NO_ROWS
 
 
+def test_bundle_of_an_unknown_kind_is_bundle_invalid_with_one_manifest_error(
+    clean_db: str, client: TestClient
+) -> None:
+    """모르는 종류(audio)의 묶음은 manifest.json의 오류 하나인 422이고 아무것도 저장하지 않는다.
+
+    책 묶음도 음악 묶음도 아니므로 나머지 파일을 검사하지 않는다(E3 S3.3, E5 S5.4).
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["bundle_type"] = "audio"
+
+    response = upload(client, token, to_zip_bytes(draft))
+
+    [item] = assert_bundle_invalid(response)
+    assert set(item) == {"file", "reason"}
+    assert item["file"] == "manifest.json"
+    assert "audio" in item["reason"]
+    assert row_counts(clean_db) == NO_ROWS
+    assert execute(clean_db, "SELECT count(*) AS n FROM tracks") == [{"n": 0}]
+
+
 def test_bundle_missing_a_named_file_is_bundle_invalid_naming_that_file(
     clean_db: str, client: TestClient
 ) -> None:
