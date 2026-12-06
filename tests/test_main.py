@@ -1,4 +1,4 @@
-"""앱 조립의 테스트 (TC-0.1.5).
+"""앱 조립의 테스트 (TC-0.1.5, TC-5.2.9).
 
 `import app.main`과 `create_app()`은 설정을 읽지 않아야 한다. 테스트는 DATABASE_URL을 지우고
 작업 경로를 빈 임시 폴더로 옮겨서, 설정을 읽으려 하면 검증 오류가 나는 상태를 만든다.
@@ -99,6 +99,51 @@ def test_gate_of_created_app_finds_logins_with_auth_repository() -> None:
     lookup = get_login_lookup(Request({"type": "http", "app": create_app()}), session)
 
     assert isinstance(lookup, AuthRepository)
+
+
+R2_SETTING_NAMES = ("R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+
+
+def test_app_without_r2_values_serves_health_check(app_env: None) -> None:
+    """TC-5.2.9: R2_로 시작하는 값 없이 만든 앱도 뜨고 헬스체크에 200을 준다(ADR-064).
+
+    설정은 읽히는 상태에서 R2의 값만 없다. 그래서 R2의 값이 없다고 앱을 만들거나 띄울 때 실패하는
+    구현은 여기서 걸린다.
+    """
+    from app.main import create_app
+
+    # 전제: 설정은 읽히고, R2의 네 값은 환경변수에도 설정에도 없다.
+    assert all(name not in os.environ for name in R2_SETTING_NAMES)
+    settings = get_settings()
+    assert settings.r2_account_id == ""
+    assert settings.r2_bucket == ""
+    assert settings.r2_access_key_id == ""
+    assert settings.r2_secret_access_key.get_secret_value() == ""
+
+    with TestClient(create_app()) as test_client:
+        response = test_client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_created_app_makes_object_storage_from_settings(app_env: None) -> None:
+    """create_app()이 넣는 음원 저장소는 설정으로 만든 어댑터다(ADR-064, ADR-066).
+
+    R2의 값이 없으면 만드는 일은 실패하지 않고, 음원을 쓰는 기능을 부를 때 포트의 예외가 난다.
+    """
+    from fastapi import Request
+
+    from app.adapters.storage import UnconfiguredObjectStorage
+    from app.core.ports import ObjectStorageError
+    from app.core.storage import get_object_storage
+    from app.main import create_app
+
+    storage = get_object_storage(Request({"type": "http", "app": create_app()}))
+
+    assert isinstance(storage, UnconfiguredObjectStorage)
+    with pytest.raises(ObjectStorageError):
+        storage.find_missing_keys(["audio/track_a.mp3"])
 
 
 def test_openapi_document_is_served_under_api(client: TestClient) -> None:
