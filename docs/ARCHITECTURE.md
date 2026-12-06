@@ -534,7 +534,7 @@ flowchart TD
 
 묶음 적재(`app/admin/`)는 다른 기능 폴더의 테이블에 씁니다. 책 묶음의 `service`는 묶음을 읽는 `BundleReader`와 책을 저장하는 `BookStore`에만 기대고, `app/admin/router.py`가 `app/books/repository.py`의 의존성 함수로 저장소의 구현체를 넣습니다. 묶음을 읽는 어댑터는 zip을 열어 파일을 JSON과 Parquet로 읽는 데까지 하고, 규격의 검증은 `app/admin/`의 순수 로직이 합니다. 여러 기능이 함께 가리키는 `embedding_models`의 모델은 `app/core/models.py`에 둡니다([ADR-048](ADR.md#adr-048-묶음-적재의-코드-배치)).
 
-음악 묶음도 같은 경로와 같은 `service`로 받습니다. `service`는 `manifest.json`의 `bundle_type`으로 책과 음악을 가르고, 음악 묶음이면 곡을 저장하는 `MusicStore`와 음원이 있는지 확인하는 `ObjectStorage`를 씁니다. 두 묶음이 함께 쓰는 검사(필수 필드, 평가 라벨, 벡터, 무시한 필드)는 `app/admin/`의 공통 모듈 `validation_common.py` 하나에 있고, 책 묶음의 검증과 음악 묶음의 검증이 그것을 씁니다. 음악 영역의 모델과 저장소는 `app/music/`에 둡니다([ADR-066](ADR.md#adr-066-음악-적재와-조회의-코드-배치)).
+음악 묶음도 같은 경로와 같은 `service`로 받습니다. `service`는 `manifest.json`의 `bundle_type`으로 책과 음악을 가르고, 음악 묶음이면 곡을 저장하는 `MusicStore`와 음원이 있는지 확인하는 `ObjectStorage`를 씁니다. 두 묶음이 함께 쓰는 검사(필수 필드, 평가 라벨, 벡터, 무시한 필드)는 `app/admin/`의 공통 모듈 `validation_common.py` 하나에 있고, 책 묶음의 검증(`validation.py`)과 음악 묶음의 검증(`music_validation.py`)이 그것을 씁니다. 음악 영역의 모델과 저장소는 `app/music/`에 둡니다([ADR-066](ADR.md#adr-066-음악-적재와-조회의-코드-배치)).
 
 책의 조회는 부르는 사람에 따라 두 폴더로 나뉩니다. 독자용 경로와 `service`는 `app/books/`에 두고, 관리자가 적재된 책을 조회하는 경로와 `service`는 `app/admin/`의 `books_router.py`, `books_service.py`, `books_schemas.py`에 둡니다. 두 `service`는 각각 `BookReader`와 `BookInspector`에만 기대고, 두 포트의 구현은 `app/books/repository.py`의 `BooksRepository` 하나가 맡습니다. `app/admin/books_router.py`는 묶음 적재와 같은 방식으로 `app/books/repository.py`의 의존성 함수로 구현체를 넣습니다([ADR-056](ADR.md#adr-056-책-조회의-코드-배치와-읽기-포트)).
 

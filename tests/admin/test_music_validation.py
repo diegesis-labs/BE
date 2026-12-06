@@ -847,6 +847,17 @@ def test_repeated_track_id_is_one_error_even_against_loaded_tracks() -> None:
     assert "track_a" in error.reason
 
 
+def test_line_repeating_an_earlier_track_is_one_error() -> None:
+    """id가 중복된 곡은 뒤의 줄에 오류 하나다. 앞의 줄을 그대로 다시 적어 audio_file까지 같아도,
+    같은 파일을 가리킨다는 오류를 덧붙이지 않는다."""
+    draft = normal_music_bundle()
+    draft.tracks[2] = copy.deepcopy(draft.tracks[0])
+
+    error = assert_single_error(validate_draft(draft), TRACKS, 3)
+
+    assert "track_a" in error.reason
+
+
 def test_loaded_tracks_that_the_bundle_does_not_touch_do_not_matter() -> None:
     """묶음의 곡과 ID도 음원 키도 겹치지 않는 이미 적재된 곡은 결과에 영향이 없다."""
     result = validate_draft(normal_music_bundle(), loaded=loaded(("track_z", "audio/track_z.mp3")))
