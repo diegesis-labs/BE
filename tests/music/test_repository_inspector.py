@@ -788,9 +788,10 @@ async def test_missing_and_unholdable_targets_are_none_without_breaking_the_sess
         assert await repository.inspect_tracks(
             limit=50, offset=0, sort="id", query="quiet\x00"
         ) == InspectedTrackPage(total_count=0, tracks=())
+        # 담을 수 없는 건너뛸 수는 쪽만 비운다. 전체의 수는 그대로다(옛 묶음과 정상 묶음의 곡 셋).
         assert await repository.inspect_tracks(
             limit=50, offset=INT64_MAX + 1, sort="id", query=None
-        ) == InspectedTrackPage(total_count=0, tracks=())
+        ) == InspectedTrackPage(total_count=3, tracks=())
         # 같은 세션으로 있는 대상을 읽을 수 있다.
         track = await repository.inspect_track("track_a")
         version = await repository.inspect_track_version("track_a", 2)
@@ -813,9 +814,10 @@ UNHOLDABLE_OFFSETS = [INT64_MAX + 1, INT64_MIN - 1, 10**20]
 async def test_values_the_database_cannot_hold_are_not_sent(
     db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
-    """담을 수 없는 곡 ID, 찾을 말, 버전 번호, 건너뛸 수는 문장을 보내기 전에 가린다.
+    """담을 수 없는 곡 ID, 찾을 말, 버전 번호는 문장을 보내기 전에 가린다.
 
-    질의를 보낸 뒤 예외를 잡아 없음으로 바꾸면 보낸 문장이 남는다.
+    질의를 보낸 뒤 예외를 잡아 없음으로 바꾸면 보낸 문장이 남는다. 담을 수 없는 건너뛸 수는 곡을
+    읽는 문장만 보내지 않는다. 전체의 수는 건너뛸 수와 상관없으므로 세는 문장 하나는 보낸다.
     """
     await save_tracks_and_commit(db_session_factory, normal_tracks())
     empty = InspectedTrackPage(total_count=0, tracks=())
@@ -834,11 +836,11 @@ async def test_values_the_database_cannot_hold_are_not_sent(
                     )
             for number in UNHOLDABLE_VERSION_NOS:
                 assert await repository.inspect_track_version("track_a", number) is None
+        async with recorded_statements(db_engine) as sent_for_offsets:
             for offset in UNHOLDABLE_OFFSETS:
-                assert (
-                    await repository.inspect_tracks(limit=50, offset=offset, sort="id", query=None)
-                    == empty
-                )
+                assert await repository.inspect_tracks(
+                    limit=50, offset=offset, sort="id", query="track"
+                ) == InspectedTrackPage(total_count=3, tracks=())
         # 전제: 담을 수 있는 값은 문장을 보낸다. 기록이 아무것도 잡지 못해 초록이 되지 않게 한다.
         async with recorded_statements(db_engine) as sent_for_holdable:
             assert await repository.inspect_track("no_such_track") is None
@@ -849,6 +851,7 @@ async def test_values_the_database_cannot_hold_are_not_sent(
             )
 
     assert statements == []
+    assert len(sent_for_offsets) == len(UNHOLDABLE_OFFSETS)
     assert page == InspectedTrackPage(total_count=3, tracks=())
     assert len(sent_for_holdable) >= 4
 
