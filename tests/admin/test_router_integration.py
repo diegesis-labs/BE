@@ -359,16 +359,21 @@ def test_file_that_is_not_a_zip_is_bundle_invalid(clean_db: str, client: TestCli
 
 
 def test_music_bundle_is_bundle_invalid(clean_db: str, client: TestClient) -> None:
-    """TC-3.5.7의 뒤의 경우. 음악 묶음은 적재하려 들지 않고 manifest.json의 오류 하나로 끝낸다."""
+    """TC-3.5.7의 뒤의 경우. 책 묶음의 bundle_type만 music으로 바꾼 묶음은 음악 묶음으로 검증되어
+    422로 끝나고 아무것도 저장하지 않는다(E5 S5.4). 음악 묶음에 있어야 할 files.tracks와
+    files.segments가 없다는 manifest.json의 오류다.
+    """
     token = add_admin_login(clean_db)
     draft = normal_bundle()
     draft.manifest["bundle_type"] = "music"
 
     response = upload(client, token, to_zip_bytes(draft))
 
-    [item] = assert_bundle_invalid(response)
-    assert set(item) == {"file", "reason"}
-    assert item["file"] == "manifest.json"
+    detail = assert_bundle_invalid(response)
+    assert [set(item) for item in detail] == [{"file", "reason"}] * 2
+    assert [item["file"] for item in detail] == ["manifest.json"] * 2
+    assert "files.tracks" in detail[0]["reason"]
+    assert "files.segments" in detail[1]["reason"]
     assert row_counts(clean_db) == NO_ROWS
 
 
