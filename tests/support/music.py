@@ -1,13 +1,17 @@
 """음악의 테스트가 함께 쓰는 도우미.
 
-- FakeMusicStore, FakeObjectStorage: MusicStore와 ObjectStorage 포트(app/core/ports.py)의 가짜.
-  데이터베이스와 네트워크에 닿지 않고, 불린 기능과 받은 인자를 calls에 부른 순서대로 남긴다.
+- FakeMusicStore, FakeObjectStorage, FakeTrackInspector: MusicStore, ObjectStorage, TrackInspector
+  포트(app/core/ports.py)의 가짜. 데이터베이스와 네트워크에 닿지 않고, 불린 기능과 받은 인자를
+  calls에 부른 순서대로 남긴다.
 - normal_tracks(), old_tracks(): docs/backlog/epic-5/testcase.md 머리의 "정상 묶음"과 "옛 묶음"의
   곡을 저장할 수 있는 TrackToStore로 만든다. 부를 때마다 새 객체를 돌려준다.
 - sized_tracks(): 곡과 구간의 수를 정해 만든 곡들. 저장이 보내는 문장의 수가 묶음의 크기에 따라
   늘지 않는지 볼 때 쓴다(TC-5.1.14).
 - save_tracks_and_commit(): 새 세션에서 곡들을 MusicRepository.save_track_versions로 저장하고
   커밋한다.
+- inspected_tracks(), inspected_track_versions(): 옛 묶음과 정상 묶음을 차례로 올린 상태를
+  TrackInspector가 돌려줄 레코드로 만든다. FakeTrackInspector에 넘겨 관리자용 곡 조회의 service와
+  경로를 시험한다.
 
 적재 service, 적재 경로, 음악 저장소, 관리자용 곡 조회의 테스트가 이 도우미를 쓴다. 도우미가 지키는
 약속은 tests/support/test_music.py가 본다. 가짜에 쓰는 계정 ID는 예시 값이다. 실제 계정 ID를 적지
@@ -22,10 +26,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.ports import (
     EmbeddingModelInfo,
+    InspectedSegment,
+    InspectedSegmentModel,
+    InspectedTrack,
+    InspectedTrackEntry,
+    InspectedTrackPage,
+    InspectedTrackVersion,
+    InspectedTrackVersionEntry,
     LoadedTrack,
     SavedTrackVersion,
     SegmentToStore,
     SignedUrl,
+    TrackSort,
     TrackToStore,
 )
 from app.music.repository import MusicRepository
@@ -149,6 +161,86 @@ class FakeObjectStorage:
         self.threads.append(threading.get_ident())
         if self.error is not None:
             raise self.error
+
+
+class FakeTrackInspector:
+    """TrackInspector의 가짜. 넘겨받은 값으로 답하고, 불린 내용을 calls에 기록한다.
+
+    - tracks: inspect_track이 답하는 곡. 테스트 중간에 새 튜플로 바꿔도 된다.
+    - versions: inspect_track_version이 답하는 버전. track_id와 version_no가 모두 같은 것을
+      돌려준다.
+    - page: 있으면 inspect_tracks가 받은 인자와 상관없이 이것을 돌려준다. 없으면 tracks의 순서대로
+      InspectedTrackEntry를 만들어, total_count가 tracks의 수인 쪽을 돌려준다. 항목의
+      current_version_no와 segment_count는 그 곡의 versions 가운데 is_current인 버전의 번호와
+      구간 수이고, version_count는 versions의 길이다. is_current인 버전이 하나가 아니면 그 곡으로
+      항목을 만들 수 없으므로 ValueError를 올린다. 가짜는 정렬하거나 찾거나 limit과 offset으로
+      자르지 않는다. 받은 인자를 calls에 기록할 뿐이다.
+    - calls: 불린 메서드와 받은 인자를 부른 순서대로 남긴다. ("inspect_tracks", limit, offset,
+      sort, query), ("inspect_track", track_id), ("inspect_track_version", track_id, version_no)의
+      모양이다. "불리지 않았다"는 calls == []로 확인한다.
+
+    inspect_track과 inspect_track_version은 넘겨받은 객체를 그대로 돌려준다. 그래서 테스트는
+    돌려받은 값이 가짜가 돌려준 바로 그 값인지를 `is`로 볼 수 있다. 없으면 None이다. 곡과 버전은
+    따로 넘겨받으며 서로에게서 만들어 내지 않는다.
+    """
+
+    def __init__(
+        self,
+        tracks: Sequence[InspectedTrack] = (),
+        versions: Sequence[InspectedTrackVersion] = (),
+        *,
+        page: InspectedTrackPage | None = None,
+    ) -> None:
+        self.tracks: tuple[InspectedTrack, ...] = tuple(tracks)
+        self.versions: tuple[InspectedTrackVersion, ...] = tuple(versions)
+        self.page = page
+        self.calls: list[tuple[object, ...]] = []
+
+    async def inspect_tracks(
+        self, *, limit: int, offset: int, sort: TrackSort, query: str | None
+    ) -> InspectedTrackPage:
+        self.calls.append(("inspect_tracks", limit, offset, sort, query))
+        if self.page is not None:
+            return self.page
+        entries = tuple(_track_entry(track) for track in self.tracks)
+        return InspectedTrackPage(total_count=len(entries), tracks=entries)
+
+    async def inspect_track(self, track_id: str) -> InspectedTrack | None:
+        self.calls.append(("inspect_track", track_id))
+        return next((track for track in self.tracks if track.id == track_id), None)
+
+    async def inspect_track_version(
+        self, track_id: str, version_no: int
+    ) -> InspectedTrackVersion | None:
+        self.calls.append(("inspect_track_version", track_id, version_no))
+        return next(
+            (
+                version
+                for version in self.versions
+                if version.track_id == track_id and version.version_no == version_no
+            ),
+            None,
+        )
+
+
+def _track_entry(track: InspectedTrack) -> InspectedTrackEntry:
+    """곡 하나의 목록 항목. is_current인 버전이 하나가 아니면 ValueError를 올린다."""
+    current = [version for version in track.versions if version.is_current]
+    if len(current) != 1:
+        raise ValueError(f"{track.id}에 is_current인 버전이 {len(current)}개다. 하나여야 한다.")
+    return InspectedTrackEntry(
+        id=track.id,
+        title=track.title,
+        artist=track.artist,
+        duration_ms=track.duration_ms,
+        license=track.license,
+        is_excluded=track.is_excluded,
+        current_version_no=current[0].version_no,
+        version_count=len(track.versions),
+        segment_count=current[0].segment_count,
+        created_at=track.created_at,
+        updated_at=track.updated_at,
+    )
 
 
 # --- 저장할 곡 ---------------------------------------------------------------------------
@@ -309,3 +401,118 @@ async def save_tracks_and_commit(
         result = await MusicRepository(session).save_track_versions(tracks)
         await session.commit()
     return result
+
+
+# --- 조회한 곡 (옛 묶음과 정상 묶음을 차례로 올린 상태) -------------------------------------
+
+# 옛 묶음과 정상 묶음을 적재한 시각. 시간대가 UTC다.
+INSPECTED_FIRST_LOADED_AT = datetime(2026, 12, 10, 2, 14, 7, tzinfo=UTC)
+INSPECTED_LAST_LOADED_AT = datetime(2026, 12, 12, 5, 12, 33, tzinfo=UTC)
+
+
+def inspected_tracks() -> tuple[InspectedTrack, ...]:
+    """옛 묶음과 정상 묶음을 차례로 올린 뒤 inspect_track이 돌려줄 곡 셋(track_a, track_b, track_c).
+
+    - 곡 정보는 정상 묶음(normal_tracks())의 값이고, is_excluded는 모두 거짓이다.
+    - track_a는 옛 묶음 때(INSPECTED_FIRST_LOADED_AT) 처음 적재했고 정상 묶음 때
+      (INSPECTED_LAST_LOADED_AT) 다시 적재했다. 버전은 (2, 최신, 구간 2), (1, 최신 아님, 구간 3)의
+      순서다.
+    - track_b와 track_c는 정상 묶음 때 처음 적재했고, 버전 1 하나(구간 1과 0)를 가진다.
+    """
+    first, last = INSPECTED_FIRST_LOADED_AT, INSPECTED_LAST_LOADED_AT
+    created = {"track_a": first, "track_b": last, "track_c": last}
+    versions = {
+        "track_a": (
+            InspectedTrackVersionEntry(
+                version_no=2, is_current=True, created_at=last, segment_count=2
+            ),
+            InspectedTrackVersionEntry(
+                version_no=1, is_current=False, created_at=first, segment_count=3
+            ),
+        ),
+        "track_b": (
+            InspectedTrackVersionEntry(
+                version_no=1, is_current=True, created_at=last, segment_count=1
+            ),
+        ),
+        "track_c": (
+            InspectedTrackVersionEntry(
+                version_no=1, is_current=True, created_at=last, segment_count=0
+            ),
+        ),
+    }
+    return tuple(
+        InspectedTrack(
+            id=track.id,
+            title=track.title,
+            artist=track.artist,
+            duration_ms=track.duration_ms,
+            license=track.license,
+            attribution=track.attribution,
+            storage_key=track.storage_key,
+            is_excluded=False,
+            created_at=created[track.id],
+            updated_at=last,
+            versions=versions[track.id],
+        )
+        for track in normal_tracks()
+    )
+
+
+def _inspected_version(
+    track: TrackToStore, *, version_no: int, is_current: bool, created_at: datetime
+) -> InspectedTrackVersion:
+    """저장한 곡 하나의 구간으로 만든 버전. 벡터의 값 대신 모델의 이름과 구간 수만 담는다."""
+    segments = tuple(
+        InspectedSegment(
+            external_id=segment.external_id,
+            start_ms=segment.start_ms,
+            end_ms=segment.end_ms,
+            valence=segment.valence,
+            arousal=segment.arousal,
+            tags=segment.tags,
+            gems=segment.gems,
+            embedding_models=tuple(sorted(segment.embeddings)),
+        )
+        for segment in sorted(track.segments, key=lambda s: (s.start_ms, s.external_id))
+    )
+    dims = {
+        name: len(vector)
+        for segment in track.segments
+        for name, vector in segment.embeddings.items()
+    }
+    models = tuple(
+        InspectedSegmentModel(
+            name=name,
+            dim=dim,
+            segment_count=sum(1 for segment in track.segments if name in segment.embeddings),
+        )
+        for name, dim in sorted(dims.items())
+    )
+    return InspectedTrackVersion(
+        track_id=track.id,
+        version_no=version_no,
+        is_current=is_current,
+        created_at=created_at,
+        segment_count=len(segments),
+        embedding_models=models,
+        segments=segments,
+    )
+
+
+def inspected_track_versions() -> tuple[InspectedTrackVersion, ...]:
+    """옛 묶음과 정상 묶음을 차례로 올린 뒤 inspect_track_version이 돌려줄 버전 넷.
+
+    순서는 track_a의 버전 2(정상 묶음의 a1, a2), track_a의 버전 1(옛 묶음의 old1, old2, old3),
+    track_b의 버전 1(b1), track_c의 버전 1(구간 없음)이다. 모델은 muq-mulan(512) 하나이며, 구간이
+    없는 버전은 모델도 없다.
+    """
+    first, last = INSPECTED_FIRST_LOADED_AT, INSPECTED_LAST_LOADED_AT
+    new_a, new_b, new_c = normal_tracks()
+    (old_a,) = old_tracks()
+    return (
+        _inspected_version(new_a, version_no=2, is_current=True, created_at=last),
+        _inspected_version(old_a, version_no=1, is_current=False, created_at=first),
+        _inspected_version(new_b, version_no=1, is_current=True, created_at=last),
+        _inspected_version(new_c, version_no=1, is_current=True, created_at=last),
+    )
