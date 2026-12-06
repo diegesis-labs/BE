@@ -1,8 +1,8 @@
-"""검증을 마친 곡들을 저장하고, 등록된 임베딩 모델과 이미 적재된 곡을 읽는 repository.
+"""검증을 마친 곡들을 저장하고, 등록된 임베딩 모델과 적재된 곡을 읽는 repository.
 
 스키마는 docs/ARCHITECTURE.md 6절의 음악 영역에, 저장의 순서는 docs/API.md 4.9절의 동작 순서(음악
-묶음)에 있다. 곡마다 버전으로 쌓는 이유는 docs/ADR.md의 ADR-060에 있다. 이 모듈이 지키는 것은 다음과
-같다.
+묶음)에, 관리자용 읽기의 대상과 순서는 docs/API.md 4.12절에 있다. 곡마다 버전으로 쌓는 이유는
+docs/ADR.md의 ADR-060에 있다. 이 모듈이 지키는 것은 다음과 같다.
 
 - 커밋하지 않는다. 트랜잭션의 경계는 get_db_session(app/core/database.py)이 정한다. 묶음에 든 모든
   곡의 정보, 새 버전, 구간, 벡터가 한 트랜잭션이어야 저장 중에 문제가 생겼을 때 전부 되돌려진다
@@ -20,40 +20,66 @@
   만 개를 넘을 수 있기 때문이다(E5 못 박을 것).
 - 묶음의 규격을 검사하지 않는다. 그것은 검증 로직(app/admin/)의 일이고, 데이터베이스의 제약이
   마지막 방어선이다. 그 제약의 위반은 삼키지 않고 그대로 올린다.
-- 데이터베이스가 담을 수 없는 문자열(U+0000이나 짝이 없는 서로게이트가 든 값)은 찾는 질의에 넣기
-  전에 걸러 "없음"으로 다룬다. 질의의 예외를 잡아 바꾸지 않는다(ADR-054).
+- 관리자용 읽기는 SELECT만 보내고 행을 잠그지 않으며, 옛 버전까지 읽는다(ADR-063). 한 기능이 보내는
+  문장의 수는 곡과 구간의 수와 상관없이 같다. 읽은 결과를 담아 두지 않는다.
+- 벡터의 값(segment_embeddings.embedding)은 읽지 않는다. 벡터에 관해 읽는 것은 어느 구간에 어느
+  모델의 행이 있는지뿐이다. 그래서 ORM 객체를 통째로 읽지 않고 필요한 컬럼만 고른다(ADR-063).
+- 곡 ID, 구간 ID, 모델 이름의 순서는 코드 포인트 순서(COLLATE "C")다. 데이터베이스의 로캘이 문장
+  부호를 건너뛰고 비교하면 운영과 테스트의 순서가 달라지기 때문이다. 책 조회와 같다.
+- 데이터베이스가 담을 수 없는 값(U+0000이나 짝이 없는 서로게이트가 든 문자열, 32비트를 넘는 버전
+  번호, 64비트를 넘는 건너뛸 수)은 문장을 보내기 전에 가려 "없음"이나 빈 쪽으로 다룬다. 질의의
+  예외를 잡아 바꾸지 않는다. 실패한 문장은 그 트랜잭션의 뒤 문장을 모두 실패시키기 때문이다
+  (ADR-054).
 
 ORM 객체가 아니라 문장을 실행하고, 포트의 레코드(app/core/ports.py)를 받고 돌려준다(ADR-029).
 """
 
+import math
 import re
 import struct
 import uuid
 from collections.abc import Iterator, Sequence
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
+from typing import Any
 
 from sqlalchemy import (
     ARRAY,
+    BigInteger,
     BindParameter,
+    ColumnElement,
+    Select,
     Text,
+    and_,
     any_,
     bindparam,
     func,
     insert,
+    literal,
     null,
     or_,
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.database import DbSession
 from app.core.models import EmbeddingModelModel
 from app.core.ports import (
     EmbeddingModelInfo,
+    InspectedSegment,
+    InspectedSegmentModel,
+    InspectedTrack,
+    InspectedTrackEntry,
+    InspectedTrackPage,
+    InspectedTrackVersion,
+    InspectedTrackVersionEntry,
     LoadedTrack,
     SavedTrackVersion,
     SegmentToStore,
+    TrackSort,
     TrackToStore,
 )
 from app.music.models import (
@@ -73,12 +99,43 @@ _ROWS_PER_STATEMENT = 1000
 # 같다.
 _UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
+# PostgreSQL의 integer(32비트)가 담는 범위. 버전의 번호는 이 타입의 컬럼이다.
+_INTEGER_MIN = -(2**31)
+_INTEGER_MAX = 2**31 - 1
+
+# PostgreSQL의 bigint(64비트)가 담는 범위. 목록의 LIMIT과 OFFSET은 이 타입으로 보낸다.
+_BIGINT_MIN = -(2**63)
+_BIGINT_MAX = 2**63 - 1
+
+# 32비트 실수를 십진 표기로 적었다가 다시 읽어도 언제나 같은 값이 되는 유효 숫자의 자릿수.
+_REAL_ROUND_TRIP_DIGITS = 9
+
+# 곡 ID, 구간 ID, 임베딩 모델의 이름을 비교하는 방식. 코드 포인트 순서다(COLLATE "C").
+_TRACK_ID_ORDER = TrackModel.id.collate("C")
+_SEGMENT_ID_ORDER = TrackSegmentModel.external_id.collate("C")
+_MODEL_NAME_ORDER = EmbeddingModelModel.name.collate("C")
+
+# 목록의 순서. "recent"는 마지막으로 적재한 시각이 늦은 곡부터이고, 시각이 같으면 곡 ID의 순서다.
+# 끝에 언제나 곡 ID를 두므로 순서가 하나로 정해지고, 쪽을 넘겨도 곡이 빠지거나 두 번 나오지 않는다
+# (docs/API.md 4.12절).
+_TRACK_ORDERS: dict[TrackSort, tuple[ColumnElement[Any], ...]] = {
+    "id": (_TRACK_ID_ORDER,),
+    "recent": (TrackModel.updated_at.desc(), _TRACK_ID_ORDER),
+}
+
+# 목록의 곡마다 잇는 현재 버전(is_current). 곡마다 하나뿐이다(부분 유니크 인덱스).
+_CURRENT_VERSION = aliased(TrackVersionModel, name="current_version")
+_CURRENT_VERSION_OF_TRACK = and_(
+    _CURRENT_VERSION.track_id == TrackModel.id, _CURRENT_VERSION.is_current.is_(True)
+)
+
 
 class MusicRepository:
-    """MusicStore(app/core/ports.py)를 구조적으로 만족한다.
+    """MusicStore와 TrackInspector(app/core/ports.py)를 구조적으로 만족한다.
 
     곡이나 버전을 지우고 is_excluded를 바꾸고 임베딩 모델을 넣고 빼는 메서드는 두지 않는다. 그 일은
-    SQL로만 한다(ADR-043, D-62).
+    SQL로만 한다(ADR-043, D-62). 검색의 후보처럼 is_excluded인 곡을 빼고 읽는 독자용 읽기는 두지
+    않는다. 관리자용 읽기는 is_excluded인 곡도 읽는다.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -177,6 +234,252 @@ class MusicRepository:
             )
             for track in ordered
         ]
+
+    async def inspect_tracks(
+        self, *, limit: int, offset: int, sort: TrackSort, query: str | None
+    ) -> InspectedTrackPage:
+        """찾을 말에 맞는 곡의 수와, sort의 순서로 offset개 건너뛴 limit개의 곡을 문장 둘로 읽는다.
+
+        1. 찾을 말에 맞는 곡의 수를 센다. limit과 offset의 영향을 받지 않는다.
+        2. 그 곡들을 _TRACK_ORDERS[sort]의 순서로 건너뛰고 잘라 읽는다. 곡마다 현재 버전을 잇고,
+           버전의 수와 현재 버전의 구간 수는 그 곡의 행만 세는 상관 부분 질의로 센다. 옛 버전의
+           구간은 세지 않는다. 구간이 없는 곡은 0이고, is_excluded인 곡도 나온다.
+
+        LIMIT과 OFFSET은 값과 상관없이 언제나 bigint로 보낸다. 2^31 이상의 건너뛸 수도 오류 없이
+        빈 쪽이 되고, 문장의 글자가 값에 따라 바뀌지 않는다. 담을 수 없는 찾을 말이나 64비트를 넘는
+        수를 받으면 문장을 보내지 않고 빈 쪽(전체의 수 0)을 돌려준다(ADR-054).
+        """
+        if (
+            not _storable_bigint(limit)
+            or not _storable_bigint(offset)
+            or (query is not None and not _storable_text(query))
+        ):
+            return InspectedTrackPage(total_count=0, tracks=())
+        total_count = await self._session.scalar(
+            _matching_tracks(select(func.count()).select_from(TrackModel), query)
+        )
+        version_count = (
+            select(func.count())
+            .select_from(TrackVersionModel)
+            .where(TrackVersionModel.track_id == TrackModel.id)
+            .correlate(TrackModel)
+            .scalar_subquery()
+        )
+        segment_count = (
+            select(func.count())
+            .select_from(TrackSegmentModel)
+            .where(TrackSegmentModel.track_version_id == _CURRENT_VERSION.id)
+            .correlate(_CURRENT_VERSION)
+            .scalar_subquery()
+        )
+        rows = await self._session.execute(
+            _matching_tracks(
+                select(
+                    TrackModel.id,
+                    TrackModel.title,
+                    TrackModel.artist,
+                    TrackModel.duration_ms,
+                    TrackModel.license,
+                    TrackModel.is_excluded,
+                    TrackModel.created_at,
+                    TrackModel.updated_at,
+                    _CURRENT_VERSION.version_no.label("current_version_no"),
+                    version_count.label("version_count"),
+                    segment_count.label("segment_count"),
+                ),
+                query,
+            )
+            .order_by(*_TRACK_ORDERS[sort])
+            .limit(literal(limit, BigInteger))
+            .offset(literal(offset, BigInteger))
+        )
+        return InspectedTrackPage(
+            total_count=total_count or 0,
+            tracks=tuple(
+                InspectedTrackEntry(
+                    id=row.id,
+                    title=row.title,
+                    artist=row.artist,
+                    duration_ms=row.duration_ms,
+                    license=row.license,
+                    is_excluded=row.is_excluded,
+                    current_version_no=row.current_version_no,
+                    version_count=row.version_count,
+                    segment_count=row.segment_count,
+                    created_at=row.created_at,
+                    updated_at=row.updated_at,
+                )
+                for row in rows
+            ),
+        )
+
+    async def inspect_track(self, track_id: str) -> InspectedTrack | None:
+        """곡 하나의 정보와 버전의 목록을 문장 하나로 읽는다. 없으면 None이다.
+
+        버전은 version_no의 내림차순이고, 버전마다 그 버전의 구간 수를 상관 부분 질의로 센다. 곡
+        정보와 두 시각은 tracks의 값이다(ADR-060).
+        """
+        if not _storable_text(track_id):
+            return None
+        segment_count = (
+            select(func.count())
+            .select_from(TrackSegmentModel)
+            .where(TrackSegmentModel.track_version_id == TrackVersionModel.id)
+            .correlate(TrackVersionModel)
+            .scalar_subquery()
+        )
+        rows = (
+            await self._session.execute(
+                select(
+                    TrackModel.id,
+                    TrackModel.title,
+                    TrackModel.artist,
+                    TrackModel.duration_ms,
+                    TrackModel.license,
+                    TrackModel.attribution,
+                    TrackModel.storage_key,
+                    TrackModel.is_excluded,
+                    TrackModel.created_at,
+                    TrackModel.updated_at,
+                    TrackVersionModel.version_no,
+                    TrackVersionModel.is_current,
+                    TrackVersionModel.created_at.label("version_created_at"),
+                    segment_count.label("segment_count"),
+                )
+                .join(TrackVersionModel, TrackVersionModel.track_id == TrackModel.id)
+                .where(TrackModel.id == track_id)
+                .order_by(TrackVersionModel.version_no.desc())
+            )
+        ).all()
+        if not rows:
+            return None
+        first = rows[0]
+        return InspectedTrack(
+            id=first.id,
+            title=first.title,
+            artist=first.artist,
+            duration_ms=first.duration_ms,
+            license=first.license,
+            attribution=first.attribution,
+            storage_key=first.storage_key,
+            is_excluded=first.is_excluded,
+            created_at=first.created_at,
+            updated_at=first.updated_at,
+            versions=tuple(
+                InspectedTrackVersionEntry(
+                    version_no=row.version_no,
+                    is_current=row.is_current,
+                    created_at=row.version_created_at,
+                    segment_count=row.segment_count,
+                )
+                for row in rows
+            ),
+        )
+
+    async def inspect_track_version(
+        self, track_id: str, version_no: int
+    ) -> InspectedTrackVersion | None:
+        """버전 하나와 그 버전의 구간을 문장 셋으로 읽는다. 없으면 None이다.
+
+        1. 그 곡의 그 버전을 읽는다. 없으면 여기에서 None을 돌려준다.
+        2. 1이 읽은 버전의 id로, 그 버전의 구간에 벡터가 있는 모델과 그 구간의 수를 읽는다. 벡터가
+           없는 모델은 나오지 않는다. 모델은 이름의 순서다.
+        3. 1이 읽은 버전의 id로 구간과, 구간마다 벡터가 있는 모델의 이름을 읽는다. 구간은 start_ms의
+           오름차순이고 같으면 external_id의 순서다. 모델의 이름은 구간마다 이름의 순서로 모은다.
+           벡터가 없는 구간도 빠지지 않도록 벡터를 바깥 조인하고, 그때 생기는 NULL은 이름의
+           목록에서 뺀다.
+
+        2와 3은 벡터의 값을 읽지 않는다(ADR-063). 버전의 구간 수는 3의 행 수다. 구간이 없는 버전은
+        None이 아니라 segments와 embedding_models가 빈 튜플이다. 평가 라벨이 없으면 None이고,
+        valence와 arousal은 저장한 값의 가장 짧은 십진 표기다(_from_real).
+        """
+        if not _storable_text(track_id) or not _storable_integer(version_no):
+            return None
+        version = (
+            await self._session.execute(
+                select(
+                    TrackVersionModel.id,
+                    TrackVersionModel.track_id,
+                    TrackVersionModel.version_no,
+                    TrackVersionModel.is_current,
+                    TrackVersionModel.created_at,
+                ).where(
+                    TrackVersionModel.track_id == track_id,
+                    TrackVersionModel.version_no == version_no,
+                )
+            )
+        ).one_or_none()
+        if version is None:
+            return None
+        models = await self._session.execute(
+            select(
+                EmbeddingModelModel.name,
+                EmbeddingModelModel.dim,
+                func.count().label("segment_count"),
+            )
+            .select_from(SegmentEmbeddingModel)
+            .join(TrackSegmentModel, TrackSegmentModel.id == SegmentEmbeddingModel.segment_id)
+            .join(
+                EmbeddingModelModel,
+                EmbeddingModelModel.id == SegmentEmbeddingModel.embedding_model_id,
+            )
+            .where(TrackSegmentModel.track_version_id == version.id)
+            .group_by(EmbeddingModelModel.id)
+            .order_by(_MODEL_NAME_ORDER)
+        )
+        model_names = func.array_remove(
+            func.array_agg(aggregate_order_by(EmbeddingModelModel.name, _MODEL_NAME_ORDER)),
+            null(),
+            type_=ARRAY(Text),
+        )
+        rows = await self._session.execute(
+            select(
+                TrackSegmentModel.external_id,
+                TrackSegmentModel.start_ms,
+                TrackSegmentModel.end_ms,
+                TrackSegmentModel.valence,
+                TrackSegmentModel.arousal,
+                TrackSegmentModel.tags,
+                TrackSegmentModel.gems,
+                model_names.label("model_names"),
+            )
+            .select_from(TrackSegmentModel)
+            .outerjoin(
+                SegmentEmbeddingModel, SegmentEmbeddingModel.segment_id == TrackSegmentModel.id
+            )
+            .outerjoin(
+                EmbeddingModelModel,
+                EmbeddingModelModel.id == SegmentEmbeddingModel.embedding_model_id,
+            )
+            .where(TrackSegmentModel.track_version_id == version.id)
+            .group_by(TrackSegmentModel.id)
+            .order_by(TrackSegmentModel.start_ms, _SEGMENT_ID_ORDER)
+        )
+        segments = tuple(
+            InspectedSegment(
+                external_id=row.external_id,
+                start_ms=row.start_ms,
+                end_ms=row.end_ms,
+                valence=_from_real(row.valence),
+                arousal=_from_real(row.arousal),
+                tags=None if row.tags is None else tuple(row.tags),
+                gems=None if row.gems is None else tuple(row.gems),
+                embedding_models=tuple(row.model_names),
+            )
+            for row in rows
+        )
+        return InspectedTrackVersion(
+            track_id=version.track_id,
+            version_no=version.version_no,
+            is_current=version.is_current,
+            created_at=version.created_at,
+            segment_count=len(segments),
+            embedding_models=tuple(
+                InspectedSegmentModel(name=row.name, dim=row.dim, segment_count=row.segment_count)
+                for row in models
+            ),
+            segments=segments,
+        )
 
     async def _upsert_and_lock_tracks(self, ordered: Sequence[TrackToStore]) -> None:
         """tracks에 행을 넣거나, 이미 있으면 곡 정보와 updated_at을 새 값으로 덮어쓴다.
@@ -302,9 +605,40 @@ def _text_array(values: Sequence[str]) -> BindParameter[Sequence[str]]:
     return bindparam(None, value=list(values), type_=ARRAY(Text))
 
 
+def _matching_tracks[*Ts](statement: Select[*Ts], query: str | None) -> Select[*Ts]:
+    """statement에 곡마다 현재 버전을 잇고, 찾을 말에 맞는 곡만 남긴다. 목록의 두 문장이 함께 쓴다.
+
+    두 문장이 같은 조건을 써야 전체의 수와 쪽의 곡이 어긋나지 않는다. 찾을 말은 곡 ID의 앞부분,
+    제목, 아티스트에 견주며 대소문자를 가리지 않는다(ILIKE). SQLAlchemy의 autoescape가 찾을 말의
+    와일드카드(%, _)와 이스케이프 문자 '/' 앞에 '/'를 붙이고 문장에 ESCAPE '/'를 달므로, 세 글자는
+    글자 그대로 찾는다. 이스케이프 문자가 '/'이므로 \\도 글자 그대로이며 오류가 되지 않는다. 찾을
+    말은 매개변수로 보낸다(docs/API.md 4.12절).
+    """
+    statement = statement.join(_CURRENT_VERSION, _CURRENT_VERSION_OF_TRACK)
+    if query is None:
+        return statement
+    return statement.where(
+        or_(
+            TrackModel.id.istartswith(query, autoescape=True),
+            TrackModel.title.icontains(query, autoescape=True),
+            TrackModel.artist.icontains(query, autoescape=True),
+        )
+    )
+
+
 def _storable_text(value: str) -> bool:
     """데이터베이스의 text에 담을 수 있는 문자열인지. 담을 수 없으면 그 값의 행도 있을 수 없다."""
     return _UNSTORABLE_CHARACTER.search(value) is None
+
+
+def _storable_integer(value: int) -> bool:
+    """데이터베이스의 integer(32비트)에 담을 수 있는 번호인지. 담을 수 없으면 그 행도 없다."""
+    return _INTEGER_MIN <= value <= _INTEGER_MAX
+
+
+def _storable_bigint(value: int) -> bool:
+    """데이터베이스의 bigint(64비트)에 담을 수 있는 수인지. LIMIT과 OFFSET에 보낼 수 있는지다."""
+    return _BIGINT_MIN <= value <= _BIGINT_MAX
 
 
 def _as_real(value: float | None) -> float | None:
@@ -318,6 +652,31 @@ def _as_real(value: float | None) -> float | None:
         return None
     (rounded,) = struct.unpack("f", struct.pack("f", value))
     return rounded
+
+
+def _from_real(value: float | None) -> float | None:
+    """REAL(32비트 실수) 컬럼에서 읽은 값을, 같은 32비트 실수가 되는 가장 짧은 십진 표기의 값으로.
+
+    _as_real의 짝이다. asyncpg는 REAL을 64비트 실수로 넓혀 돌려주므로, 묶음에 -0.6으로 적은 값이
+    -0.6000000238418579가 된다. 유효 숫자를 한 자리씩 늘려 같은 32비트 실수로 돌아오는 첫 표기를
+    고르므로, 32비트 실수가 담는 자릿수 안에서 적은 값은 적은 그대로 나온다(docs/API.md 4.12절,
+    ADR-053). 장면의 평가 라벨(app/books/repository.py)과 같은 규칙이다.
+
+    자릿수마다 읽은 값을 사이에 둔 두 표기(내림과 올림)를 가까운 것부터 시험한다. 2의 거듭제곱에서는
+    아래쪽 반올림 구간이 위쪽의 절반이라, 가장 가까운 표기만 시험하면 반대쪽의 더 짧은 표기를
+    놓친다(2^-96). 0은 부호와 함께, None과 유한하지 않은 값은 그대로 돌려준다.
+    """
+    if value is None or value == 0 or not math.isfinite(value):
+        return value
+    stored = struct.pack("f", value)
+    exact = Decimal(value)
+    for digits in range(1, _REAL_ROUND_TRIP_DIGITS + 1):
+        unit = Decimal(1).scaleb(exact.adjusted() - digits + 1)
+        for rounding in (ROUND_HALF_EVEN, ROUND_FLOOR, ROUND_CEILING):
+            candidate = float(exact.quantize(unit, rounding))
+            if struct.pack("f", candidate) == stored:
+                return candidate
+    return float(f"{value:.{_REAL_ROUND_TRIP_DIGITS}g}")
 
 
 def get_music_repository(session: DbSession) -> MusicRepository:
