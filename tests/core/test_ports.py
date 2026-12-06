@@ -15,7 +15,7 @@ import inspect
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast, get_type_hints
+from typing import Any, Literal, cast, get_args, get_origin, get_type_hints
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +39,13 @@ from app.core.ports import (
     InspectedChapterOutline,
     InspectedEmbeddingModel,
     InspectedScene,
+    InspectedSegment,
+    InspectedSegmentModel,
+    InspectedTrack,
+    InspectedTrackEntry,
+    InspectedTrackPage,
+    InspectedTrackVersion,
+    InspectedTrackVersionEntry,
     InspectedVersion,
     InspectedVersionEntry,
     LoadedTrack,
@@ -50,11 +57,13 @@ from app.core.ports import (
     SavedTrackVersion,
     SegmentToStore,
     SignedUrl,
+    TrackInspector,
+    TrackSort,
     TrackToStore,
 )
 from app.music.repository import MusicRepository, get_music_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
-from tests.support.music import FakeMusicStore, FakeObjectStorage
+from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -106,6 +115,7 @@ def test_ports_module_declares_store_ports() -> None:
         "BookInspector",
         "MusicStore",
         "ObjectStorage",
+        "TrackInspector",
     } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
@@ -474,16 +484,18 @@ def test_book_inspector_records_are_frozen_and_carry_the_declared_fields(
         setattr(record, next(iter(field_types)), "changed")
 
 
-def test_book_inspector_records_cover_every_inspected_record_in_ports() -> None:
-    # 위 표에 빠진 Inspected 레코드가 있으면, 그 레코드에 벡터의 값을 담는 필드를 더해도 초록이
-    # 된다.
+def test_inspector_records_cover_every_inspected_record_in_ports() -> None:
+    # 책(위 표)과 곡(아래 _TRACK_INSPECTOR_RECORDS)의 표에 빠진 Inspected 레코드가 있으면, 그
+    # 레코드에 벡터의 값이나 데이터베이스의 UUID를 담는 필드를 더해도 초록이 된다.
     declared = {
         node.name
         for node in ast.walk(ast.parse(PORTS_PATH.read_text(encoding="utf-8")))
         if isinstance(node, ast.ClassDef) and node.name.startswith("Inspected")
     }
+    tabled = [type(record).__name__ for record, _ in _INSPECTOR_RECORDS + _TRACK_INSPECTOR_RECORDS]
 
-    assert declared == {type(record).__name__ for record, _ in _INSPECTOR_RECORDS}
+    assert declared == set(tabled)
+    assert len(tabled) == len(set(tabled))
 
 
 def test_books_repository_satisfies_book_inspector_port() -> None:
@@ -692,4 +704,190 @@ def test_fake_object_storage_satisfies_object_storage_port() -> None:
     assert not any(
         inspect.iscoroutinefunction(getattr(FakeObjectStorage, name))
         for name in public_methods(ObjectStorage)
+    )
+
+
+# --- TrackInspector (ADR-063, ADR-066) ------------------------------------------------
+
+
+def test_track_inspector_has_the_three_inspector_methods() -> None:
+    """관리자용 곡 읽기 포트는 곡의 목록, 곡과 버전 목록, 버전 하나 셋을 가진다(E5 T5.5.1).
+
+    세 메서드는 모두 코루틴 함수다. 목록은 받을 수, 건너뛸 수, 순서, 찾을 말을 이름으로 받고, 버전은
+    번호로 고른다.
+    """
+    assert public_methods(TrackInspector) == {
+        "inspect_tracks": ["self", "limit", "offset", "sort", "query"],
+        "inspect_track": ["self", "track_id"],
+        "inspect_track_version": ["self", "track_id", "version_no"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(TrackInspector, name))
+        for name in public_methods(TrackInspector)
+    )
+    list_parameters = inspect.signature(TrackInspector.inspect_tracks).parameters
+    assert all(
+        list_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("limit", "offset", "sort", "query")
+    )
+
+
+def test_track_inspector_method_names_differ_from_music_store() -> None:
+    # 음악 폴더의 저장소 하나가 두 포트를 함께 만족하므로 이름이 겹치면 안 된다(ADR-066).
+    assert set(public_methods(TrackInspector)).isdisjoint(public_methods(MusicStore))
+
+
+def test_track_sort_takes_only_id_and_recent() -> None:
+    # 목록의 순서는 곡 ID의 순서와 마지막으로 적재한 순서 둘뿐이다(API.md 4.12절).
+    assert get_origin(TrackSort) is Literal
+    assert get_args(TrackSort) == ("id", "recent")
+    hints = get_type_hints(TrackInspector.inspect_tracks)
+    assert hints["sort"] == TrackSort
+    assert hints["query"] == str | None
+    assert (hints["limit"], hints["offset"]) == (int, int)
+
+
+# 관리자용 곡 조회의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다. 벡터의 값을
+# 담는 필드(Sequence[float] 등)와 데이터베이스의 구간 UUID를 담는 필드가 없다(ADR-063). 없는 평가
+# 라벨은 None이 될 수 있다(ADR-041).
+_TRACK_INSPECTOR_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        InspectedTrackEntry(
+            id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC BY 4.0",
+            is_excluded=False,
+            current_version_no=1,
+            version_count=1,
+            segment_count=0,
+            created_at=_AT,
+            updated_at=_AT,
+        ),
+        {
+            "id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "is_excluded": bool,
+            "current_version_no": int,
+            "version_count": int,
+            "segment_count": int,
+            "created_at": datetime,
+            "updated_at": datetime,
+        },
+    ),
+    (
+        InspectedTrackPage(total_count=0, tracks=()),
+        {"total_count": int, "tracks": tuple[InspectedTrackEntry, ...]},
+    ),
+    (
+        InspectedTrackVersionEntry(version_no=1, is_current=True, created_at=_AT, segment_count=0),
+        {"version_no": int, "is_current": bool, "created_at": datetime, "segment_count": int},
+    ),
+    (
+        InspectedTrack(
+            id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC BY 4.0",
+            attribution="a",
+            storage_key="audio/track_a.mp3",
+            is_excluded=False,
+            created_at=_AT,
+            updated_at=_AT,
+            versions=(),
+        ),
+        {
+            "id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "attribution": str,
+            "storage_key": str,
+            "is_excluded": bool,
+            "created_at": datetime,
+            "updated_at": datetime,
+            "versions": tuple[InspectedTrackVersionEntry, ...],
+        },
+    ),
+    (
+        InspectedSegmentModel(name="muq-mulan", dim=512, segment_count=0),
+        {"name": str, "dim": int, "segment_count": int},
+    ),
+    (
+        InspectedSegment(
+            external_id="a1",
+            start_ms=0,
+            end_ms=1,
+            valence=None,
+            arousal=None,
+            tags=None,
+            gems=None,
+            embedding_models=(),
+        ),
+        {
+            "external_id": str,
+            "start_ms": int,
+            "end_ms": int,
+            "valence": float | None,
+            "arousal": float | None,
+            "tags": tuple[str, ...] | None,
+            "gems": tuple[str, ...] | None,
+            "embedding_models": tuple[str, ...],
+        },
+    ),
+    (
+        InspectedTrackVersion(
+            track_id="track_a",
+            version_no=1,
+            is_current=True,
+            created_at=_AT,
+            segment_count=0,
+            embedding_models=(),
+            segments=(),
+        ),
+        {
+            "track_id": str,
+            "version_no": int,
+            "is_current": bool,
+            "created_at": datetime,
+            "segment_count": int,
+            "embedding_models": tuple[InspectedSegmentModel, ...],
+            "segments": tuple[InspectedSegment, ...],
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _TRACK_INSPECTOR_RECORDS,
+    ids=[type(record).__name__ for record, _ in _TRACK_INSPECTOR_RECORDS],
+)
+def test_track_inspector_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, next(iter(field_types)), "changed")
+
+
+def test_fake_track_inspector_satisfies_track_inspector_port() -> None:
+    """FakeTrackInspector(tests/support/music.py)는 TrackInspector를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    inspector: TrackInspector = FakeTrackInspector()
+
+    assert isinstance(inspector, FakeTrackInspector)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeTrackInspector, name))
+        for name in public_methods(TrackInspector)
     )

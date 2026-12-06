@@ -8,6 +8,10 @@ MusicStore, ObjectStorage)과 다르게 답하거나 기록을 빠뜨리면, 그
 음악 저장소(app/music/repository.py)와 이후 step의 테스트는 normal_tracks, old_tracks,
 sized_tracks가 만든 곡을 testcase.md 머리에 적힌 "정상 묶음"과 "옛 묶음"으로 믿고 쓴다. 값이 머리와
 다르면 그 테스트들의 합격 기준이 다른 묶음을 두고 판정하게 된다.
+
+관리자용 곡 조회의 service와 경로의 테스트는 FakeTrackInspector가 남긴 기록으로 "저장소에 받은 값을
+그대로 넘겼다", "저장소를 부르지 않았다"를 판정하고, inspected_tracks와 inspected_track_versions를
+옛 묶음과 정상 묶음을 차례로 올린 상태로 믿고 쓴다.
 """
 
 import asyncio
@@ -24,6 +28,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.ports import (
     EmbeddingModelInfo,
+    InspectedSegment,
+    InspectedSegmentModel,
+    InspectedTrack,
+    InspectedTrackEntry,
+    InspectedTrackPage,
+    InspectedTrackVersion,
+    InspectedTrackVersionEntry,
     LoadedTrack,
     ObjectStorageError,
     SavedTrackVersion,
@@ -32,8 +43,13 @@ from app.core.ports import (
     TrackToStore,
 )
 from tests.support.music import (
+    INSPECTED_FIRST_LOADED_AT,
+    INSPECTED_LAST_LOADED_AT,
     FakeMusicStore,
     FakeObjectStorage,
+    FakeTrackInspector,
+    inspected_track_versions,
+    inspected_tracks,
     normal_tracks,
     old_tracks,
     save_tracks_and_commit,
@@ -497,3 +513,322 @@ async def test_save_tracks_and_commit_stores_each_call_in_its_own_committed_tran
     ]
     # 따로 부른 저장은 트랜잭션이 따로이므로 created_at이 다르다.
     assert created[0].created_at < created[1].created_at == created[2].created_at
+
+
+# --- FakeTrackInspector -------------------------------------------------------------------
+
+
+def inspected(
+    track_id: str, versions: tuple[tuple[int, bool, int], ...], *, title: str = "제목"
+) -> InspectedTrack:
+    """곡 ID와 버전의 (번호, 최신인가, 구간 수) 말고는 같은 곡."""
+    return InspectedTrack(
+        id=track_id,
+        title=title,
+        artist="견본 아티스트",
+        duration_ms=180000,
+        license="CC BY 4.0",
+        attribution="견본 아티스트, CC BY 4.0",
+        storage_key=f"audio/{track_id}.mp3",
+        is_excluded=track_id == "excluded",
+        created_at=_AT,
+        updated_at=_AT + timedelta(days=1),
+        versions=tuple(
+            InspectedTrackVersionEntry(
+                version_no=no, is_current=current, created_at=_AT, segment_count=count
+            )
+            for no, current, count in versions
+        ),
+    )
+
+
+def version(track_id: str, version_no: int) -> InspectedTrackVersion:
+    """구간이 없는 버전."""
+    return InspectedTrackVersion(
+        track_id=track_id,
+        version_no=version_no,
+        is_current=True,
+        created_at=_AT,
+        segment_count=0,
+        embedding_models=(),
+        segments=(),
+    )
+
+
+async def test_fake_track_inspector_without_values_answers_empty_and_records_calls() -> None:
+    inspector = FakeTrackInspector()
+
+    page = await inspector.inspect_tracks(limit=50, offset=0, sort="id", query=None)
+    track = await inspector.inspect_track("track_a")
+    found = await inspector.inspect_track_version("track_a", 1)
+
+    assert page == InspectedTrackPage(total_count=0, tracks=())
+    assert track is None
+    assert found is None
+    assert inspector.calls == [
+        ("inspect_tracks", 50, 0, "id", None),
+        ("inspect_track", "track_a"),
+        ("inspect_track_version", "track_a", 1),
+    ]
+
+
+async def test_fake_track_inspector_lists_the_tracks_in_the_given_order_without_paging() -> None:
+    # 가짜는 정렬하거나 찾거나 자르지 않는다. 받은 인자는 기록만 한다.
+    zeta = inspected("zeta", ((3, True, 4), (2, False, 9), (1, False, 1)), title="Zeta")
+    alpha = inspected("alpha", ((1, True, 0),), title="Alpha")
+    excluded = inspected("excluded", ((2, False, 5), (1, True, 2)))
+    inspector = FakeTrackInspector([zeta, alpha, excluded])
+
+    page = await inspector.inspect_tracks(limit=1, offset=5, sort="recent", query="zzz")
+
+    assert page == InspectedTrackPage(
+        total_count=3,
+        tracks=(
+            InspectedTrackEntry(
+                id="zeta",
+                title="Zeta",
+                artist="견본 아티스트",
+                duration_ms=180000,
+                license="CC BY 4.0",
+                is_excluded=False,
+                current_version_no=3,
+                version_count=3,
+                segment_count=4,
+                created_at=_AT,
+                updated_at=_AT + timedelta(days=1),
+            ),
+            InspectedTrackEntry(
+                id="alpha",
+                title="Alpha",
+                artist="견본 아티스트",
+                duration_ms=180000,
+                license="CC BY 4.0",
+                is_excluded=False,
+                current_version_no=1,
+                version_count=1,
+                segment_count=0,
+                created_at=_AT,
+                updated_at=_AT + timedelta(days=1),
+            ),
+            # 최신 버전이 번호가 가장 큰 버전이 아니어도, 최신 버전의 번호와 구간 수를 담는다.
+            InspectedTrackEntry(
+                id="excluded",
+                title="제목",
+                artist="견본 아티스트",
+                duration_ms=180000,
+                license="CC BY 4.0",
+                is_excluded=True,
+                current_version_no=1,
+                version_count=2,
+                segment_count=2,
+                created_at=_AT,
+                updated_at=_AT + timedelta(days=1),
+            ),
+        ),
+    )
+    assert inspector.calls == [("inspect_tracks", 1, 5, "recent", "zzz")]
+
+
+async def test_fake_track_inspector_returns_the_given_page_whatever_the_arguments() -> None:
+    page = InspectedTrackPage(total_count=1250, tracks=())
+    track_a = inspected("track_a", ((1, True, 1),))
+    inspector = FakeTrackInspector([track_a], page=page)
+
+    first = await inspector.inspect_tracks(limit=50, offset=0, sort="id", query=None)
+    second = await inspector.inspect_tracks(limit=2, offset=1000, sort="recent", query="q")
+
+    assert first is page
+    assert second is page
+    # page가 있어도 곡 하나는 tracks에서 답한다.
+    assert await inspector.inspect_track("track_a") is track_a
+    assert inspector.calls == [
+        ("inspect_tracks", 50, 0, "id", None),
+        ("inspect_tracks", 2, 1000, "recent", "q"),
+        ("inspect_track", "track_a"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "versions",
+    [(), ((2, True, 1), (1, True, 1)), ((2, False, 1), (1, False, 1))],
+    ids=["no-version", "two-current", "no-current"],
+)
+async def test_fake_track_inspector_refuses_to_list_a_track_without_one_current_version(
+    versions: tuple[tuple[int, bool, int], ...],
+) -> None:
+    inspector = FakeTrackInspector([inspected("broken", versions)])
+
+    with pytest.raises(ValueError, match="broken"):
+        await inspector.inspect_tracks(limit=50, offset=0, sort="id", query=None)
+
+
+async def test_fake_track_inspector_returns_the_given_track_object_or_none() -> None:
+    track_a = inspected("track_a", ((1, True, 1),))
+    track_b = inspected("track_b", ((1, True, 1),))
+    inspector = FakeTrackInspector([track_a, track_b])
+
+    assert await inspector.inspect_track("track_b") is track_b
+    assert await inspector.inspect_track("track_a") is track_a
+    assert await inspector.inspect_track("Track_A") is None
+    assert await inspector.inspect_track("\x00") is None
+    assert inspector.calls == [
+        ("inspect_track", "track_b"),
+        ("inspect_track", "track_a"),
+        ("inspect_track", "Track_A"),
+        ("inspect_track", "\x00"),
+    ]
+
+
+async def test_fake_track_inspector_returns_the_version_matching_both_id_and_number() -> None:
+    # 곡과 버전은 따로 넘겨받는다. tracks가 없어도 versions로 답한다.
+    a1, a2, b1 = version("track_a", 1), version("track_a", 2), version("track_b", 1)
+    inspector = FakeTrackInspector(versions=[a2, a1, b1])
+
+    assert await inspector.inspect_track_version("track_a", 1) is a1
+    assert await inspector.inspect_track_version("track_a", 2) is a2
+    assert await inspector.inspect_track_version("track_b", 1) is b1
+    assert await inspector.inspect_track_version("track_b", 2) is None
+    assert await inspector.inspect_track_version("track_c", 1) is None
+    assert await inspector.inspect_track("track_a") is None
+    assert inspector.calls == [
+        ("inspect_track_version", "track_a", 1),
+        ("inspect_track_version", "track_a", 2),
+        ("inspect_track_version", "track_b", 1),
+        ("inspect_track_version", "track_b", 2),
+        ("inspect_track_version", "track_c", 1),
+        ("inspect_track", "track_a"),
+    ]
+
+
+async def test_fake_track_inspector_follows_tracks_replaced_during_a_test() -> None:
+    first = inspected("track_a", ((1, True, 1),), title="처음")
+    inspector = FakeTrackInspector([first])
+    renamed = inspected("track_a", ((1, True, 1),), title="바뀐 제목")
+
+    inspector.tracks = (renamed,)
+
+    assert await inspector.inspect_track("track_a") is renamed
+
+
+# --- inspected_tracks, inspected_track_versions -----------------------------------------
+
+
+def test_inspected_tracks_are_the_three_tracks_after_the_old_and_the_normal_bundle() -> None:
+    track_a, track_b, track_c = inspected_tracks()
+    stored = {track.id: track for track in normal_tracks()}
+
+    # 곡 정보는 정상 묶음(마지막으로 적재한 묶음)의 값이다.
+    for track in (track_a, track_b, track_c):
+        source = stored[track.id]
+        assert (
+            track.title,
+            track.artist,
+            track.duration_ms,
+            track.license,
+            track.attribution,
+            track.storage_key,
+            track.is_excluded,
+        ) == (
+            source.title,
+            source.artist,
+            source.duration_ms,
+            source.license,
+            source.attribution,
+            source.storage_key,
+            False,
+        )
+    # track_a는 옛 묶음 때 처음 적재했고, 정상 묶음 때 다시 적재했다.
+    assert (track_a.created_at, track_a.updated_at) == (
+        INSPECTED_FIRST_LOADED_AT,
+        INSPECTED_LAST_LOADED_AT,
+    )
+    assert track_a.versions == (
+        InspectedTrackVersionEntry(
+            version_no=2, is_current=True, created_at=INSPECTED_LAST_LOADED_AT, segment_count=2
+        ),
+        InspectedTrackVersionEntry(
+            version_no=1, is_current=False, created_at=INSPECTED_FIRST_LOADED_AT, segment_count=3
+        ),
+    )
+    for track, count in ((track_b, 1), (track_c, 0)):
+        assert (track.created_at, track.updated_at) == (
+            INSPECTED_LAST_LOADED_AT,
+            INSPECTED_LAST_LOADED_AT,
+        )
+        assert track.versions == (
+            InspectedTrackVersionEntry(
+                version_no=1,
+                is_current=True,
+                created_at=INSPECTED_LAST_LOADED_AT,
+                segment_count=count,
+            ),
+        )
+    assert INSPECTED_FIRST_LOADED_AT < INSPECTED_LAST_LOADED_AT
+    assert INSPECTED_FIRST_LOADED_AT.utcoffset() == timedelta(0)
+
+
+def segments_of(track: TrackToStore) -> list[InspectedSegment]:
+    """저장한 곡의 구간을 조회의 구간으로 바꾼 것. 벡터의 값 대신 모델 이름만 담는다."""
+    return [
+        InspectedSegment(
+            external_id=segment.external_id,
+            start_ms=segment.start_ms,
+            end_ms=segment.end_ms,
+            valence=segment.valence,
+            arousal=segment.arousal,
+            tags=segment.tags,
+            gems=segment.gems,
+            embedding_models=tuple(sorted(segment.embeddings)),
+        )
+        for segment in track.segments
+    ]
+
+
+def test_inspected_track_versions_hold_the_segments_of_each_stored_version() -> None:
+    a2, a1, b1, c1 = inspected_track_versions()
+    new_a, new_b, new_c = normal_tracks()
+    (old_a,) = old_tracks()
+
+    expected = [
+        (a2, "track_a", 2, True, INSPECTED_LAST_LOADED_AT, new_a),
+        (a1, "track_a", 1, False, INSPECTED_FIRST_LOADED_AT, old_a),
+        (b1, "track_b", 1, True, INSPECTED_LAST_LOADED_AT, new_b),
+        (c1, "track_c", 1, True, INSPECTED_LAST_LOADED_AT, new_c),
+    ]
+    for found, track_id, version_no, is_current, created_at, source in expected:
+        assert (found.track_id, found.version_no, found.is_current, found.created_at) == (
+            track_id,
+            version_no,
+            is_current,
+            created_at,
+        )
+        assert list(found.segments) == segments_of(source)
+        assert found.segment_count == len(source.segments)
+        expected_models = (
+            (InspectedSegmentModel(name="muq-mulan", dim=512, segment_count=len(source.segments)),)
+            if source.segments
+            else ()
+        )
+        assert found.embedding_models == expected_models
+    # a2의 평가 라벨은 정상 묶음의 값이고, 나머지 구간은 라벨이 없다.
+    assert (a2.segments[1].valence, a2.segments[1].tags) == (0.25, ("calm", "soft"))
+    assert (a2.segments[0].valence, a2.segments[0].tags) == (None, None)
+
+
+def test_inspected_tracks_and_versions_agree_with_each_other() -> None:
+    versions = {(v.track_id, v.version_no): v for v in inspected_track_versions()}
+
+    for track in inspected_tracks():
+        for entry in track.versions:
+            found = versions.pop((track.id, entry.version_no))
+            assert (entry.is_current, entry.created_at, entry.segment_count) == (
+                found.is_current,
+                found.created_at,
+                found.segment_count,
+            )
+    assert versions == {}
+
+
+def test_inspected_helpers_return_equal_values_on_every_call() -> None:
+    assert inspected_tracks() == inspected_tracks()
+    assert inspected_track_versions() == inspected_track_versions()
