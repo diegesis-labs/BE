@@ -4,9 +4,14 @@
 기록으로 "음원을 확인했다", "저장을 부탁했다", "저장소에 요청하지 않았다"를 판정하고, 가짜가 돌려준
 값으로 "저장소가 돌려준 순서와 값을 그대로 썼다"를 판정한다. 가짜가 포트의 약속(app/core/ports.py의
 MusicStore, ObjectStorage)과 다르게 답하거나 기록을 빠뜨리면, 그 테스트들이 틀린 구현을 통과시킨다.
+
+음악 저장소(app/music/repository.py)와 이후 step의 테스트는 normal_tracks, old_tracks,
+sized_tracks가 만든 곡을 testcase.md 머리에 적힌 "정상 묶음"과 "옛 묶음"으로 믿고 쓴다. 값이 머리와
+다르면 그 테스트들의 합격 기준이 다른 묶음을 두고 판정하게 된다.
 """
 
 import asyncio
+import math
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -14,6 +19,8 @@ from typing import cast
 from urllib.parse import urlsplit
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.ports import (
     EmbeddingModelInfo,
@@ -24,7 +31,14 @@ from app.core.ports import (
     SignedUrl,
     TrackToStore,
 )
-from tests.support.music import FakeMusicStore, FakeObjectStorage
+from tests.support.music import (
+    FakeMusicStore,
+    FakeObjectStorage,
+    normal_tracks,
+    old_tracks,
+    save_tracks_and_commit,
+    sized_tracks,
+)
 
 FAKE_HOST = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
 _AT = datetime(2026, 12, 6, 7, 0, 0, tzinfo=UTC)
@@ -283,3 +297,203 @@ async def test_fake_object_storage_records_the_thread_of_each_call() -> None:
 
     assert worker != threading.get_ident()
     assert storage.threads == [threading.get_ident(), worker]
+
+
+# --- normal_tracks, old_tracks, sized_tracks ---------------------------------------------
+
+
+def assert_well_formed(track: TrackToStore, models: dict[str, int]) -> None:
+    """저장할 수 있는 곡이다. 음원 키는 audio/<곡 ID>.mp3이고, 구간의 ID는 곡 안에서 겹치지 않으며,
+    구간은 곡 안에 있고 길이가 0보다 크며, 구간마다 models의 모델이 하나씩 그 차원의 벡터를 가진다.
+    """
+    assert track.storage_key == f"audio/{track.id}.mp3"
+    assert track.duration_ms > 0
+    assert len({segment.external_id for segment in track.segments}) == len(track.segments)
+    for segment in track.segments:
+        assert 0 <= segment.start_ms < segment.end_ms <= track.duration_ms
+        assert {name: len(values) for name, values in segment.embeddings.items()} == models
+
+
+def segment_ranges(track: TrackToStore) -> list[tuple[str, int, int]]:
+    return [(segment.external_id, segment.start_ms, segment.end_ms) for segment in track.segments]
+
+
+def test_normal_tracks_are_the_three_tracks_of_the_testcase_header() -> None:
+    track_a, track_b, track_c = normal_tracks()
+
+    assert [
+        (
+            track.id,
+            track.title,
+            track.artist,
+            track.duration_ms,
+            track.license,
+            track.attribution,
+            track.storage_key,
+        )
+        for track in (track_a, track_b, track_c)
+    ] == [
+        (
+            "track_a",
+            "Quiet Streets",
+            "Example Artist",
+            180000,
+            "CC BY 4.0",
+            "Quiet Streets by Example Artist, CC BY 4.0",
+            "audio/track_a.mp3",
+        ),
+        (
+            "track_b",
+            "Moonlight Sonata",
+            "Example Pianist",
+            240000,
+            "Public Domain",
+            "Moonlight Sonata, performed by Example Pianist",
+            "audio/track_b.mp3",
+        ),
+        (
+            "track_c",
+            "Empty Room",
+            "Example Artist",
+            60000,
+            "CC0 1.0",
+            "Empty Room by Example Artist",
+            "audio/track_c.mp3",
+        ),
+    ]
+    for track in (track_a, track_b, track_c):
+        assert_well_formed(track, {"muq-mulan": 512})
+    assert segment_ranges(track_a) == [("a1", 0, 40000), ("a2", 40000, 95000)]
+    assert segment_ranges(track_b) == [("b1", 10000, 70000)]
+    # track_c에는 구간이 없다. 구간이 없는 곡의 버전을 보는 케이스가 이 곡을 쓴다.
+    assert track_c.segments == ()
+
+
+def test_normal_tracks_carry_the_labels_of_a2_only_and_a_different_vector_per_segment() -> None:
+    track_a, track_b, _ = normal_tracks()
+    a1, a2 = track_a.segments
+    [b1] = track_b.segments
+
+    assert (a2.valence, a2.arousal, a2.tags, a2.gems) == (
+        0.25,
+        -0.5,
+        ("calm", "soft"),
+        ("peacefulness",),
+    )
+    for segment in (a1, b1):
+        assert (segment.valence, segment.arousal, segment.tags, segment.gems) == (None,) * 4
+    vectors = [tuple(segment.embeddings["muq-mulan"]) for segment in (a1, a2, b1)]
+    assert len(set(vectors)) == 3
+    # 길이가 1인 벡터다. 저장소는 정규화하지 않는다(ADR-045).
+    assert all(abs(math.fsum(value * value for value in vector) - 1) < 1e-5 for vector in vectors)
+
+
+def test_old_tracks_hold_the_draft_of_track_a_with_three_segments() -> None:
+    [old] = old_tracks()
+    normal_a = normal_tracks()[0]
+
+    assert_well_formed(old, {"muq-mulan": 512})
+    assert (old.id, old.title, old.duration_ms) == ("track_a", "Quiet Streets (draft)", 170000)
+    # 제목과 길이 말고는 정상 묶음의 track_a와 같다.
+    assert (old.artist, old.license, old.attribution, old.storage_key) == (
+        normal_a.artist,
+        normal_a.license,
+        normal_a.attribution,
+        normal_a.storage_key,
+    )
+    assert segment_ranges(old) == [
+        ("old1", 0, 30000),
+        ("old2", 30000, 60000),
+        ("old3", 100000, 170000),
+    ]
+    for segment in old.segments:
+        assert (segment.valence, segment.arousal, segment.tags, segment.gems) == (None,) * 4
+    old_vectors = {tuple(segment.embeddings["muq-mulan"]) for segment in old.segments}
+    normal_vectors = {tuple(segment.embeddings["muq-mulan"]) for segment in normal_a.segments}
+    assert len(old_vectors) == 3
+    assert old_vectors.isdisjoint(normal_vectors)
+
+
+def test_track_helpers_return_new_objects_on_every_call() -> None:
+    # 한 테스트가 받은 곡의 벡터를 고쳐도 다음에 받는 곡은 그대로여야 한다.
+    for make in (normal_tracks, old_tracks):
+        first, second = make(), make()
+        assert first == second
+        first_vectors = first[0].segments[0].embeddings
+        second_vectors = second[0].segments[0].embeddings
+        assert first_vectors is not second_vectors
+        assert first_vectors["muq-mulan"] is not second_vectors["muq-mulan"]
+
+
+@pytest.mark.parametrize(
+    ("track_count", "segment_count", "per_track"),
+    [
+        (5, 0, [0, 0, 0, 0, 0]),
+        (3, 3, [1, 1, 1]),
+        (3, 7, [3, 2, 2]),
+        (200, 2000, [10] * 200),
+    ],
+)
+def test_sized_tracks_have_the_given_numbers_of_tracks_and_segments(
+    track_count: int, segment_count: int, per_track: list[int]
+) -> None:
+    tracks = sized_tracks(
+        track_count=track_count, segment_count=segment_count, model=("extra-model", 4)
+    )
+
+    # 곡 ID는 t1부터 차례로 붙는다(TC-5.1.13). 음원 키는 곡 ID를 따른다.
+    assert [track.id for track in tracks] == [f"t{n}" for n in range(1, track_count + 1)]
+    assert [len(track.segments) for track in tracks] == per_track
+    for track in tracks:
+        assert_well_formed(track, {"extra-model": 4})
+    assert len({track.storage_key for track in tracks}) == track_count
+    vectors = {
+        tuple(segment.embeddings["extra-model"]) for track in tracks for segment in track.segments
+    }
+    assert len(vectors) == segment_count
+
+
+def test_sized_tracks_use_the_given_model_for_every_vector() -> None:
+    tracks = sized_tracks(track_count=2, segment_count=4, model=("muq-mulan", 512))
+
+    assert [
+        {name: len(values) for name, values in segment.embeddings.items()}
+        for track in tracks
+        for segment in track.segments
+    ] == [{"muq-mulan": 512}] * 4
+
+
+@pytest.mark.integration
+async def test_save_tracks_and_commit_stores_each_call_in_its_own_committed_transaction(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    # 저장한 것이 다른 연결에서 보여야 커밋한 것이다. 저장소가 돌려준 목록을 그대로 돌려준다.
+    assert await save_tracks_and_commit(db_session_factory, old_tracks()) == [
+        SavedTrackVersion(id="track_a", version_no=1, is_new=True)
+    ]
+    assert await save_tracks_and_commit(db_session_factory, normal_tracks()) == [
+        SavedTrackVersion(id="track_a", version_no=2, is_new=False),
+        SavedTrackVersion(id="track_b", version_no=1, is_new=True),
+        SavedTrackVersion(id="track_c", version_no=1, is_new=True),
+    ]
+
+    async with db_engine.connect() as connection:
+        versions = (
+            await connection.execute(
+                text(
+                    "SELECT track_id, version_no, is_current FROM track_versions "
+                    "ORDER BY track_id, version_no"
+                )
+            )
+        ).all()
+        created = (
+            await connection.execute(text("SELECT id, created_at FROM tracks ORDER BY id"))
+        ).all()
+    assert [tuple(row) for row in versions] == [
+        ("track_a", 1, False),
+        ("track_a", 2, True),
+        ("track_b", 1, True),
+        ("track_c", 1, True),
+    ]
+    # 따로 부른 저장은 트랜잭션이 따로이므로 created_at이 다르다.
+    assert created[0].created_at < created[1].created_at == created[2].created_at

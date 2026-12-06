@@ -52,6 +52,7 @@ from app.core.ports import (
     SignedUrl,
     TrackToStore,
 )
+from app.music.repository import MusicRepository, get_music_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
 from tests.support.music import FakeMusicStore, FakeObjectStorage
 
@@ -644,6 +645,24 @@ def test_music_records_are_frozen_and_carry_the_declared_fields(
     assert get_type_hints(type(record)) == field_types
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(record, next(iter(field_types)), "changed")
+
+
+def test_music_repository_satisfies_music_store_port() -> None:
+    """MusicRepository는 묶음 적재 service의 MusicStore를 만족하고, 의존성 함수가 그것을 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름이나 시그니처가 어긋나면 검사가 실패한다.
+    실행에서는 세 메서드가 코루틴 함수인지 본다(ADR-033, ADR-066).
+    """
+    session = cast(AsyncSession, object())
+    store: MusicStore = MusicRepository(session)
+    from_dependency: MusicStore = get_music_repository(session)
+
+    assert isinstance(store, MusicRepository)
+    assert isinstance(from_dependency, MusicRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(MusicRepository, name))
+        for name in public_methods(MusicStore)
+    )
 
 
 def test_fake_music_store_satisfies_music_store_port() -> None:
