@@ -143,7 +143,7 @@ rclone copy ./audio r2:<버킷 이름>/audio --ignore-existing
 - **원본**: 운영의 값은 레포 최상위의 `.env.prod`가 원본입니다. 이 파일은 커밋하지 않고 이미지에도 넣지 않으며, 서버의 설정 클래스도 이 파일을 읽지 않습니다. 파일의 형식은 [CONFIGURATION.md 4.2절](CONFIGURATION.md#42-envprod-파일의-예시)에 있습니다.
 - **보관하는 곳**: `scripts/prod_env.py`가 키마다 Secret Manager의 시크릿 `diegesis-be-<키>`(예: `diegesis-be-DATABASE_URL`)에 값을 올리고, Cloud Run의 서비스와 마이그레이션 Job에 숫자 버전을 고정한 참조로 겁니다. Cloud Run은 그 값을 서버의 환경변수로 넣습니다. 시크릿의 값을 읽는 권한은 시크릿마다 런타임 서비스 계정 `be-run`에만 주며, 서비스와 Job의 설정에는 참조만 보입니다.
 - **바꾸는 법**: `.env.prod`를 고치고 `scripts/prod_env.py`를 실행합니다. 값이 바뀐 키만 새 버전으로 올라가고, 서비스와 Job이 그 버전을 가리키도록 바뀝니다. CI는 운영의 값을 알지 못하며 바꾸지도 않습니다. 명령은 [README의 "운영의 환경변수 값을 바꾸기"](../README.md#운영의-환경변수-값을-바꾸기)에 있습니다.
-- R2의 접속 정보는 음악 묶음을 적재하는 Epic(E5)에서 설정값으로 추가하며([CONFIGURATION.md 3.5절](CONFIGURATION.md#35-음원-저장소)), 다른 운영의 값과 같은 방법으로 보관합니다.
+- R2의 접속 정보([CONFIGURATION.md 3.5절](CONFIGURATION.md#35-음원-저장소))도 다른 운영의 값과 같은 방법으로 보관합니다.
 
 ### 3.7 자동 배포
 

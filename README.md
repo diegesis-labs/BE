@@ -54,7 +54,7 @@ $env:API_PORT="8081"; $env:DB_PORT="5433"; docker compose --env-file .env.local 
 음악 묶음의 적재(음원이 있는지 확인)와 관리자의 곡 조회(서명된 음원 주소)는 Cloudflare R2의 음원 버킷을 씁니다. 로컬에서 띄운 서버도 운영과 같은 버킷을 읽기 전용 토큰으로 읽으며, 음원을 로컬에 따로 두지 않습니다([ADR-064](docs/ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)).
 
 1. 백엔드 담당자에게 값을 받아 `.env.local`에 `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`를 넣습니다. 값의 뜻은 [CONFIGURATION.md](docs/CONFIGURATION.md#35-음원-저장소) 3.5절에 있습니다.
-2. `--env-file .env.local`을 붙여 다시 띄웁니다. compose가 이 파일의 네 값과 `AUDIO_URL_TTL_SECONDS`를 서버에 넘깁니다.
+2. `--env-file .env.local`을 붙여 다시 띄웁니다. compose가 이 파일에서 서버에 넘기는 값은 [CONFIGURATION.md](docs/CONFIGURATION.md#2-처음-시작할-때) 2절에 있습니다.
    ```bash
     docker compose --env-file .env.local up --build -d --wait
    ```
@@ -145,7 +145,7 @@ UPDATE tracks SET is_excluded = false WHERE id = 'track_0001100';
 DELETE FROM tracks WHERE id = 'track_0001100';
 ```
 
-저장소의 음원 파일은 SQL로 지워지지 않으므로, 곡을 지운 뒤에 버킷에서 따로 지웁니다. 음원의 키는 `audio/<음원 파일 이름>`이며, 곡을 지우기 전에 관리자의 곡 조회(`GET /api/admin/tracks/{track_id}`)의 `storage_key`로 확인해 둡니다. 백엔드의 토큰은 읽기 전용이므로, 음악팀용 토큰으로 `rclone`을 쓰거나 Cloudflare 콘솔의 R2 화면에서 그 파일을 지웁니다([INFRA.md](docs/INFRA.md#33-음원-저장소cloudflare-r2) 3.3절).
+저장소의 음원 파일은 SQL로 지워지지 않으므로, 곡을 지운 뒤에 버킷에서 따로 지웁니다. 지울 음원의 키는 곡을 지우기 전에 관리자의 곡 조회(`GET /api/admin/tracks/{track_id}`)의 `storage_key`로 확인해 둡니다. 백엔드의 토큰은 읽기 전용이므로, 음악팀용 토큰으로 `rclone`을 쓰거나 Cloudflare 콘솔의 R2 화면에서 그 파일을 지웁니다([INFRA.md](docs/INFRA.md#33-음원-저장소cloudflare-r2) 3.3절).
 
 ```bash
 # r2는 음악팀용 토큰으로 만든 rclone의 원격 저장소 이름입니다. 파일 하나만 지웁니다.
@@ -226,7 +226,7 @@ COMMIT;
 
 ### 알아 둘 것
 
-- 서버는 `.env.local`에서 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`과 음원 저장소의 다섯 값(`R2_`로 시작하는 네 값과 `AUDIO_URL_TTL_SECONDS`)만 받습니다([CONFIGURATION.md](docs/CONFIGURATION.md#2-처음-시작할-때) 2절).
+- 서버는 `.env.local`의 값 가운데 일부만 받습니다. 어느 값인지는 [CONFIGURATION.md](docs/CONFIGURATION.md#2-처음-시작할-때) 2절에 있습니다.
 - 이미지는 compose로만 빌드합니다. `docker build`는 쓰지 않습니다([DEVELOPMENT.md](docs/DEVELOPMENT.md#1-개발-환경-준비) 1절).
 - 로그아웃처럼 상태를 바꾸는 요청은 [http://localhost:8080/api/docs](http://localhost:8080/api/docs) 에서 보내면 `403 ORIGIN_MISMATCH`로 거절됩니다. 프론트엔드 개발 서버의 [http://localhost:5173/api/docs](http://localhost:5173/api/docs) 에서 보냅니다.
 
