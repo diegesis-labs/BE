@@ -2,23 +2,34 @@
 
 - FakeMusicStore, FakeObjectStorage: MusicStore와 ObjectStorage 포트(app/core/ports.py)의 가짜.
   데이터베이스와 네트워크에 닿지 않고, 불린 기능과 받은 인자를 calls에 부른 순서대로 남긴다.
+- normal_tracks(), old_tracks(): docs/backlog/epic-5/testcase.md 머리의 "정상 묶음"과 "옛 묶음"의
+  곡을 저장할 수 있는 TrackToStore로 만든다. 부를 때마다 새 객체를 돌려준다.
+- sized_tracks(): 곡과 구간의 수를 정해 만든 곡들. 저장이 보내는 문장의 수가 묶음의 크기에 따라
+  늘지 않는지 볼 때 쓴다(TC-5.1.14).
+- save_tracks_and_commit(): 새 세션에서 곡들을 MusicRepository.save_track_versions로 저장하고
+  커밋한다.
 
-적재 service, 적재 경로, 관리자용 곡 조회의 테스트가 이 도우미를 쓴다. 도우미가 지키는 약속은
-tests/support/test_music.py가 본다. 가짜에 쓰는 계정 ID는 예시 값이다. 실제 계정 ID를 적지 않는다.
+적재 service, 적재 경로, 음악 저장소, 관리자용 곡 조회의 테스트가 이 도우미를 쓴다. 도우미가 지키는
+약속은 tests/support/test_music.py가 본다. 가짜에 쓰는 계정 ID는 예시 값이다. 실제 계정 ID를 적지
+않는다.
 """
 
 import threading
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from app.core.ports import (
     EmbeddingModelInfo,
     LoadedTrack,
     SavedTrackVersion,
+    SegmentToStore,
     SignedUrl,
     TrackToStore,
 )
-from tests.support.bundles import SEEDED_MODELS
+from app.music.repository import MusicRepository
+from tests.support.bundles import SEEDED_MODELS, unit_vector
 
 # FakeObjectStorage가 만드는 서명된 주소의 호스트와 버킷, 만료 시각.
 FAKE_STORAGE_HOST = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
@@ -138,3 +149,163 @@ class FakeObjectStorage:
         self.threads.append(threading.get_ident())
         if self.error is not None:
             raise self.error
+
+
+# --- 저장할 곡 ---------------------------------------------------------------------------
+
+
+def _segment(
+    external_id: str,
+    start_ms: int,
+    end_ms: int,
+    *,
+    seed: int,
+    model: tuple[str, int] = ("muq-mulan", 512),
+) -> SegmentToStore:
+    """평가 라벨이 없고, model의 벡터 하나를 가진 구간. 벡터의 값은 seed마다 다르다."""
+    name, dim = model
+    return SegmentToStore(
+        external_id=external_id,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        valence=None,
+        arousal=None,
+        tags=None,
+        gems=None,
+        embeddings={name: unit_vector(dim, seed=seed)},
+    )
+
+
+def normal_tracks() -> tuple[TrackToStore, ...]:
+    """testcase.md 머리의 "정상 묶음"의 곡 셋(track_a, track_b, track_c). 부를 때마다 새 객체다.
+
+    - track_a는 구간 a1(0~40000)과 a2(40000~95000)를, track_b는 b1(10000~70000)을 가지고, track_c는
+      구간이 없다.
+    - a2만 평가 라벨을 모두 담는다. 벡터는 구간마다 muq-mulan(512) 하나이며 값은 구간마다 다르다.
+    - 음원 키는 audio/<곡 ID>.mp3다.
+    """
+    return (
+        TrackToStore(
+            id="track_a",
+            title="Quiet Streets",
+            artist="Example Artist",
+            duration_ms=180000,
+            license="CC BY 4.0",
+            attribution="Quiet Streets by Example Artist, CC BY 4.0",
+            storage_key="audio/track_a.mp3",
+            segments=(
+                _segment("a1", 0, 40000, seed=7101),
+                SegmentToStore(
+                    external_id="a2",
+                    start_ms=40000,
+                    end_ms=95000,
+                    valence=0.25,
+                    arousal=-0.5,
+                    tags=("calm", "soft"),
+                    gems=("peacefulness",),
+                    embeddings={"muq-mulan": unit_vector(512, seed=7102)},
+                ),
+            ),
+        ),
+        TrackToStore(
+            id="track_b",
+            title="Moonlight Sonata",
+            artist="Example Pianist",
+            duration_ms=240000,
+            license="Public Domain",
+            attribution="Moonlight Sonata, performed by Example Pianist",
+            storage_key="audio/track_b.mp3",
+            segments=(_segment("b1", 10000, 70000, seed=7201),),
+        ),
+        TrackToStore(
+            id="track_c",
+            title="Empty Room",
+            artist="Example Artist",
+            duration_ms=60000,
+            license="CC0 1.0",
+            attribution="Empty Room by Example Artist",
+            storage_key="audio/track_c.mp3",
+            segments=(),
+        ),
+    )
+
+
+def old_tracks() -> tuple[TrackToStore, ...]:
+    """testcase.md 머리의 "옛 묶음"의 곡 하나(track_a). 정상 묶음보다 먼저 저장한다.
+
+    제목이 `Quiet Streets (draft)`이고 길이가 170000이며, 나머지 곡 정보는 정상 묶음의 track_a와
+    같다. 구간은 old1(0~30000), old2(30000~60000), old3(100000~170000)이고 평가 라벨이 없으며,
+    벡터는 muq-mulan 하나다. 벡터의 값은 정상 묶음의 것과 모두 다르다.
+    """
+    return (
+        TrackToStore(
+            id="track_a",
+            title="Quiet Streets (draft)",
+            artist="Example Artist",
+            duration_ms=170000,
+            license="CC BY 4.0",
+            attribution="Quiet Streets by Example Artist, CC BY 4.0",
+            storage_key="audio/track_a.mp3",
+            segments=(
+                _segment("old1", 0, 30000, seed=7301),
+                _segment("old2", 30000, 60000, seed=7302),
+                _segment("old3", 100000, 170000, seed=7303),
+            ),
+        ),
+    )
+
+
+def sized_tracks(
+    *, track_count: int, segment_count: int, model: tuple[str, int]
+) -> tuple[TrackToStore, ...]:
+    """곡 track_count개와 구간 segment_count개를 가진 곡들.
+
+    - 곡 ID는 t1부터 차례로 붙고, 음원 키는 audio/<곡 ID>.mp3다.
+    - 구간은 곡마다 같은 수로 나누고, 나머지는 앞의 곡부터 하나씩 더 준다. 곡 안의 구간은
+      1초씩 이어지며, 곡의 길이는 그 구간들을 담는다(구간이 없으면 1초).
+    - 벡터는 구간마다 model(이름, 차원)의 벡터 하나이며, 값은 구간마다 다르다.
+    """
+    per_track, remainder = divmod(segment_count, track_count)
+    tracks: list[TrackToStore] = []
+    serial = 0
+    for no in range(1, track_count + 1):
+        count = per_track + (1 if no <= remainder else 0)
+        segments: list[SegmentToStore] = []
+        for position in range(count):
+            segments.append(
+                _segment(
+                    f"s{position + 1}",
+                    position * 1000,
+                    (position + 1) * 1000,
+                    seed=80000 + serial,
+                    model=model,
+                )
+            )
+            serial += 1
+        tracks.append(
+            TrackToStore(
+                id=f"t{no}",
+                title=f"t{no}의 제목",
+                artist="견본 아티스트",
+                duration_ms=max(count, 1) * 1000,
+                license="CC BY 4.0",
+                attribution=f"t{no}의 제목, 견본 아티스트, CC BY 4.0",
+                storage_key=f"audio/t{no}.mp3",
+                segments=tuple(segments),
+            )
+        )
+    return tuple(tracks)
+
+
+async def save_tracks_and_commit(
+    session_factory: async_sessionmaker[AsyncSession], tracks: Sequence[TrackToStore]
+) -> list[SavedTrackVersion]:
+    """새 세션에서 곡들을 저장하고 커밋한 뒤, 저장소가 돌려준 새 버전의 목록을 그대로 돌려준다.
+
+    저장(MusicRepository.save_track_versions)은 커밋하지 않으므로 이 도우미가 커밋한다. 세션마다
+    트랜잭션이 따로이므로, 따로 부른 두 저장에서 처음 넣은 곡의 created_at은 서로 다르다.
+    """
+    async with session_factory() as session:
+        result = await MusicRepository(session).save_track_versions(tracks)
+        await session.commit()
+    return result

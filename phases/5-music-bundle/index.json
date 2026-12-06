@@ -21,7 +21,10 @@
     {
       "step": 2,
       "name": "music-repository",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-06T16:06:15+0900",
+      "summary": "app/music/repository.py에 MusicRepository(session)를 만들어 MusicStore를 구현함: list_embedding_models()(부를 때마다 embedding_models를 이름순으로 읽음), find_loaded_tracks(*, track_ids, storage_keys)(U+0000과 짝 없는 서로게이트가 든 값을 거른 뒤 둘 다 비면 문장 없이 []; 아니면 SELECT id, storage_key FROM tracks WHERE id = ANY(text[]) OR storage_key = ANY(text[]) 하나, 잠그지 않음), save_track_versions(tracks)(곡 ID 오름차순으로 tracks를 INSERT ... ON CONFLICT (id) DO UPDATE해 잠금 → 잠근 뒤 곡마다 max(version_no) 조회 → 버전이 있던 곡이 있으면 is_current 내림 → track_versions·track_segments를 RETURNING으로 DB가 붙인 id를 받으며 넣음 → 벡터의 모델 이름→id 조회 → segment_embeddings; is_excluded·storage_key·created_at은 갱신하지 않음, 커밋하지 않음, 라벨은 32비트 실수로 반올림, tags·gems가 없으면 SQL NULL, 미등록 모델은 NULL id로 IntegrityError)와 의존성 함수 get_music_repository(session: DbSession). 문장은 여러 행의 INSERT 하나에 _ROWS_PER_STATEMENT=1000행까지 담아 나눔: 곡 n·구간 s·벡터 e개면 ceil(n/1000)×2 + 2(max 조회, 버전이 있던 곡이 있을 때의 UPDATE) + ceil(s/1000) + 1(모델 조회) + ceil(e/1000), 구간이 없으면 뒤의 셋을 보내지 않음(실측: 곡 3·구간 3은 6문장, 곡 200·구간 2,000은 9문장). id는 uuid4가 아니라 DB의 gen_random_uuid()로 만듦(임의 값은 app/core/security.py만 만든다는 TC-1.3.17 검사). tests/support/music.py에 normal_tracks() -> tuple[TrackToStore, ...](track_a: a1 0~40000, a2 40000~95000 라벨 0.25/-0.5/(calm, soft)/(peacefulness,); track_b: b1 10000~70000; track_c 구간 없음; 벡터는 muq-mulan 512), old_tracks() -> tuple[TrackToStore, ...](track_a 'Quiet Streets (draft)', 170000, old1 0~30000·old2 30000~60000·old3 100000~170000), sized_tracks(*, track_count: int, segment_count: int, model: tuple[str, int]) -> tuple[TrackToStore, ...](곡 ID t1부터, 음원 키 audio/t<n>.mp3, 구간은 고르게 나누고 나머지는 앞 곡부터, 구간 ID s1부터 1초씩), async save_tracks_and_commit(session_factory, tracks) -> list[SavedTrackVersion](새 세션에서 저장하고 커밋)를 더함. 테스트: tests/music/test_repository.py(TC-5.1.8~TC-5.1.15와 라벨 반올림, 미등록 모델, 다른 storage_key를 넘겨도 키 유지, 담을 수 없는 값, ID와 키로 함께 찾은 곡은 한 번, TC-5.1.11의 반증 조건을 잡는 잠금 순서 테스트(다른 연결이 track_a를 잠가 두 저장을 엇갈리게 함)), tests/support/test_music.py에 도우미 테스트, tests/core/test_ports.py에 MusicRepository와 get_music_repository가 MusicStore를 만족하는지 더함. ARCHITECTURE.md 8절 포트 표의 MusicStore 구현체 이름을 MusicRepository로 적음",
+      "completed_at": "2026-12-06T16:28:15+0900"
     },
     {
       "step": 3,

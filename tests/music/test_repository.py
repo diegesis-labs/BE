@@ -589,7 +589,10 @@ async def test_saves_lock_tracks_in_id_order_whatever_order_they_are_given(
                 timeout=SAVE_TIMEOUT_SECONDS,
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            assert len(done) == 1
+            # 교착에 빠졌으면 끝난 저장이 교착 오류를 낸다. 그 오류를 그대로 올린다.
+            for task in done:
+                task.result()
+            assert len(done) == 1, "두 저장이 같은 곡을 저장하면서 함께 끝났다"
             [winner] = done
             loser = second_save if winner is first_save else first_save
             winner_session, loser_session = (
@@ -601,9 +604,16 @@ async def test_saves_lock_tracks_in_id_order_whatever_order_they_are_given(
             loser_result = await asyncio.wait_for(loser, timeout=SAVE_TIMEOUT_SECONDS)
             await loser_session.commit()
         finally:
-            first_save.cancel()
-            if second_save is not None:
-                second_save.cancel()
+            # 실패해서 여기에 왔으면, 남은 저장을 끊기 전에 끝나기를 기다린다. 질의를 기다리는
+            # 도중에 끊으면 연결이 닫혀, 세션을 닫을 때의 오류가 원래의 오류(교착 등)를 가린다.
+            await blocker.rollback()
+            pending = {
+                task for task in (first_save, second_save) if task is not None and not task.done()
+            }
+            if pending:
+                _, unfinished = await asyncio.wait(pending, timeout=SAVE_TIMEOUT_SECONDS)
+                for task in unfinished:
+                    task.cancel()
 
     assert winner_result == [saved("track_a", 2, is_new=False), saved("track_b", 2, is_new=False)]
     assert loser_result == [saved("track_a", 3, is_new=False), saved("track_b", 3, is_new=False)]
@@ -665,6 +675,7 @@ async def test_find_loaded_tracks_finds_tracks_by_id_or_by_storage_key_only(
     [statement] = statements
     assert statement.lstrip().upper().startswith("SELECT")
     assert not locks_rows(statement)
+    assert "WHERE" in statement
     _, where = statement.split("WHERE", 1)
     assert "tracks.id" in where
     assert "tracks.storage_key" in where

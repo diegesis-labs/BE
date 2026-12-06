@@ -517,7 +517,7 @@ flowchart TD
 | `BookStore` (묶음 적재 `service`가 등록된 임베딩 모델을 읽고, 검증을 마친 책을 새 버전으로 저장합니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `BookReader` (독자용 조회 `service`가 책 목록, 책 정보, 최신 버전의 챕터 본문을 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `BookInspector` (관리자용 조회 `service`가 적재된 책의 버전, 챕터, 장면을 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
-| `MusicStore` (묶음 적재 `service`가 등록된 임베딩 모델과 이미 적재된 곡의 음원 키를 읽고, 검증을 마친 곡들을 새 버전으로 저장합니다) | `app/music/repository.py`의 저장소 (PostgreSQL) | |
+| `MusicStore` (묶음 적재 `service`가 등록된 임베딩 모델과 이미 적재된 곡의 음원 키를 읽고, 검증을 마친 곡들을 새 버전으로 저장합니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL) | |
 | `TrackInspector` (관리자용 조회 `service`가 적재된 곡의 목록, 버전, 구간을 읽습니다) | `app/music/repository.py`의 저장소 (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).
