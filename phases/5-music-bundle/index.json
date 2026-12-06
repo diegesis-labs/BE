@@ -13,7 +13,10 @@
     {
       "step": 1,
       "name": "music-ports",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-06T15:52:04+0900",
+      "summary": "app/core/ports.py에 음악 저장 포트 MusicStore(async list_embedding_models() -> list[EmbeddingModelInfo], async find_loaded_tracks(*, track_ids, storage_keys) -> list[LoadedTrack], async save_track_versions(tracks) -> list[SavedTrackVersion], 곡 ID 오름차순)와 레코드 SegmentToStore(external_id, start_ms, end_ms, valence, arousal, tags, gems, embeddings), TrackToStore(id, title, artist, duration_ms, license, attribution, storage_key, segments), LoadedTrack(id, storage_key), SavedTrackVersion(id, version_no, is_new)를, 음원 저장소 포트 ObjectStorage(동기 sign_get_url(key) -> SignedUrl, 동기 find_missing_keys(keys) -> list[str])와 SignedUrl(url, expires_at), ObjectStorageError(Exception)를 선언하고 독스트링에 약속을 적음. app/core/storage.py에 ObjectStorageFactory = Callable[[Settings], ObjectStorage], set_object_storage_factory(app, factory)(설정을 읽지 않음, 바꿔 넣으면 담아 둔 객체를 버림)와 FastAPI 의존성 get_object_storage(request)(앱마다 처음 불릴 때 factory(get_settings())로 잠금 안에서 한 번 만들어 app.state에 담음, 함수가 없으면 RuntimeError)를 만듦. tests/support/music.py에 FakeMusicStore(*, models=마이그레이션의 두 모델, loaded=(), saved=None, save_error=None; calls는 ('list_embedding_models',), ('find_loaded_tracks', tuple(track_ids), tuple(storage_keys)), ('save_track_versions', tuple(tracks)); models와 loaded는 바꿀 수 있는 list)와 FakeObjectStorage(keys=(), *, error=None, signed=None; keys는 set, calls는 ('find_missing_keys', tuple(keys)), ('sign_get_url', key), threads는 불린 스레드의 ident; signed가 없으면 https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/<키>?X-Amz-Signature=fake-signature-<순번>과 FAKE_SIGNED_EXPIRES_AT(UTC)을, signed를 다 쓰면 AssertionError)를 둠. 테스트: tests/core/test_storage.py(8), tests/support/test_music.py(16), tests/core/test_ports.py에 두 포트의 메서드, 레코드의 필드와 타입, 가짜의 구조적 만족을 더함",
+      "completed_at": "2026-12-06T16:02:12+0900"
     },
     {
       "step": 2,
