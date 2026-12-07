@@ -730,6 +730,55 @@ def test_botocore_failure_unrelated_to_the_account_id_does_not_name_it(
         assert ACCOUNT_ID not in message
 
 
+def test_value_error_after_the_account_id_check_does_not_name_it(
+    app_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """4차 리뷰 TST-2. 꼴이 맞는 계정 ID로 클라이언트를 만들다 boto3가 BotoCoreError가 아닌
+    ValueError를 던져도 새지 않고 쓸 수 없는 저장소가 되며, 이유에는 그 예외의 종류만 넣는다.
+
+    계정 ID가 16진수 32자인지는 클라이언트를 만들기 전에 이미 검사했다. 그러니 이 ValueError의
+    원인을 R2_ACCOUNT_ID라고 적으면 틀린 이유가 된다. 예외의 메시지에 든 값(접속 주소, 토큰)도
+    남기지 않는다.
+    """
+    for name, value in R2_VALUES.items():
+        monkeypatch.setenv(name, value)
+    failure = ValueError(
+        f"Invalid endpoint: https://{ACCOUNT_ID}.r2.cloudflarestorage.com "
+        f"{ACCESS_KEY_ID} {SECRET_ACCESS_KEY}"
+    )
+
+    def failing_client(self: boto3.session.Session, *args: Any, **kwargs: Any) -> Any:
+        raise failure
+
+    monkeypatch.setattr(boto3.session.Session, "client", failing_client)
+    caplog.set_level(logging.DEBUG)
+
+    storage = object_storage_from_settings(get_settings())
+
+    assert isinstance(storage, UnusableObjectStorage)
+    with pytest.raises(ObjectStorageError) as signing:
+        storage.sign_get_url("audio/track_a.mp3")
+    with pytest.raises(ObjectStorageError) as listing:
+        storage.find_missing_keys(["audio/track_a.mp3"])
+
+    errors = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.adapters.storage" and record.levelno >= logging.ERROR
+    ]
+    assert len(errors) == 2, caplog.text
+    for message in [*errors, str(signing.value), str(listing.value)]:
+        assert "ValueError" in message
+        assert "R2_ACCOUNT_ID" not in message
+        assert "비어 있" not in message
+    for value in (ACCOUNT_ID, ACCESS_KEY_ID, SECRET_ACCESS_KEY):
+        assert value not in caplog.text
+        assert value not in str(signing.value)
+        assert value not in str(listing.value)
+
+
 def test_unconfigured_storage_never_returns_an_address() -> None:
     storage = UnconfiguredObjectStorage(["R2_BUCKET"])
 
