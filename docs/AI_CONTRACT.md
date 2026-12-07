@@ -119,7 +119,7 @@ flowchart LR
 | `license` | 필수 | 라이선스의 [SPDX 식별자](https://spdx.org/licenses/)입니다(예: `CC-BY-NC-SA-3.0`, `CC0-1.0`, `CC-PDM-1.0`). 아래의 라이선스 목록에 있는 값만 받으며, 대소문자와 글자 하나까지 같아야 합니다. |
 | `attribution` | 필수 | 화면에 표시할 저작자 표기 문구입니다. 빈 문자열은 받지 않습니다. 표기가 의무가 아닌 음원에도 곡의 제목과 아티스트를 담은 문구를 적습니다. |
 
-백엔드는 아래의 라이선스 목록에 있는 라이선스의 음원이면 그 조건(비영리, 변경 금지 등)과 관계없이 받습니다. 그 대신 곡마다 아티스트, 라이선스, 저작자 표기를 반드시 기록해서, 나중에 문제가 되는 음원을 찾아 검색에서 빼거나 지울 수 있게 합니다([DECISIONS.md](DECISIONS.md)의 D-62).
+백엔드는 아래의 라이선스 목록에 있는 라이선스의 음원이면 그 조건(비영리, 변경 금지 등)과 관계없이 받습니다. 그 대신 곡마다 아티스트, 라이선스, 저작자 표기를 반드시 기록해서, 나중에 문제가 되는 음원을 찾아 검색에서 빼거나 지울 수 있게 합니다([DECISIONS.md](DECISIONS.md)의 D-62와 D-66).
 
 ```json
 {"id": "track_0001100", "title": "Quiet Streets", "artist": "Example Artist", "duration_ms": 184000, "audio_file": "track_0001100.mp3", "license": "CC-BY-NC-SA-3.0", "attribution": "Quiet Streets by Example Artist, CC BY-NC-SA 3.0"}
