@@ -256,12 +256,13 @@ curl -s -o /dev/null -D - -H 'Range: bytes=0-1023' -H 'Origin: http://localhost:
     - S1의 `Content-Range`: bytes 0-1023/10741745
     - S1의 `Access-Control-Allow-Origin`: 있다. [http://localhost:5173](http://localhost:5173)
     - S3의 상태 코드: 400.
-    - 표와 다른 응답(번호, 실제 상태 코드와 본문. 없으면 "없음"): 403이 아니라 400을 응답한다. 응답 바디:
+    - 표와 다른 응답(번호, 실제 상태 코드와 본문. 없으면 "없음"): 403
       ```xml
       <?xml version="1.0" encoding="UTF-8"?>
       <Error>
-          <Code>InvalidArgument</Code>
-          <Message>Credential access key has length 31, should be 32</Message>
+          <Code>SignatureDoesNotMatch</Code>
+          <Message>The request signature we calculated does not match the signature you provided. Check your secret access key and signing method.</Message>
+          <!-- StringToSign, CanonicalRequest, SignatureProvided는 계정 ID와 액세스 키 ID가 들어 있어 지웠다 -->
       </Error>
       ```
 
