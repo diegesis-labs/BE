@@ -779,6 +779,54 @@ def test_value_error_after_the_account_id_check_does_not_name_it(
         assert value not in str(listing.value)
 
 
+@pytest.mark.parametrize(
+    "s3_line", ["s3 =", "s3 = foo"], ids=["empty-s3-value", "s3-value-not-a-section"]
+)
+def test_broken_aws_config_file_makes_storage_that_always_fails(
+    s3_line: str,
+    app_env: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """5차 리뷰 COR-1. 호스트의 AWS 설정 파일이 깨져 있으면 boto3는 클라이언트를 만들다
+    BotoCoreError도 ValueError도 아닌 AttributeError를 던진다. 그래도 새지 않고 쓸 수 없는 저장소가
+    된다. 음원을 쓰지 않는 경로(책 묶음의 적재, 곡 목록)도 이 의존성을 먼저 풀기 때문이다(ADR-064).
+
+    가짜 예외를 넣지 않고, boto3가 실제로 읽는 설정 파일을 깨진 내용으로 만든다. 이유에는 그
+    예외의 종류만 넣는다.
+    """
+    for name, value in R2_VALUES.items():
+        monkeypatch.setenv(name, value)
+    config_file = tmp_path / "broken-aws-config"
+    config_file.write_text(f"[default]\n{s3_line}\n", encoding="utf-8")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config_file))
+    caplog.set_level(logging.DEBUG)
+
+    storage = object_storage_from_settings(get_settings())
+
+    assert isinstance(storage, UnusableObjectStorage)
+    with pytest.raises(ObjectStorageError) as signing:
+        storage.sign_get_url("audio/track_a.mp3")
+    with pytest.raises(ObjectStorageError) as listing:
+        storage.find_missing_keys(["audio/track_a.mp3"])
+
+    errors = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.adapters.storage" and record.levelno >= logging.ERROR
+    ]
+    assert len(errors) == 2, caplog.text
+    for message in [*errors, str(signing.value), str(listing.value)]:
+        assert "AttributeError" in message
+        assert "R2_ACCOUNT_ID" not in message
+        assert "비어 있" not in message
+    for value in (ACCOUNT_ID, ACCESS_KEY_ID, SECRET_ACCESS_KEY):
+        assert value not in caplog.text
+        assert value not in str(signing.value)
+        assert value not in str(listing.value)
+
+
 def test_unconfigured_storage_never_returns_an_address() -> None:
     storage = UnconfiguredObjectStorage(["R2_BUCKET"])
 
