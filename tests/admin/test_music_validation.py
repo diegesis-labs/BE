@@ -829,18 +829,19 @@ def test_track_text_that_cannot_be_stored_is_one_error_on_that_field(
 
 
 def test_emoji_and_hangul_in_track_text_are_kept_as_they_are() -> None:
-    """TC-5.3.16: 이모지와 한글은 통과하고 글자가 그대로 담긴다."""
+    """TC-5.3.16: 이모지와 한글은 통과하고 글자가 그대로 담긴다. license는 허용 목록의 값만
+    받으므로(ADR-067) 여기서 바꾸지 않는다."""
     values = {
         "title": "조용한 거리 🌙",
         "artist": "예시 아티스트 🎹",
-        "license": "저작자 표시 4.0 🅭",
         "attribution": "조용한 거리 — 예시 아티스트, 저작자 표시 4.0 🌙",
     }
     draft = changed(*(put_field("tracks", 1, field, value) for field, value in values.items()))
 
     track = track_of(assert_passes(validate_draft(draft)), "track_a")
 
-    assert (track.title, track.artist, track.license, track.attribution) == tuple(values.values())
+    assert (track.title, track.artist, track.attribution) == tuple(values.values())
+    assert track.license == "CC-BY-4.0"
 
 
 # --- TC-5.3.7 음원 파일 이름의 경우 ------------------------------------------------------

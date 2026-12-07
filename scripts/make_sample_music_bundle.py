@@ -114,7 +114,7 @@ SAMPLE_TRACK = SampleTrack(
     artist="Ludwig van Beethoven",
     duration_ms=335_539,
     audio_file="sample_moonlight_sonata.mp3",
-    license="Public Domain",
+    license="CC-PDM-1.0",
     attribution=(
         'Piano Sonata No. 14 "Moonlight", I. Adagio sostenuto by Ludwig van Beethoven, '
         "performed by Paul Pitman (Musopen, Public Domain)"

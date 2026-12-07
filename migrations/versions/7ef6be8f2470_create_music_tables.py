@@ -50,6 +50,21 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("id ~ '^[a-z0-9_-]{1,64}$'", name=op.f("ck_tracks_id_format")),
         sa.CheckConstraint("duration_ms > 0", name=op.f("ck_tracks_duration_ms_positive")),
+        # 라이선스의 SPDX 식별자 서른두 개(docs/AI_CONTRACT.md 3.2절, ADR-067).
+        sa.CheckConstraint(
+            "license IN ("
+            "'CC-BY-1.0', 'CC-BY-2.0', 'CC-BY-2.5', 'CC-BY-3.0', 'CC-BY-4.0', "
+            "'CC-BY-SA-1.0', 'CC-BY-SA-2.0', 'CC-BY-SA-2.5', 'CC-BY-SA-3.0', 'CC-BY-SA-4.0', "
+            "'CC-BY-NC-1.0', 'CC-BY-NC-2.0', 'CC-BY-NC-2.5', 'CC-BY-NC-3.0', 'CC-BY-NC-4.0', "
+            "'CC-BY-NC-SA-1.0', 'CC-BY-NC-SA-2.0', 'CC-BY-NC-SA-2.5', "
+            "'CC-BY-NC-SA-3.0', 'CC-BY-NC-SA-4.0', "
+            "'CC-BY-ND-1.0', 'CC-BY-ND-2.0', 'CC-BY-ND-2.5', 'CC-BY-ND-3.0', 'CC-BY-ND-4.0', "
+            "'CC-BY-NC-ND-1.0', 'CC-BY-NC-ND-2.0', 'CC-BY-NC-ND-2.5', "
+            "'CC-BY-NC-ND-3.0', 'CC-BY-NC-ND-4.0', "
+            "'CC0-1.0', 'CC-PDM-1.0'"
+            ")",
+            name=op.f("ck_tracks_license_allowed"),
+        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_tracks")),
         sa.UniqueConstraint("storage_key", name=op.f("uq_tracks_storage_key")),
     )

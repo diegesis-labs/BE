@@ -92,6 +92,18 @@ _SEGMENT_NOUN = "구간"
 # 저장할 수 없는 글자를 따로 검사하지 않는다.
 TRACK_ID_PATTERN = re.compile(r"[a-z0-9_-]{1,64}")
 AUDIO_FILE_PATTERN = re.compile(r"[a-z0-9_.-]{1,100}")
+# 곡의 license에 받는 값. 라이선스의 SPDX 식별자이며 대소문자와 글자 하나까지 같아야 한다
+# (docs/AI_CONTRACT.md 3.2절, ADR-067). CC의 여섯 유형 각각의 다섯 버전과 CC0, Public Domain Mark다.
+# tracks의 CHECK 제약(app/music/models.py)과 마이그레이션이 같은 목록을 따로 적으며, 세 목록이
+# 같다는 것은 tests/music/test_models.py가 지킨다.
+ALLOWED_LICENSES = frozenset(
+    {
+        f"CC-{kind}-{version}"
+        for kind in ("BY", "BY-SA", "BY-NC", "BY-NC-SA", "BY-ND", "BY-NC-ND")
+        for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
+    }
+    | {"CC0-1.0", "CC-PDM-1.0"}
+)
 # 음원의 키는 이 접두 뒤에 음원 파일의 이름을 붙인 값이다(ADR-062).
 AUDIO_PREFIX = "audio/"
 # duration_ms, start_ms, end_ms의 상한. 컬럼이 32비트 정수이기 때문이다(ADR-065).
@@ -423,7 +435,7 @@ class _MusicChecker(BundleChecker):
         artist = _non_empty_text(item, "artist", report)
         duration_ms = _duration_ms(item, report)
         audio_file = _audio_file(item, report)
-        license_name = _non_empty_text(item, "license", report)
+        license_name = _license(item, report)
         attribution = _non_empty_text(item, "attribution", report)
         if audio_file is not None and not repeated:
             self._check_audio_file_users(
@@ -710,11 +722,27 @@ def _non_empty_text(item: Mapping[str, object], key: str, report: Report) -> str
     """빈 문자열을 받지 않는 저장하는 필수 문자열(artist, license, attribution).
 
     없거나, 문자열이 아니거나, 저장할 수 없는 글자가 있거나, 빈 문자열이면 오류 하나를 내고 None을
-    돌려준다. 값이 무엇인지는 검사하지 않는다(D-62).
+    돌려준다. 값이 무엇인지는 여기서 검사하지 않는다.
     """
     value = required_text(item, key, key, report)
     if value == "":
         report(f"{key}에 빈 문자열을 적었습니다. 비어 있지 않은 값을 적어야 합니다.")
+        return None
+    return value
+
+
+def _license(item: Mapping[str, object], report: Report) -> str | None:
+    """license. 비어 있지 않고 ALLOWED_LICENSES에 있는 값이어야 한다(ADR-067).
+
+    대소문자를 무시하거나 앞뒤 공백을 자르지 않는다. 목록에 없는 값을 통과시키면 tracks의 CHECK
+    제약에 걸려 저장이 500이 된다. 오류는 하나만 낸다.
+    """
+    value = _non_empty_text(item, "license", report)
+    if value is not None and value not in ALLOWED_LICENSES:
+        report(
+            f"license({show(value)})가 허용 목록에 없습니다. docs/AI_CONTRACT.md 3.2절의 SPDX "
+            "식별자 가운데 하나를 적어야 합니다(예: CC-BY-4.0, CC0-1.0, CC-PDM-1.0)."
+        )
         return None
     return value
 

@@ -34,6 +34,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import Base
 
+# tracks.license에 들어갈 수 있는 값. 라이선스의 SPDX 식별자다(docs/AI_CONTRACT.md 3.2절, ADR-067).
+# 묶음 검증(app/admin/music_validation.py의 ALLOWED_LICENSES)과 같은 목록이어야 하며, 그것은
+# tests/music/test_models.py가 지킨다. 목록을 바꾸면 제약을 고치는 마이그레이션도 만든다.
+_LICENSES = (
+    *(
+        f"CC-{kind}-{version}"
+        for kind in ("BY", "BY-SA", "BY-NC", "BY-NC-SA", "BY-ND", "BY-NC-ND")
+        for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
+    ),
+    "CC0-1.0",
+    "CC-PDM-1.0",
+)
+_LICENSE_CHECK = "license IN (" + ", ".join(f"'{name}'" for name in _LICENSES) + ")"
+
 
 class TrackModel(Base):
     """음원 파일 하나에 해당하는 곡. 제목부터 저작자 표기까지는 가장 최근에 적재한 묶음의 값이다."""
@@ -43,6 +57,8 @@ class TrackModel(Base):
         # 곡의 ID는 AI 레포가 붙인 것이며, 주소와 음원 키에 들어가므로 데이터베이스에서도 지킨다.
         CheckConstraint("id ~ '^[a-z0-9_-]{1,64}$'", name="id_format"),
         CheckConstraint("duration_ms > 0", name="duration_ms_positive"),
+        # SQL로 직접 넣는 값도 허용 목록을 벗어나지 못하게 한다(ADR-067).
+        CheckConstraint(_LICENSE_CHECK, name="license_allowed"),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)

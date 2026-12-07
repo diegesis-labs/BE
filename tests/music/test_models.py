@@ -14,13 +14,13 @@ import asyncio
 import json
 import re
 import uuid
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 import asyncpg
 import pytest
 from alembic import command
 from asyncpg.exceptions import CheckViolationError, ForeignKeyViolationError, UniqueViolationError
-from sqlalchemy import make_url, text
+from sqlalchemy import Table, make_url, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testcontainers.community.postgres import PostgresContainer
@@ -527,7 +527,7 @@ def test_the_validation_and_the_constraint_allow_the_same_licenses() -> None:
     """
     constraint = next(
         constraint
-        for constraint in TrackModel.__table__.constraints
+        for constraint in cast(Table, TrackModel.__table__).constraints
         if constraint.name is not None and str(constraint.name).endswith("license_allowed")
     )
     in_constraint = set(re.findall(r"'([^']*)'", str(getattr(constraint, "sqltext", ""))))
