@@ -13,9 +13,9 @@ description: Epic 5의 Story가 지켜야 하는 것을 확인하는 테스트 �
 
 - `manifest.json`: `bundle_type`은 `music`, `schema_version_no`는 `1`, `created_at`은 `2026-12-10T09:00:00Z`입니다. `embedding_models`는 `muq-mulan`(512) 하나이고, `files`는 `tracks.jsonl`, `segments.jsonl`, `segment_embeddings.muq-mulan.parquet`를 가리킵니다.
 - `tracks.jsonl`: 세 줄입니다.
-  - 1번째 줄은 `track_a`입니다. `title`은 `Quiet Streets`, `artist`는 `Example Artist`, `duration_ms`는 `180000`, `audio_file`은 `track_a.mp3`, `license`는 `CC BY 4.0`, `attribution`은 `Quiet Streets by Example Artist, CC BY 4.0`입니다.
-  - 2번째 줄은 `track_b`입니다. `title`은 `Moonlight Sonata`, `artist`는 `Example Pianist`, `duration_ms`는 `240000`, `audio_file`은 `track_b.mp3`, `license`는 `Public Domain`, `attribution`은 `Moonlight Sonata, performed by Example Pianist`입니다.
-  - 3번째 줄은 `track_c`입니다. `title`은 `Empty Room`, `artist`는 `Example Artist`, `duration_ms`는 `60000`, `audio_file`은 `track_c.mp3`, `license`는 `CC0 1.0`, `attribution`은 `Empty Room by Example Artist`입니다. 이 곡에는 구간이 없습니다.
+  - 1번째 줄은 `track_a`입니다. `title`은 `Quiet Streets`, `artist`는 `Example Artist`, `duration_ms`는 `180000`, `audio_file`은 `track_a.mp3`, `license`는 `CC-BY-4.0`, `attribution`은 `Quiet Streets by Example Artist, CC BY 4.0`입니다.
+  - 2번째 줄은 `track_b`입니다. `title`은 `Moonlight Sonata`, `artist`는 `Example Pianist`, `duration_ms`는 `240000`, `audio_file`은 `track_b.mp3`, `license`는 `CC-PDM-1.0`, `attribution`은 `Moonlight Sonata, performed by Example Pianist`입니다.
+  - 3번째 줄은 `track_c`입니다. `title`은 `Empty Room`, `artist`는 `Example Artist`, `duration_ms`는 `60000`, `audio_file`은 `track_c.mp3`, `license`는 `CC0-1.0`, `attribution`은 `Empty Room by Example Artist`입니다. 이 곡에는 구간이 없습니다.
 - `segments.jsonl`: 세 줄입니다.
   - 1번째 줄은 `a1`(`track_a`, 0~40000)이며 평가 라벨이 없습니다.
   - 2번째 줄은 `a2`(`track_a`, 40000~95000)이며 `valence`는 `0.25`, `arousal`은 `-0.5`, `tags`는 `["calm", "soft"]`, `gems`는 `["peacefulness"]`입니다.
@@ -50,6 +50,7 @@ description: Epic 5의 Story가 지켜야 하는 것을 확인하는 테스트 �
 | TC-5.1.13 | S5.1 | integration | 곡 다섯(`t1`부터 `t5`, 음원 키는 `audio/t1.mp3`부터)을 저장합니다. 이미 적재된 곡을 찾는 기능에 ID (`t1`, `new`)와 키 (`audio/t3.mp3`, `audio/none.mp3`)를 넘깁니다. 빈 목록 둘도 넘깁니다. 보낸 SQL 문장도 봅니다. | 앞의 경우는 `t1`과 `t3` 두 곡을 ID와 음원 키와 함께 돌려주고, 뒤의 경우는 빈 목록입니다. 보낸 문장은 `SELECT`이고 조건 없이 `tracks` 전체를 읽지 않습니다. **ID로만 찾아서 다른 곡이 쓰는 음원 키를 놓치면 실패해야 합니다.** | ADR-065 |
 | TC-5.1.14 | S5.1 | integration | 곡 3개에 구간 3개인 묶음과, 곡 200개에 구간 2,000개인 묶음(4차원 모델)을 각각 저장하고, 저장이 보내는 SQL 문장의 수를 셉니다. | 큰 묶음의 문장 수가 작은 묶음의 문장 수보다 20개 넘게 많지 않습니다. 큰 묶음의 곡 200개, 버전 200개, 구간 2,000개, 벡터 2,000개가 모두 저장되어 있습니다. **곡이나 구간마다 문장을 하나씩 보내면 실패해야 합니다.** | E5 못 박을 것 |
 | TC-5.1.15 | S5.1 | integration | 저장소로 등록된 모델을 읽고, SQL로 (`extra-model`, 4)를 넣은 뒤 같은 저장소로 다시 읽습니다. 그다음 그 모델과 `muq-mulan`의 벡터를 함께 가진 곡을 저장합니다. | 처음에는 두 모델이, 다음에는 세 모델이 이름과 차원과 함께 나옵니다. 저장이 성공하고, `segment_embeddings`에 4차원 벡터와 512차원 벡터가 함께 있습니다. **모델의 목록을 메모리에 담아 두거나 벡터 컬럼의 차원을 고정하면 실패해야 합니다.** | ARCHITECTURE.md 6절, ADR-043 |
+| TC-5.1.16 | S5.1 | integration | `tracks`에 `license`를 바꿔 가며 SQL로 행을 넣습니다. 넣을 값은 AI_CONTRACT.md 3.2절의 허용 목록 서른두 개 전부이고, 거부할 값은 `CC BY 4.0`, `cc-by-4.0`, `CC-BY-5.0`, `CC-BY-4.0 `(끝에 공백), `Public Domain`, `All Rights Reserved`, `CC0`, `MIT`, 빈 문자열입니다. 같은 값들을 음악 묶음 검증에도 넘깁니다. | 허용 목록의 값은 모두 들어가고, 거부할 값은 모두 `CHECK` 제약 위반입니다. 검증도 같은 값을 받고 같은 값을 거부합니다. **검증의 목록과 제약의 목록 가운데 한쪽에만 값을 더하거나 빼면 실패해야 합니다.** | AI_CONTRACT.md 3.2절, ADR-067 |
 
 ## S5.2 음원 저장소
 
@@ -93,6 +94,7 @@ TC-5.3.1과 TC-5.3.2는 zip을 어댑터로 읽습니다. 그 밖의 케이스�
 | TC-5.3.15 | S5.3 | unit | 받는 규격 버전 번호를 `2`로 넘기고, `schema_version_no`가 `2`인 묶음과 `1`인 묶음(정상 묶음)을 각각 검증합니다. | 앞의 것은 오류 없이 통과하고, 뒤의 것은 `manifest.json`의 오류 하나이며 `reason`에 받은 번호 `1`과 받는 번호 `2`가 있습니다. **받는 번호를 코드에 `1`로 적어 두거나 책 묶음의 번호를 쓰면 실패해야 합니다.** | CONFIGURATION.md 3.6절, ADR-049 |
 | TC-5.3.16 | S5.3 | unit | 저장하는 문자열(곡의 `title`·`artist`·`license`·`attribution`, 구간의 `id`·`tags`)에 U+0000이나 짝이 없는 서로게이트를 하나씩 넣어 검증합니다. 그리고 이모지와 한글을 넣어 검증합니다. | 앞의 경우는 각각 그 필드를 가리키는 오류 하나이며, 구간의 `id`인 경우에도 벡터 파일의 오류가 따라 나오지 않습니다. 뒤의 경우는 통과하고 글자가 그대로 담깁니다. **검증을 통과시켜 저장에서 `500`이 되면 실패해야 합니다.** | AI_CONTRACT.md 2절과 5절, ADR-050 |
 | TC-5.3.17 | S5.3 | unit | 곡은 셋이고 구간이 하나도 없는 묶음을 검증합니다. 벡터 파일에 행이 없는 것과 행이 하나 있는 것을 각각 봅니다. | 행이 없는 것은 통과하고 세 곡 모두 구간이 없습니다. 행이 있는 것은 벡터 파일의 오류 하나입니다. **구간이 없는 곡이나 구간이 없는 묶음을 거부하면 실패해야 합니다.** | AI_CONTRACT.md 3.3절과 6절, ADR-060 |
+| TC-5.3.18 | S5.3 | unit | 정상 묶음의 2번째 줄의 `license`를 허용 목록의 서른두 값으로 하나씩 바꿔 검증합니다. 그리고 `CC BY 4.0`, `cc-by-4.0`, `CC-BY-5.0`, `CC-BY-4.0 `(끝에 공백), ` CC-BY-4.0`(앞에 공백), `Public Domain`, `All Rights Reserved`, `CC0`, `MIT`로 하나씩 바꿔 검증합니다. 마지막으로 1번째 줄의 `id`를 `Track A`로 바꾸고 2번째 줄의 `license`를 `MIT`로 바꿔 함께 검증합니다. | 앞의 경우는 모두 통과하고 받은 값 그대로 담깁니다. 가운데 경우는 각각 `tracks.jsonl`의 2번째 줄을 가리키는 오류 하나입니다. 마지막 경우는 1번째 줄과 2번째 줄의 오류가 함께 있습니다. **대소문자를 무시하거나 앞뒤 공백을 잘라 받으면 실패해야 합니다. 목록에 없는 값을 통과시켜 저장에서 `500`이 되어도 실패해야 합니다.** | AI_CONTRACT.md 3.2절과 5절, ADR-067 |
 
 ### `manifest.json`의 경우
 
@@ -127,7 +129,7 @@ TC-5.3.6의 합격 기준입니다. "n번째 줄의 오류"는 `file`이 `tracks
 | 2번째 줄의 `title`을 뺌 / 숫자로 바꿈 | 각각 2번째 줄의 오류. `b1`이 "없는 곡을 가리킨다"는 오류는 나오지 않습니다. |
 | 2번째 줄의 `artist`를 뺌 / `""`로 바꿈 / `null`로 바꿈 | 각각 2번째 줄의 오류 |
 | 2번째 줄의 `license`를 뺌 / `""`로 바꿈 | 각각 2번째 줄의 오류 |
-| 2번째 줄의 `license`를 `All Rights Reserved`, `아무 말`로 바꿈 | 각각 통과. 받은 문자열 그대로 담깁니다. |
+| 2번째 줄의 `license`를 `All Rights Reserved`, `아무 말`로 바꿈 | 각각 2번째 줄의 오류 하나 (허용 목록에 없음, TC-5.3.18) |
 | 2번째 줄의 `attribution`을 뺌 / `""`로 바꿈 | 각각 2번째 줄의 오류 |
 | 3번째 줄의 `duration_ms`를 뺌 / `"60000"`으로 / `60000.5`로 / `true`로 바꿈 | 각각 3번째 줄의 오류 |
 | 3번째 줄의 `duration_ms`를 `0`, `-1`, `2147483648`로 바꿈 | 각각 3번째 줄의 오류 |
@@ -310,7 +312,7 @@ TC-5.6.15와 TC-5.6.16은 이 Epic의 코드가 배포된 뒤에만 확인할 �
 | --- | --- | --- | --- | --- | --- |
 | TC-5.7.1 | S5.7 | unit | 스크립트로 묶음을 만들고, 만든 zip을 어댑터로 읽어 `test-random`(512)을 등록된 모델로 넘겨 검증합니다. 스크립트가 도는 동안 소켓을 여는 함수는 부르면 실패하는 가짜로 바꿉니다. | 출력 폴더에 `sample-music.zip`이 있습니다. 묶음이 오류, 무시한 필드, 정규화한 벡터 없이 통과하고, 가짜가 불리지 않습니다. **규격에 어긋난 묶음을 만들거나 네트워크를 쓰면 실패해야 합니다.** | D-65, AI_CONTRACT.md 3절 |
 | TC-5.7.2 | S5.7 | unit | 스크립트를 서로 다른 폴더에 두 번 돌립니다. | 두 zip이 바이트까지 같습니다. **시드를 고정하지 않거나, 만든 시각이 묶음에 들어가면 실패해야 합니다.** | D-65, E5 S5.7 못 박을 것 |
-| TC-5.7.3 | S5.7 | unit | 만든 묶음의 내용을 봅니다. | 곡은 하나이고 `id`가 `sample_moonlight_sonata`, `audio_file`이 `sample_moonlight_sonata.mp3`, `duration_ms`가 `335539`, `artist`가 `Ludwig van Beethoven`, `license`가 `Public Domain`이며, `attribution`에 `Paul Pitman`과 `Musopen`이 있습니다. 구간은 여덟 개 이상이고 길이가 모두 같지는 않으며, 모든 구간이 곡의 길이 안에 있고, 어느 구간에도 들지 않는 부분이 있습니다. 평가 라벨이 있는 구간과 없는 구간이 각각 하나 이상 있습니다. `manifest.json`의 모델은 `test-random`(512) 하나뿐이고, 벡터는 구간마다 다릅니다. **`muq-mulan`의 이름으로 벡터를 담거나, 곡의 값이 D-65와 다르면 실패해야 합니다.** | D-65, E5 S5.7 못 박을 것 |
+| TC-5.7.3 | S5.7 | unit | 만든 묶음의 내용을 봅니다. | 곡은 하나이고 `id`가 `sample_moonlight_sonata`, `audio_file`이 `sample_moonlight_sonata.mp3`, `duration_ms`가 `335539`, `artist`가 `Ludwig van Beethoven`, `license`가 `CC-PDM-1.0`이며, `attribution`에 `Paul Pitman`과 `Musopen`이 있습니다. 구간은 여덟 개 이상이고 길이가 모두 같지는 않으며, 모든 구간이 곡의 길이 안에 있고, 어느 구간에도 들지 않는 부분이 있습니다. 평가 라벨이 있는 구간과 없는 구간이 각각 하나 이상 있습니다. `manifest.json`의 모델은 `test-random`(512) 하나뿐이고, 벡터는 구간마다 다릅니다. **`muq-mulan`의 이름으로 벡터를 담거나, 곡의 값이 D-65와 다르면 실패해야 합니다.** | D-65, E5 S5.7 못 박을 것 |
 | TC-5.7.4 | S5.7 | integration | 가짜 `ObjectStorage`에 `audio/sample_moonlight_sonata.mp3`를 두고, 스크립트가 만든 묶음을 관리자의 쿠키로 `POST /api/admin/bundles`에 두 번 올립니다. 그 키를 뺀 뒤 한 번 더 올립니다. | 처음에는 `200`이며 `music.tracks`가 `[{"id": "sample_moonlight_sonata", "version_no": 1}]`이고 `ignored_fields`와 `normalized_embeddings`가 빈 목록입니다. 다음에는 `version_no`가 `2`입니다. 키를 뺀 뒤에는 `422`입니다. | API.md 4.9절, D-65 |
 
 ## S5.8 운영 SQL과 문서
@@ -327,7 +329,7 @@ TC-5.6.15와 TC-5.6.16은 이 Epic의 코드가 배포된 뒤에만 확인할 �
 - 독자에게 서명된 음원 주소가 나가는지, `is_excluded`인 곡과 구간이 없는 곡이 검색에서 빠지는지는 E6에서 판정합니다. 이 Epic은 그 값이 저장되고 관리자의 조회에 보이는지만 봅니다.
 - 음원 파일의 내용은 판정하지 않습니다. 파일이 재생되는 형식인지, 실제 길이가 `duration_ms`와 같은지, 구간의 위치가 음악의 구조에 맞는지는 음악팀의 일이며 백엔드는 검사하지 않습니다.
 - 예시 음악 묶음의 구간과 벡터는 뜻이 없는 자리 채움입니다. 구간이 음악의 구조와 맞지 않는 것은 결함이 아닙니다(D-65).
-- `license`의 값이 실제 라이선스의 이름인지, `attribution`이 맞는 문구인지는 판정하지 않습니다. 백엔드는 비어 있지 않은 문자열이면 그대로 저장합니다(D-62).
+- `license`의 값이 그 곡의 실제 라이선스와 맞는지, `attribution`이 맞는 문구인지는 판정하지 않습니다. 백엔드는 `license`가 허용 목록에 있는지와 `attribution`이 비어 있지 않은지만 봅니다(ADR-067, D-62).
 - 곡의 `title`이 빈 문자열인 것은 판정하지 않습니다. 규격이 비어 있지 않아야 한다고 정한 것은 `artist`, `license`, `attribution`입니다(AI_CONTRACT.md 3.2절).
 - 서로 다른 두 곡이 같은 음원 파일을 가리키는 묶음 둘이 동시에 올라왔을 때의 응답은 판정하지 않습니다. 한쪽이 `500`이 될 수 있습니다(ADR-065).
 - 아직 적재된 적이 없는 같은 곡을 서로 다른 음원 파일로 담은 묶음 둘이 동시에 올라왔을 때의 응답은 판정하지 않습니다. 나중에 온 요청이 `500`이 됩니다(ADR-065). 그 요청이 앞의 요청의 음원을 바꾸지 않는다는 것은 음악 저장소의 통합 테스트(`tests/music/test_repository.py`)가 판정합니다.

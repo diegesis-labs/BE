@@ -282,7 +282,7 @@ erDiagram
     text title
     text artist
     int duration_ms "곡의 길이. 0보다 큼 (CHECK)"
-    text license
+    text license "라이선스의 SPDX 식별자. 허용 목록의 값만 (CHECK)"
     text attribution "화면에 표시할 저작자 표기"
     text storage_key UK "오브젝트 저장소 안의 키. 예: audio/track_0001100.mp3"
     boolean is_excluded "검색에서 뺀 곡인지. 기본값 false. SQL로만 바꿈"
