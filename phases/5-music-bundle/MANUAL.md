@@ -255,7 +255,7 @@ curl -s -o /dev/null -D - -H 'Range: bytes=0-1023' -H 'Origin: http://localhost:
     - 체크한 날짜: 2026-12-7
     - S1의 `Content-Range`: bytes 0-1023/10741745
     - S1의 `Access-Control-Allow-Origin`: 있다. [http://localhost:5173](http://localhost:5173)
-    - S3의 상태 코드: 400.
+    - S3의 상태 코드: 403.
     - 표와 다른 응답(번호, 실제 상태 코드와 본문. 없으면 "없음"): 403
       ```xml
       <?xml version="1.0" encoding="UTF-8"?>
