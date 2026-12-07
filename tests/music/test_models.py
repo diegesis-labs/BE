@@ -535,6 +535,29 @@ def test_the_validation_and_the_constraint_allow_the_same_licenses() -> None:
     assert in_constraint == ALLOWED_LICENSES == set(EXPECTED_LICENSES)
 
 
+async def test_the_migrated_constraint_allows_the_same_licenses_as_the_validation(
+    db_engine: AsyncEngine,
+) -> None:
+    """TC-5.1.16, 4차 리뷰 TST-1: 마이그레이션이 데이터베이스에 만든 CHECK 제약의 목록이 검증의
+    목록과 같다.
+
+    데이터베이스의 제약은 모델이 아니라 마이그레이션이 만든다. 그리고 alembic check
+    (tests/core/test_database.py)는 CHECK의 내용을 견주지 않는다. 그래서 마이그레이션의 목록에만
+    값을 더하면 위의 테스트들은 모두 초록이고, 검증이 거부하는 값을 SQL로는 넣을 수 있게 된다.
+    """
+    async with db_engine.connect() as connection:
+        definition = await connection.scalar(
+            text(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE conrelid = 'tracks'::regclass AND conname = 'ck_tracks_license_allowed'"
+            )
+        )
+    assert isinstance(definition, str)
+    in_constraint = set(re.findall(r"'([^']*)'", definition))
+
+    assert in_constraint == ALLOWED_LICENSES == set(EXPECTED_LICENSES)
+
+
 async def test_tracks_rejects_zero_duration_and_accepts_one(db_engine: AsyncEngine) -> None:
     violation = await rejection(db_engine, INSERT_TRACK, **track_params("track_a", duration_ms=0))
 
