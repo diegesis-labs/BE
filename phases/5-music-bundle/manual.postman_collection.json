@@ -38,7 +38,7 @@
   ],
   "item": [
     {
-      "name": "0. 적재 (U1~U5)",
+      "name": "0. 적재 (U1~U4)",
       "item": [
         {
           "name": "U1 · sample-music-missing-audio.zip 올리기 → 422",
@@ -198,46 +198,6 @@
               ]
             },
             "description": "BUNDLE_INVALID. detail의 항목이 tracks.jsonl의 line_no 1을 가리키고, reason에 sample_moonlight_sonata.mp3가 있다. 이미 적재된 곡의 음원 파일 이름을 바꾼 묶음이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
-          }
-        },
-        {
-          "name": "U5 · sample-music-bad-license.zip 올리기 → 422",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Cookie",
-                "value": "diegesis_session={{admin}}",
-                "type": "text"
-              },
-              {
-                "key": "Origin",
-                "value": "http://localhost:5173",
-                "type": "text"
-              }
-            ],
-            "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "file",
-                  "type": "file",
-                  "src": "samples/sample-music-bad-license.zip"
-                }
-              ]
-            },
-            "url": {
-              "raw": "{{base_url}}/api/admin/bundles",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "api",
-                "admin",
-                "bundles"
-              ]
-            },
-            "description": "BUNDLE_INVALID. detail은 항목 하나이고 file이 tracks.jsonl, line_no가 1이며, reason에 license와 Public Domain이 있다. license가 라이선스 목록에 없는 묶음이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
           }
         }
       ]

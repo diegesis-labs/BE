@@ -1,7 +1,7 @@
 # 5-music-bundle 리뷰 처분 — 4차
 
 > `review-4.md`의 결함 5건(critical 0 · major 1 · minor 4)에 대한 처분. 2026-12-07.
-> 고친 것 3건, 기각 0건, 사람 판단 필요 2건.
+> 고친 것 5건, 기각 0건, 사람 판단 필요 0건. ARC-1과 TST-3은 무인 처분이 사람 판단으로 넘겼고, 사용자가 2026-12-07에 둘 다 A로 정한 뒤 대화형 세션이 고쳤다.
 
 ## 고쳤다
 
@@ -28,12 +28,16 @@
 
 없음
 
-## 사람 판단 필요
+## 사람이 정한 것
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
+무인 처분이 아래 표로 넘겼고, 사용자가 두 항목 모두 A로 정했다(2026-12-07).
+
+| ID | 심각도 | 정한 것 | 처분 |
 |---|---|---|---|
-| ARC-1 | minor | 받는 라이선스를 좁힌 결정이 D-62 안의 날짜를 단 괄호 문장과 ADR-067에 함께 있다. 이 결정이 기술적인지 비기술적인지 | A: 비기술적 — 새 D-번호를 쓴다 / B: 기술적 — D-62의 괄호 문장을 되돌린다 |
-| TST-3 | minor | MANUAL U5가 통합 테스트와 겹치고, 이유가 `422`로는 관찰할 수 없는 "고친 마이그레이션의 제약"을 든다 | A: U5를 뺀다 / B: 이유를 "실제로 띄운 서버에서의 종단 확인"으로 고쳐 남긴다 |
+| ARC-1 | minor | A: 받는 범위는 비기술적 결정이다 | `docs/DECISIONS.md`에 D-66을 새로 쓰고, D-62의 괄호 문장을 "첫 문장은 D-66이 대체했습니다"로 바꿨다. ADR-067은 범위를 D-66으로 링크하고 표기, 목록의 값, 막는 자리를 맡는다. E5 "닫은 결정", testcase.md, AI_CONTRACT.md 3.2절, INFRA.md의 가리킴을 D-66으로 맞췄다 |
+| TST-3 | minor | A: U5를 뺀다 | MANUAL의 U5 행과 체크 항목, `sample-music-bad-license.zip`을 만드는 줄, Postman 컬렉션의 U5 요청을 지웠다. 같은 내용은 `tests/admin/test_router_music_integration.py::test_license_outside_the_allowed_list_is_bundle_invalid_and_nothing_is_saved`가 본다 |
+
+아래는 무인 처분이 넘길 때 적은 내용이다.
 
 ### ARC-1 상세
 
@@ -87,4 +91,4 @@
 - 워킹트리의 `phases/5-music-bundle/MANUAL.md` 262행에 사람이 고친, 커밋하지 않은 변경이 처분 전부터 있다. S1의 `Access-Control-Allow-Origin`을 "없다"에서 "있다. http://localhost:5173"으로 고쳤다. 이 처분의 커밋에 넣지 않았고 그대로 두었다. 그래서 처분이 끝나도 워킹트리가 깨끗하지 않다.
 - 전례: TST-1(major)을 `.claude/skills/phase-review/references/dimensions.md`의 test coverage 전례에 한 줄 더했다.
 
-<!-- disposition: fixed=3 rejected=0 needs-human=2 -->
+<!-- disposition: fixed=5 rejected=0 needs-human=0 -->
