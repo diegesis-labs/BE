@@ -237,7 +237,7 @@
                 "bundles"
               ]
             },
-            "description": "BUNDLE_INVALID. detail은 항목 하나이고 file이 tracks.jsonl, line_no가 1이며, reason에 license와 Public Domain이 있다. license가 허용 목록에 없는 묶음이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+            "description": "BUNDLE_INVALID. detail은 항목 하나이고 file이 tracks.jsonl, line_no가 1이며, reason에 license와 Public Domain이 있다. license가 라이선스 목록에 없는 묶음이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
           }
         }
       ]
@@ -267,7 +267,7 @@
                 "tracks"
               ]
             },
-            "description": "total_count는 1이고 tracks는 한 곡이다. 항목의 필드는 id, title, artist, duration_ms, license, is_excluded, current_version_no, version_count, segment_count, created_at, updated_at뿐이다(attribution과 audio_url이 없다). id는 sample_moonlight_sonata, artist는 Ludwig van Beethoven, duration_ms는 335539, license는 Public Domain, is_excluded는 false다. current_version_no와 version_count는 2이고, segment_count는 U2의 segment_count와 같다. 시각은 2026-12-05T05:12:33Z처럼 초까지만 있고 Z로 끝나며, updated_at이 created_at보다 늦다."
+            "description": "total_count는 1이고 tracks는 한 곡이다. 항목의 필드는 id, title, artist, duration_ms, license, is_excluded, current_version_no, version_count, segment_count, created_at, updated_at뿐이다(attribution과 audio_url이 없다). id는 sample_moonlight_sonata, artist는 Ludwig van Beethoven, duration_ms는 335539, license는 CC-PDM-1.0, is_excluded는 false다. current_version_no와 version_count는 2이고, segment_count는 U2의 segment_count와 같다. 시각은 2026-12-05T05:12:33Z처럼 초까지만 있고 Z로 끝나며, updated_at이 created_at보다 늦다."
           }
         },
         {
@@ -469,7 +469,7 @@
                   "if (body && body.audio_url) {",
                   "  const u = body.audio_url;",
                   "  pm.collectionVariables.set('audio_url', u);",
-                  "  pm.collectionVariables.set('audio_url_tampered', u.slice(0, -1) + (u.slice(-1) === '0' ? '1' : '0'));",
+                  "  pm.collectionVariables.set('audio_url_tampered', u.replace(/(X-Amz-Signature=)([0-9a-f])/, (m, p, c) => p + (c === '0' ? '1' : '0')));",
                   "}"
                 ]
               }

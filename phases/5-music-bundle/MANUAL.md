@@ -37,7 +37,7 @@ docker compose --env-file .env.local up --build -d --wait
 docker compose down -v
 ```
 
-**3. 예시 묶음 셋.** 예시 음악 묶음을 만들고(README의 예시 음악 묶음 절), 그것에서 음원 파일 이름만 저장소에 없는 이름으로 바꾼 묶음과 `license`만 허용 목록에 없는 값으로 바꾼 묶음을 하나씩 더 만든다. `samples/`는 git에 올리지 않는다.
+**3. 예시 묶음 셋.** 예시 음악 묶음을 만들고(README의 예시 음악 묶음 절), 그것에서 음원 파일 이름만 저장소에 없는 이름으로 바꾼 묶음과 `license`만 라이선스 목록에 없는 값으로 바꾼 묶음을 하나씩 더 만든다. `samples/`는 git에 올리지 않는다.
 
 ```bash
 uv run python scripts/make_sample_music_bundle.py
@@ -113,7 +113,7 @@ SQL
 | `reader`             | `manual-reader-token`                             |
 | `outsider`           | `manual-outsider-token`                           |
 | `audio_url`          | 비어 있다. T7을 보내면 채워진다.                              |
-| `audio_url_tampered` | 비어 있다. T7을 보내면 채워진다. `audio_url`의 마지막 글자를 바꾼 값이다. |
+| `audio_url_tampered` | 비어 있다. T7을 보내면 채워진다. `audio_url`에서 서명(`X-Amz-Signature`)의 첫 글자를 바꾼 값이다. |
 
 
 업로드는 `samples/` 아래의 zip을 상대 경로로 보낸다. Postman 설정(Settings → General)의 Working directory를 이 worktree의 최상위 폴더로 바꾸면 그대로 보낼 수 있다. 바꾸지 않으려면 업로드 요청의 Body에서 `file`의 파일을 직접 고른다.
@@ -147,7 +147,7 @@ SQL
 | U2  | `samples/sample-music.zip`               | `200`. 필드는 `bundle_type`, `music`, `ignored_fields`, `normalized_embeddings`뿐이다(`book`이 없다). `bundle_type`은 `music`이다. `music`의 `track_count`는 `1`, `new_track_count`는 `1`, `tracks`는 `[{"id": "sample_moonlight_sonata", "version_no": 1}]`이다. `segment_count`는 여덟 이상이며, 그 값을 아래 "관찰한 값"에 적는다. `ignored_fields`와 `normalized_embeddings`는 `[]`이다. |
 | U3  | `samples/sample-music.zip`               | `200`. `tracks`의 `version_no`가 `2`이고 `new_track_count`가 `0`이다. `track_count`와 `segment_count`는 U2와 같다.                                                                                                                                                                                                                                             |
 | U4  | `samples/sample-music-missing-audio.zip` | `422` `BUNDLE_INVALID`. `detail`의 항목이 `tracks.jsonl`의 `line_no` `1`을 가리키고, `reason`에 `sample_moonlight_sonata.mp3`가 있다. 이미 적재된 곡의 음원 파일 이름을 바꾼 묶음이다.                                                                                                                                                                                               |
-| U5  | `samples/sample-music-bad-license.zip` | `422` `BUNDLE_INVALID`. `detail`은 항목 하나이고 `file`이 `tracks.jsonl`, `line_no`가 `1`이며, `reason`에 `license`와 `Public Domain`이 있다. `license`가 허용 목록(AI_CONTRACT.md 3.2절)에 없는 묶음이다. 그 뒤 T1의 `version_count`가 그대로 `2`다. |
+| U5  | `samples/sample-music-bad-license.zip` | `422` `BUNDLE_INVALID`. `detail`은 항목 하나이고 `file`이 `tracks.jsonl`, `line_no`가 `1`이며, `reason`에 `license`와 `Public Domain`이 있다. `license`가 라이선스 목록(AI_CONTRACT.md 3.2절)에 없는 묶음이다. 그 뒤 T1의 `version_count`가 그대로 `2`다. |
 
 
 - [x] U1~U4의 응답이 표의 "기대하는 응답"과 모두 같다(음악 묶음의 적재, TC-5.6.14).
@@ -157,7 +157,7 @@ SQL
     - U2의 `segment_count`: 10
     - 표와 다른 응답(번호, 실제 상태 코드와 본문. 없으면 "없음"):
 
-- [ ] U5의 응답이 표의 "기대하는 응답"과 같다(허용 목록에 없는 `license`, ADR-067).
+- [ ] U5의 응답이 표의 "기대하는 응답"과 같다(라이선스 목록에 없는 `license`, ADR-067).
   - 테스트로 덮을 수 없는 이유: 자동 테스트는 테스트용 데이터베이스와 가짜 음원 저장소로 돈다. compose로 빌드한 서버가 고친 마이그레이션의 제약과 검증으로 이 묶음을 `422`로 거부하고 곡을 바꾸지 않는 것은 사람이 Postman으로 직접 보기로 했다.
   - 관찰한 값:
     - 체크한 날짜:
@@ -170,7 +170,7 @@ SQL
 
 | 번호  | 요청                                                     | 쿠키      | 기대                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | --- | ------------------------------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T1  | `/api/admin/tracks`                                    | `admin` | `200`. `total_count`는 `1`이고 `tracks`는 한 곡이다. 항목의 필드는 `id`, `title`, `artist`, `duration_ms`, `license`, `is_excluded`, `current_version_no`, `version_count`, `segment_count`, `created_at`, `updated_at`뿐이다(`attribution`과 `audio_url`이 없다). `id`는 `sample_moonlight_sonata`, `artist`는 `Ludwig van Beethoven`, `duration_ms`는 `335539`, `license`는 `Public Domain`, `is_excluded`는 `false`다. `current_version_no`와 `version_count`는 `2`이고, `segment_count`는 U2의 `segment_count`와 같다. 시각은 `2026-12-05T05:12:33Z`처럼 초까지만 있고 `Z`로 끝나며, `updated_at`이 `created_at`보다 늦다.                                                                        |
+| T1  | `/api/admin/tracks`                                    | `admin` | `200`. `total_count`는 `1`이고 `tracks`는 한 곡이다. 항목의 필드는 `id`, `title`, `artist`, `duration_ms`, `license`, `is_excluded`, `current_version_no`, `version_count`, `segment_count`, `created_at`, `updated_at`뿐이다(`attribution`과 `audio_url`이 없다). `id`는 `sample_moonlight_sonata`, `artist`는 `Ludwig van Beethoven`, `duration_ms`는 `335539`, `license`는 `CC-PDM-1.0`, `is_excluded`는 `false`다. `current_version_no`와 `version_count`는 `2`이고, `segment_count`는 U2의 `segment_count`와 같다. 시각은 `2026-12-05T05:12:33Z`처럼 초까지만 있고 `Z`로 끝나며, `updated_at`이 `created_at`보다 늦다.                                                                        |
 | T2  | `/api/admin/tracks?sort=recent&limit=1&offset=0`       | `admin` | `200`. `total_count`는 `1`이고 곡이 하나다.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | T3  | `/api/admin/tracks?q=MOONLIGHT`                        | `admin` | `200`. `total_count`는 `1`이다. 제목에 든 말을 대소문자를 가리지 않고 찾는다.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | T4  | `/api/admin/tracks?q=sample_moon`                      | `admin` | `200`. `total_count`는 `1`이다. 곡 ID가 이 말로 시작한다.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -248,7 +248,7 @@ T7을 먼저 보내 `audio_url`을 변수에 담는다. 그다음 아래 요청�
 | --- | ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | S1  | `{{audio_url}}`          | `http://localhost:5173` | `206`. 응답 헤더의 `Content-Range`가 `bytes 0-1023/`으로 시작하고, `Access-Control-Allow-Origin`이 `http://localhost:5173`이다. 본문은 1,024바이트다. |
 | S2  | `{{audio_url}}`          | `https://evil.example`  | `206`. 응답 헤더에 `Access-Control-Allow-Origin`이 없다. 허용하지 않은 출처다.                                                                   |
-| S3  | `{{audio_url_tampered}}` | `http://localhost:5173` | `403`. 서명의 마지막 글자를 바꾼 주소다. 음원이 내려오지 않는다.                                                                                        |
+| S3  | `{{audio_url_tampered}}` | `http://localhost:5173` | `403`. 서명(`X-Amz-Signature`)의 첫 글자를 바꾼 주소다. 음원이 내려오지 않는다.                                                                                        |
 
 
 Postman이 주소의 쿼리를 다시 인코딩해 S1이 `403`이면, T7의 응답에서 `audio_url`을 복사해 아래 명령으로 대신 확인한다. 출력의 첫 줄(상태)과 `content-range`, `access-control-allow-origin` 헤더를 본다. 복사한 주소를 이 파일이나 다른 곳에 붙여 두지 않는다.

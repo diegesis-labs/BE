@@ -57,7 +57,7 @@ class TrackModel(Base):
         # 곡의 ID는 AI 레포가 붙인 것이며, 주소와 음원 키에 들어가므로 데이터베이스에서도 지킨다.
         CheckConstraint("id ~ '^[a-z0-9_-]{1,64}$'", name="id_format"),
         CheckConstraint("duration_ms > 0", name="duration_ms_positive"),
-        # SQL로 직접 넣는 값도 허용 목록을 벗어나지 못하게 한다(ADR-067).
+        # SQL로 직접 넣는 값도 라이선스 목록을 벗어나지 못하게 한다(ADR-067).
         CheckConstraint(_LICENSE_CHECK, name="license_allowed"),
     )
 

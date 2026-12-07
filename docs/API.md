@@ -714,7 +714,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 보이는 범위에서 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 그래서 구간이 끝나서 멈췄거나 후보를 모두 넘겼다면, 다음 페이지에서 다시 곡이 나옵니다.
     - 후보의 `recommendation_id`는 다음 위치 알림의 `current_recommendation_id`와 4.8절의 반응 기록에 씁니다.
     - `liked`는 사용자가 그 곡에 좋아요를 누른 상태인지를 나타냅니다.
-    - `license`와 `attribution`은 모든 곡에 있으며 비어 있지 않습니다. `license`는 라이선스의 SPDX 식별자이며, 올 수 있는 값은 [AI_CONTRACT.md 3.2절](AI_CONTRACT.md#32-tracksjsonl)의 허용 목록입니다. 프론트엔드는 재생 중인 곡의 정보와 함께 `attribution`을 보여 줍니다.
+    - `license`와 `attribution`은 모든 곡에 있으며 비어 있지 않습니다. `license`는 라이선스의 SPDX 식별자이며, 올 수 있는 값은 [AI_CONTRACT.md 3.2절](AI_CONTRACT.md#32-tracksjsonl)의 라이선스 목록입니다. 프론트엔드는 재생 중인 곡의 정보와 함께 `attribution`을 보여 줍니다.
     - `audio_url`은 서명된 주소입니다. 서명된 주소는 정해진 시간 동안만 유효한 임시 주소이며, 음원 파일은 이 주소로만 받을 수 있습니다. 그러므로 프론트엔드는 다음 세 가지를 지켜야 합니다.
       - `audio_url`을 저장해 두었다가 나중에 다시 쓰지 않습니다. 이 주소는 `audio_url_expires_at`에 적힌 시각이 지나면 쓸 수 없게 됩니다.
       - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시는 형태를 보여 주기 위해 쿼리의 일부와 서명을 줄여 적은 것입니다.

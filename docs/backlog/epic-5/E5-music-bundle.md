@@ -141,7 +141,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 
 **못 박을 것**:
 
-- `tracks.license`에는 AI_CONTRACT.md 3.2절의 허용 목록에 있는 값만 들어가게 `CHECK` 제약을 둡니다. 검증이 받는 값과 이 제약이 받는 값은 언제나 같아야 합니다(ADR-067).
+- `tracks.license`에는 AI_CONTRACT.md 3.2절의 라이선스 목록에 있는 값만 들어가게 `CHECK` 제약을 둡니다. 검증이 받는 값과 이 제약이 받는 값은 언제나 같아야 합니다(ADR-067).
 - 테이블의 이름, 컬럼, 타입, 제약, 인덱스는 ARCHITECTURE.md 6절의 그림과 설명을 그대로 따릅니다. README의 SQL과 이후 Epic의 검색이 이 스키마에 기대기 때문입니다.
 - `tracks`의 행은 언제나 곡 ID의 오름차순으로 잠그고, 잠근 뒤에 `version_no`를 읽습니다. 순서가 다르면 곡이 겹치는 두 묶음이 서로를 기다리며 멈추고, 잠그기 전에 읽으면 두 적재가 같은 번호를 계산합니다(ADR-060).
 - 이미 있는 곡을 다시 저장하면 제목, 아티스트, 길이, 라이선스, 저작자 표기와 `updated_at`만 바꿉니다. `created_at`, `storage_key`, `is_excluded`는 바꾸지 않습니다.
@@ -194,7 +194,7 @@ flowchart TD
   IN["입력<br/>읽은 묶음, 등록된 임베딩 모델의 목록,<br/>받는 음악 묶음의 규격 버전 번호,<br/>이미 적재된 곡의 ID와 음원 키"] --> T{"bundle_type이 music이고<br/>schema_version_no가 받는 번호와 같은가"}
   T -- "아니다" --> STOP["manifest.json의 오류 하나로 끝낸다<br/>나머지 파일은 검사하지 않는다"]
   T -- "그렇다" --> M["manifest.json 검사<br/>필수 필드와 타입<br/>embedding_models를 등록된 모델과 대조<br/>files와 embedding_models의 짝"]
-  M --> TR["tracks.jsonl 검사<br/>곡이 하나 이상, 필수 필드와 타입<br/>곡 ID와 음원 파일 이름의 형식, ID의 중복<br/>artist, license, attribution이 비어 있지 않은가<br/>license가 허용 목록에 있는가<br/>duration_ms의 범위"]
+  M --> TR["tracks.jsonl 검사<br/>곡이 하나 이상, 필수 필드와 타입<br/>곡 ID와 음원 파일 이름의 형식, ID의 중복<br/>artist, license, attribution이 비어 있지 않은가<br/>license가 라이선스 목록에 있는가<br/>duration_ms의 범위"]
   TR --> AU["음원 파일 이름 검사<br/>묶음 안의 두 곡이 같은 파일을 가리키는가<br/>이미 적재된 곡의 파일 이름이 바뀌었는가<br/>이미 적재된 다른 곡의 파일을 가리키는가"]
   AU --> SG["segments.jsonl 검사<br/>필수 필드와 타입, ID의 길이와 중복<br/>track_id가 묶음에 있는 곡인가<br/>0 이상의 start_ms가 end_ms보다 작고<br/>end_ms가 곡의 길이를 넘지 않는가<br/>평가 라벨(값이 있을 때)"]
   SG --> V["벡터 파일 검사 (모델마다)<br/>값의 수가 차원과 같은가<br/>NaN, 무한대, 길이 0<br/>모든 구간에 벡터가 하나씩, 없는 구간을 가리키지 않는가"]
@@ -217,7 +217,7 @@ flowchart TD
 - 어댑터는 음악 묶음의 파일도 Epic 3과 같은 규칙으로 읽습니다. 읽지 못한 것은 오류 항목으로 돌려주고, 한 파일을 읽지 못해도 나머지를 읽으며, 규격은 검사하지 않습니다. 책 묶음을 읽은 결과는 바뀌지 않습니다.
 - 오류마다 `file`과 `reason`을 담고, `tracks.jsonl`과 `segments.jsonl`의 줄에서 난 오류에는 `line_no`를 담습니다. `manifest.json`과 벡터 파일의 오류에는 `line_no`가 없습니다. 곡이 하나도 없다는 오류는 `tracks.jsonl`의 `line_no` 없는 오류입니다.
 - 곡의 ID는 `^[a-z0-9_-]{1,64}$`에, 음원 파일의 이름은 `^[a-z0-9_.-]{1,100}$`에 맞아야 합니다. 음원의 키는 `audio/` 뒤에 음원 파일의 이름을 붙인 값입니다(ADR-062).
-- `artist`, `license`, `attribution`은 빈 문자열을 받지 않습니다. `license`는 AI_CONTRACT.md 3.2절의 허용 목록에 있는 값만 받으며, 대소문자와 글자 하나까지 같아야 합니다. 목록에 없는 값은 `tracks.jsonl`의 그 줄을 가리키는 오류 하나입니다(ADR-067).
+- `artist`, `license`, `attribution`은 빈 문자열을 받지 않습니다. `license`는 AI_CONTRACT.md 3.2절의 라이선스 목록에 있는 값만 받으며, 대소문자와 글자 하나까지 같아야 합니다. 목록에 없는 값은 `tracks.jsonl`의 그 줄을 가리키는 오류 하나입니다(ADR-067).
 - `duration_ms`는 1 이상이고, `duration_ms`, `start_ms`, `end_ms`는 2,147,483,647 이하입니다. `bool`은 정수로 받지 않습니다(ADR-065).
 - 구간은 `0 <= start_ms < end_ms <= duration_ms`만 검사합니다. 구간의 길이, 구간끼리의 겹침, 곡 전체를 덮는지는 검사하지 않습니다(ADR-061).
 - 구간의 ID는 묶음 전체에서 겹치지 않아야 하고 UTF-8로 200바이트 이하입니다. 서로 다른 곡의 구간이라도 같은 ID를 쓸 수 없습니다. 벡터 파일이 구간을 ID로만 가리키기 때문입니다.

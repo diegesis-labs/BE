@@ -473,14 +473,14 @@ async def test_tracks_rejects_malformed_id(db_engine: AsyncEngine, track_id: str
 
 # --- TC-5.1.16 --------------------------------------------------------------
 
-# docs/AI_CONTRACT.md 3.2절의 허용 목록. 구현의 상수를 가져오지 않고 여기에 따로 적는다. 그래야
+# docs/AI_CONTRACT.md 3.2절의 라이선스 목록. 구현의 상수를 가져오지 않고 여기에 따로 적는다. 그래야
 # 구현의 목록에서 값을 빼거나 더했을 때 테스트가 빨개진다(ADR-067).
 EXPECTED_LICENSES = [
     f"CC-{kind}-{version}"
     for kind in ("BY", "BY-SA", "BY-NC", "BY-NC-SA", "BY-ND", "BY-NC-ND")
     for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
 ] + ["CC0-1.0", "CC-PDM-1.0"]
-# 허용 목록에 없는 표기. 대소문자, 공백, 없는 버전, 유형의 이름, CC가 아닌 라이선스.
+# 라이선스 목록에 없는 표기. 대소문자, 공백, 없는 버전, 유형의 이름, CC가 아닌 라이선스.
 REFUSED_LICENSES = [
     "CC BY 4.0",
     "cc-by-4.0",
@@ -498,7 +498,7 @@ REFUSED_LICENSES = [
 
 
 async def test_tracks_accepts_every_license_of_the_allowed_list(db_engine: AsyncEngine) -> None:
-    """TC-5.1.16: 허용 목록의 서른두 값은 모두 들어간다."""
+    """TC-5.1.16: 라이선스 목록의 서른두 값은 모두 들어간다."""
     for no, license_name in enumerate(EXPECTED_LICENSES):
         await execute(db_engine, INSERT_TRACK, **track_params(f"t{no}", license=license_name))
 
@@ -511,7 +511,7 @@ async def test_tracks_accepts_every_license_of_the_allowed_list(db_engine: Async
 async def test_tracks_rejects_license_outside_the_allowed_list(
     db_engine: AsyncEngine, license_name: str
 ) -> None:
-    """TC-5.1.16: 허용 목록에 없는 값은 CHECK 제약 위반이다. SQL로 직접 넣어도 막힌다."""
+    """TC-5.1.16: 라이선스 목록에 없는 값은 CHECK 제약 위반이다. SQL로 직접 넣어도 막힌다."""
     violation = await rejection(
         db_engine, INSERT_TRACK, **track_params("track_a", license=license_name)
     )

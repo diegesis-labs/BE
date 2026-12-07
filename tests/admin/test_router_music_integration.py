@@ -479,7 +479,7 @@ def test_audio_file_that_conflicts_with_a_track_is_bundle_invalid_on_that_line(
     assert current_versions(clean_db) == [("track_a", 1), ("track_b", 1), ("track_c", 1)]
 
 
-# --- ADR-067: 허용 목록에 없는 license ------------------------------------------
+# --- ADR-067: 라이선스 목록에 없는 license ------------------------------------------
 
 
 @pytest.mark.parametrize("license_name", ["Public Domain", "cc-by-4.0", "MIT"])

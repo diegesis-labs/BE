@@ -740,7 +740,7 @@ def _license(item: Mapping[str, object], report: Report) -> str | None:
     value = _non_empty_text(item, "license", report)
     if value is not None and value not in ALLOWED_LICENSES:
         report(
-            f"license({show(value)})가 허용 목록에 없습니다. docs/AI_CONTRACT.md 3.2절의 SPDX "
+            f"license({show(value)})가 라이선스 목록에 없습니다. docs/AI_CONTRACT.md 3.2절의 SPDX "
             "식별자 가운데 하나를 적어야 합니다(예: CC-BY-4.0, CC0-1.0, CC-PDM-1.0)."
         )
         return None

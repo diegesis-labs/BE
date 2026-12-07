@@ -602,14 +602,14 @@ def test_track_id_in_the_format_passes(track_id: str) -> None:
     assert result.track_line_nos == {"track_a": 1, "track_b": 2, track_id: 3}
 
 
-# docs/AI_CONTRACT.md 3.2절의 허용 목록. 구현의 상수를 가져오지 않고 여기에 따로 적는다. 그래야
+# docs/AI_CONTRACT.md 3.2절의 라이선스 목록. 구현의 상수를 가져오지 않고 여기에 따로 적는다. 그래야
 # 구현의 목록에서 값을 빼거나 더했을 때 테스트가 빨개진다(ADR-067).
 EXPECTED_LICENSES = [
     f"CC-{kind}-{version}"
     for kind in ("BY", "BY-SA", "BY-NC", "BY-NC-SA", "BY-ND", "BY-NC-ND")
     for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
 ] + ["CC0-1.0", "CC-PDM-1.0"]
-# 허용 목록에 없는 표기. 대소문자, 공백, 없는 버전, 유형의 이름, CC가 아닌 라이선스.
+# 라이선스 목록에 없는 표기. 대소문자, 공백, 없는 버전, 유형의 이름, CC가 아닌 라이선스.
 REFUSED_LICENSES = [
     "CC BY 4.0",
     "cc-by-4.0",
@@ -634,7 +634,7 @@ def test_the_allowed_licenses_are_the_thirty_two_of_the_contract() -> None:
 
 @pytest.mark.parametrize("license_name", EXPECTED_LICENSES)
 def test_license_in_the_allowed_list_passes_as_written(license_name: str) -> None:
-    """TC-5.3.18: 2번째 줄의 license가 허용 목록의 값이면 통과하고 받은 값 그대로 담긴다."""
+    """TC-5.3.18: 2번째 줄의 license가 라이선스 목록의 값이면 통과하고 받은 값 그대로 담긴다."""
     tracks = assert_passes(validate_draft(changed(put_field("tracks", 2, "license", license_name))))
 
     assert track_of(tracks, "track_b").license == license_name
@@ -642,7 +642,7 @@ def test_license_in_the_allowed_list_passes_as_written(license_name: str) -> Non
 
 @pytest.mark.parametrize("license_name", REFUSED_LICENSES)
 def test_license_outside_the_allowed_list_is_one_error_on_its_line(license_name: str) -> None:
-    """TC-5.3.18: 허용 목록에 없는 license는 tracks.jsonl의 그 줄을 가리키는 오류 하나다.
+    """TC-5.3.18: 라이선스 목록에 없는 license는 tracks.jsonl의 그 줄을 가리키는 오류 하나다.
 
     대소문자를 무시하거나 앞뒤 공백을 잘라 받으면 틀린 것이다. 통과시키면 저장에서 CHECK 제약에
     걸려 500이 된다(ADR-067).
@@ -829,7 +829,7 @@ def test_track_text_that_cannot_be_stored_is_one_error_on_that_field(
 
 
 def test_emoji_and_hangul_in_track_text_are_kept_as_they_are() -> None:
-    """TC-5.3.16: 이모지와 한글은 통과하고 글자가 그대로 담긴다. license는 허용 목록의 값만
+    """TC-5.3.16: 이모지와 한글은 통과하고 글자가 그대로 담긴다. license는 라이선스 목록의 값만
     받으므로(ADR-067) 여기서 바꾸지 않는다."""
     values = {
         "title": "조용한 거리 🌙",

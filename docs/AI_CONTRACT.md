@@ -116,17 +116,17 @@ flowchart LR
 | `artist` | 필수 | 아티스트의 이름입니다. 빈 문자열은 받지 않습니다. |
 | `duration_ms` | 필수 | 곡의 길이를 밀리초로 적습니다. 1 이상의 정수로 적으며, 소수점 아래는 버립니다. |
 | `audio_file` | 필수 | 오브젝트 저장소에 올린 음원 파일의 이름입니다(3.5절). 폴더 없이 파일 이름만 적습니다. 영소문자, 숫자, 밑줄, 하이픈, 마침표만 쓸 수 있고 100자 이하여야 하며, `<곡의 ID>.mp3`처럼 곡의 ID에 확장자를 붙인 이름을 권합니다. 곡마다 다른 파일이어야 하며, 두 곡이 같은 음원 파일을 가리킬 수 없습니다. |
-| `license` | 필수 | 라이선스의 [SPDX 식별자](https://spdx.org/licenses/)입니다(예: `CC-BY-NC-SA-3.0`, `CC0-1.0`, `CC-PDM-1.0`). 아래의 허용 목록에 있는 값만 받으며, 대소문자와 글자 하나까지 같아야 합니다. |
+| `license` | 필수 | 라이선스의 [SPDX 식별자](https://spdx.org/licenses/)입니다(예: `CC-BY-NC-SA-3.0`, `CC0-1.0`, `CC-PDM-1.0`). 아래의 라이선스 목록에 있는 값만 받으며, 대소문자와 글자 하나까지 같아야 합니다. |
 | `attribution` | 필수 | 화면에 표시할 저작자 표기 문구입니다. 빈 문자열은 받지 않습니다. 표기가 의무가 아닌 음원에도 곡의 제목과 아티스트를 담은 문구를 적습니다. |
 
-백엔드는 아래의 허용 목록에 있는 라이선스의 음원이면 그 조건(비영리, 변경 금지 등)과 관계없이 받습니다. 그 대신 곡마다 아티스트, 라이선스, 저작자 표기를 반드시 기록해서, 나중에 문제가 되는 음원을 찾아 검색에서 빼거나 지울 수 있게 합니다([DECISIONS.md](DECISIONS.md)의 D-62).
+백엔드는 아래의 라이선스 목록에 있는 라이선스의 음원이면 그 조건(비영리, 변경 금지 등)과 관계없이 받습니다. 그 대신 곡마다 아티스트, 라이선스, 저작자 표기를 반드시 기록해서, 나중에 문제가 되는 음원을 찾아 검색에서 빼거나 지울 수 있게 합니다([DECISIONS.md](DECISIONS.md)의 D-62).
 
 ```json
 {"id": "track_0001100", "title": "Quiet Streets", "artist": "Example Artist", "duration_ms": 184000, "audio_file": "track_0001100.mp3", "license": "CC-BY-NC-SA-3.0", "attribution": "Quiet Streets by Example Artist, CC BY-NC-SA 3.0"}
 {"id": "track_0001101", "title": "Moonlight Sonata, 1st Movement", "artist": "Example Pianist", "duration_ms": 362000, "audio_file": "track_0001101.mp3", "license": "CC-PDM-1.0", "attribution": "Moonlight Sonata, 1st Movement, performed by Example Pianist"}
 ```
 
-`license`에 넣을 수 있는 값은 다음 서른두 개입니다([ADR-067](ADR.md#adr-067-곡의-라이선스는-spdx-식별자의-허용-목록으로-받는다)).
+`license`에 넣을 수 있는 값은 다음 서른두 개입니다([ADR-067](ADR.md#adr-067-곡의-라이선스는-spdx-식별자의-라이선스-목록으로-받는다)).
 
 | 라이선스 | 넣는 값 |
 | --- | --- |
@@ -347,7 +347,7 @@ pd.DataFrame(rows).to_parquet("segment_embeddings.muq-mulan.parquet", index=Fals
 - 책의 ID가 4.1절의 형식을 지키는지 검사합니다.
 - 곡의 ID와 음원 파일의 이름이 3.2절의 형식을 지키는지 검사합니다.
 - 곡의 `artist`, `license`, `attribution`이 비어 있지 않은지 검사합니다.
-- 곡의 `license`가 3.2절의 허용 목록에 있는 값인지 검사합니다.
+- 곡의 `license`가 3.2절의 라이선스 목록에 있는 값인지 검사합니다.
 - 장면의 ID와 구간의 ID가 UTF-8로 200바이트 이하인지 검사합니다(3.3절, 4.3절).
 - ID가 한 파일 안에서 중복되지 않는지 검사합니다.
 - 구간이 가리키는 곡, 벡터가 가리키는 구간이나 장면이 실제로 있는지 검사합니다.
