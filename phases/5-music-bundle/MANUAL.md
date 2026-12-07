@@ -37,7 +37,7 @@ docker compose --env-file .env.local up --build -d --wait
 docker compose down -v
 ```
 
-**3. 예시 묶음 둘.** 예시 음악 묶음을 만들고(README의 예시 음악 묶음 절), 그것에서 음원 파일 이름만 저장소에 없는 이름으로 바꾼 묶음을 하나 더 만든다. `samples/`는 git에 올리지 않는다.
+**3. 예시 묶음 셋.** 예시 음악 묶음을 만들고(README의 예시 음악 묶음 절), 그것에서 음원 파일 이름만 저장소에 없는 이름으로 바꾼 묶음과 `license`만 허용 목록에 없는 값으로 바꾼 묶음을 하나씩 더 만든다. `samples/`는 git에 올리지 않는다.
 
 ```bash
 uv run python scripts/make_sample_music_bundle.py
@@ -45,15 +45,21 @@ uv run python scripts/make_sample_music_bundle.py
 uv run python - <<'PY'
 import zipfile
 
-src, dst = "samples/sample-music.zip", "samples/sample-music-missing-audio.zip"
-with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
-    for item in zin.infolist():
-        data = zin.read(item)
-        if item.filename == "tracks.jsonl":
-            assert b"sample_moonlight_sonata.mp3" in data
-            data = data.replace(b"sample_moonlight_sonata.mp3", b"no_such_audio.mp3")
-        zout.writestr(item.filename, data)
-print("만들었다:", dst)
+src = "samples/sample-music.zip"
+# (만들 파일, tracks.jsonl에서 바꿀 글자, 바꿔 넣을 글자)
+variants = [
+    ("samples/sample-music-missing-audio.zip", b"sample_moonlight_sonata.mp3", b"no_such_audio.mp3"),
+    ("samples/sample-music-bad-license.zip", b'"license":"CC-PDM-1.0"', b'"license":"Public Domain"'),
+]
+for dst, old, new in variants:
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item)
+            if item.filename == "tracks.jsonl":
+                assert old in data, old
+                data = data.replace(old, new)
+            zout.writestr(item.filename, data)
+    print("만들었다:", dst)
 PY
 ```
 
@@ -141,6 +147,7 @@ SQL
 | U2  | `samples/sample-music.zip`               | `200`. 필드는 `bundle_type`, `music`, `ignored_fields`, `normalized_embeddings`뿐이다(`book`이 없다). `bundle_type`은 `music`이다. `music`의 `track_count`는 `1`, `new_track_count`는 `1`, `tracks`는 `[{"id": "sample_moonlight_sonata", "version_no": 1}]`이다. `segment_count`는 여덟 이상이며, 그 값을 아래 "관찰한 값"에 적는다. `ignored_fields`와 `normalized_embeddings`는 `[]`이다. |
 | U3  | `samples/sample-music.zip`               | `200`. `tracks`의 `version_no`가 `2`이고 `new_track_count`가 `0`이다. `track_count`와 `segment_count`는 U2와 같다.                                                                                                                                                                                                                                             |
 | U4  | `samples/sample-music-missing-audio.zip` | `422` `BUNDLE_INVALID`. `detail`의 항목이 `tracks.jsonl`의 `line_no` `1`을 가리키고, `reason`에 `sample_moonlight_sonata.mp3`가 있다. 이미 적재된 곡의 음원 파일 이름을 바꾼 묶음이다.                                                                                                                                                                                               |
+| U5  | `samples/sample-music-bad-license.zip` | `422` `BUNDLE_INVALID`. `detail`은 항목 하나이고 `file`이 `tracks.jsonl`, `line_no`가 `1`이며, `reason`에 `license`와 `Public Domain`이 있다. `license`가 허용 목록(AI_CONTRACT.md 3.2절)에 없는 묶음이다. 그 뒤 T1의 `version_count`가 그대로 `2`다. |
 
 
 - [x] U1~U4의 응답이 표의 "기대하는 응답"과 모두 같다(음악 묶음의 적재, TC-5.6.14).
@@ -149,6 +156,12 @@ SQL
     - 체크한 날짜: 2026-12-7
     - U2의 `segment_count`: 10
     - 표와 다른 응답(번호, 실제 상태 코드와 본문. 없으면 "없음"):
+
+- [ ] U5의 응답이 표의 "기대하는 응답"과 같다(허용 목록에 없는 `license`, ADR-067).
+  - 테스트로 덮을 수 없는 이유: 자동 테스트는 테스트용 데이터베이스와 가짜 음원 저장소로 돈다. compose로 빌드한 서버가 고친 마이그레이션의 제약과 검증으로 이 묶음을 `422`로 거부하고 곡을 바꾸지 않는 것은 사람이 Postman으로 직접 보기로 했다.
+  - 관찰한 값:
+    - 체크한 날짜:
+    - 표와 다른 응답(실제 상태 코드와 본문. 없으면 "없음"):
 
 ## 관리자용 세 경로 (TC-5.6.14)
 
