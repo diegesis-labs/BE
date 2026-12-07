@@ -67,7 +67,7 @@ def plain_track(track_id: str, title: str, artist: str) -> TrackToStore:
         title=title,
         artist=artist,
         duration_ms=60000,
-        license="CC0 1.0",
+        license="CC0-1.0",
         attribution=f"{title} by {artist}",
         storage_key=f"audio/{track_id}.mp3",
         segments=(),

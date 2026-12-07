@@ -30,6 +30,7 @@ from typing import Any, Literal
 import pytest
 
 from app.admin.music_validation import (
+    ALLOWED_LICENSES,
     MusicValidation,
     ReferencedTracks,
     referenced_tracks,
@@ -75,7 +76,7 @@ NORMAL_TRACK_VALUES = [
         "Quiet Streets",
         "Example Artist",
         180000,
-        "CC BY 4.0",
+        "CC-BY-4.0",
         "Quiet Streets by Example Artist, CC BY 4.0",
         "audio/track_a.mp3",
     ),
@@ -84,7 +85,7 @@ NORMAL_TRACK_VALUES = [
         "Moonlight Sonata",
         "Example Pianist",
         240000,
-        "Public Domain",
+        "CC-PDM-1.0",
         "Moonlight Sonata, performed by Example Pianist",
         "audio/track_b.mp3",
     ),
@@ -93,7 +94,7 @@ NORMAL_TRACK_VALUES = [
         "Empty Room",
         "Example Artist",
         60000,
-        "CC0 1.0",
+        "CC0-1.0",
         "Empty Room by Example Artist",
         "audio/track_c.mp3",
     ),
@@ -601,13 +602,65 @@ def test_track_id_in_the_format_passes(track_id: str) -> None:
     assert result.track_line_nos == {"track_a": 1, "track_b": 2, track_id: 3}
 
 
-@pytest.mark.parametrize("license_name", ["All Rights Reserved", "아무 말"])
-def test_license_is_kept_as_written_without_checking_its_kind(license_name: str) -> None:
-    """TC-5.3.6: 2번째 줄의 license가 무엇이든 비어 있지 않으면 통과하고 받은 문자열 그대로
-    담긴다(D-62)."""
+# docs/AI_CONTRACT.md 3.2절의 허용 목록. 구현의 상수를 가져오지 않고 여기에 따로 적는다. 그래야
+# 구현의 목록에서 값을 빼거나 더했을 때 테스트가 빨개진다(ADR-067).
+EXPECTED_LICENSES = [
+    f"CC-{kind}-{version}"
+    for kind in ("BY", "BY-SA", "BY-NC", "BY-NC-SA", "BY-ND", "BY-NC-ND")
+    for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
+] + ["CC0-1.0", "CC-PDM-1.0"]
+# 허용 목록에 없는 표기. 대소문자, 공백, 없는 버전, 유형의 이름, CC가 아닌 라이선스.
+REFUSED_LICENSES = [
+    "CC BY 4.0",
+    "cc-by-4.0",
+    "CC-BY-5.0",
+    "CC-BY-4.0 ",
+    " CC-BY-4.0",
+    "CC-BY",
+    "CC-BY-NC-SA-2.0-FR",
+    "Public Domain",
+    "All Rights Reserved",
+    "CC0",
+    "MIT",
+    "아무 말",
+]
+
+
+def test_the_allowed_licenses_are_the_thirty_two_of_the_contract() -> None:
+    """TC-5.3.18의 전제: 검증이 받는 목록이 규격의 서른두 값과 정확히 같다."""
+    assert len(EXPECTED_LICENSES) == 32
+    assert set(EXPECTED_LICENSES) == ALLOWED_LICENSES
+
+
+@pytest.mark.parametrize("license_name", EXPECTED_LICENSES)
+def test_license_in_the_allowed_list_passes_as_written(license_name: str) -> None:
+    """TC-5.3.18: 2번째 줄의 license가 허용 목록의 값이면 통과하고 받은 값 그대로 담긴다."""
     tracks = assert_passes(validate_draft(changed(put_field("tracks", 2, "license", license_name))))
 
     assert track_of(tracks, "track_b").license == license_name
+
+
+@pytest.mark.parametrize("license_name", REFUSED_LICENSES)
+def test_license_outside_the_allowed_list_is_one_error_on_its_line(license_name: str) -> None:
+    """TC-5.3.18: 허용 목록에 없는 license는 tracks.jsonl의 그 줄을 가리키는 오류 하나다.
+
+    대소문자를 무시하거나 앞뒤 공백을 잘라 받으면 틀린 것이다. 통과시키면 저장에서 CHECK 제약에
+    걸려 500이 된다(ADR-067).
+    """
+    result = validate_draft(changed(put_field("tracks", 2, "license", license_name)))
+
+    error = assert_single_error(result, TRACKS, 2)
+    assert "license" in error.reason
+
+
+def test_license_outside_the_allowed_list_is_collected_with_other_errors() -> None:
+    """TC-5.3.18: 다른 줄의 오류와 함께 모인다."""
+    result = validate_draft(
+        changed(put_field("tracks", 1, "id", "Track A"), put_field("tracks", 2, "license", "MIT"))
+    )
+
+    assert len(errors_on(result, TRACKS, 1)) >= 1
+    assert len(errors_on(result, TRACKS, 2)) == 1
 
 
 @pytest.mark.parametrize("duration_ms", [1, 2147483647])

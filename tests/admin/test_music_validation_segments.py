@@ -697,7 +697,7 @@ def bundle_with_tracks(count: int) -> MusicBundleDraft:
             "artist": "Example Artist",
             "duration_ms": 60000,
             "audio_file": f"t{n}.mp3",
-            "license": "CC0 1.0",
+            "license": "CC0-1.0",
             "attribution": f"Song {n} by Example Artist",
         }
         for n in range(1, count + 1)

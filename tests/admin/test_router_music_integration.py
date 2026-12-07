@@ -479,6 +479,28 @@ def test_audio_file_that_conflicts_with_a_track_is_bundle_invalid_on_that_line(
     assert current_versions(clean_db) == [("track_a", 1), ("track_b", 1), ("track_c", 1)]
 
 
+# --- ADR-067: 허용 목록에 없는 license ------------------------------------------
+
+
+@pytest.mark.parametrize("license_name", ["Public Domain", "cc-by-4.0", "MIT"])
+def test_license_outside_the_allowed_list_is_bundle_invalid_and_nothing_is_saved(
+    clean_db: str, client: TestClient, storage: FakeObjectStorage, license_name: str
+) -> None:
+    """TC-5.3.18을 경로에서 본다. CHECK 제약에 걸려 500이 되지 않고, 그 곡의 줄을 가리키는 422다.
+    음원 저장소에는 묻지 않는다."""
+    token = add_admin_login(clean_db)
+    draft = normal_music_bundle()
+    draft.tracks[1]["license"] = license_name
+
+    response = upload_music(client, token, draft)
+
+    [item] = assert_bundle_invalid(response)
+    assert (item["file"], item["line_no"]) == (TRACKS_FILE, 2)
+    assert "license" in item["reason"]
+    assert music_row_counts(clean_db) == NO_MUSIC_ROWS
+    assert storage.calls == []
+
+
 # --- TC-5.4.16 ----------------------------------------------------------------
 
 STORAGE_FAILURE_TEXT = "objectStorageUnreachable-secret-4b1c"

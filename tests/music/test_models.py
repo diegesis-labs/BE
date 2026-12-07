@@ -12,6 +12,7 @@ TC-5.1.2 ~ TC-5.1.7은 마이그레이션을 끝까지 적용한 데이터베이
 
 import asyncio
 import json
+import re
 import uuid
 from typing import NamedTuple
 
@@ -24,7 +25,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testcontainers.community.postgres import PostgresContainer
 
+from app.admin.music_validation import ALLOWED_LICENSES
 from app.core.database import create_engine
+from app.music.models import TrackModel
 from tests.support.embedding_models import SEEDED_EMBEDDING_MODELS
 from tests.support.postgres import alembic_config
 
@@ -69,7 +72,7 @@ def track_params(track_id: str, **overrides: object) -> dict[str, object]:
         "title": "Quiet Streets",
         "artist": "Example Artist",
         "duration_ms": 180000,
-        "license": "CC BY 4.0",
+        "license": "CC-BY-4.0",
         "attribution": "Quiet Streets by Example Artist, CC BY 4.0",
         "storage_key": f"audio/{track_id}.mp3",
     }
@@ -165,7 +168,7 @@ TRACK_A = SampleTrack(
     "Quiet Streets",
     "Example Artist",
     180000,
-    "CC BY 4.0",
+    "CC-BY-4.0",
     "Quiet Streets by Example Artist, CC BY 4.0",
     (
         SampleSegment("a1", 0, 40000),
@@ -177,7 +180,7 @@ TRACK_B = SampleTrack(
     "Moonlight Sonata",
     "Example Pianist",
     240000,
-    "Public Domain",
+    "CC-PDM-1.0",
     "Moonlight Sonata, performed by Example Pianist",
     (SampleSegment("b1", 10000, 70000),),
 )
@@ -186,7 +189,7 @@ TRACK_C = SampleTrack(
     "Empty Room",
     "Example Artist",
     60000,
-    "CC0 1.0",
+    "CC0-1.0",
     "Empty Room by Example Artist",
     (),
 )
@@ -466,6 +469,70 @@ async def test_tracks_rejects_malformed_id(db_engine: AsyncEngine, track_id: str
     violation = await rejection(db_engine, INSERT_TRACK, **track_params(track_id))
 
     assert violation == Violation(CheckViolationError, "ck_tracks_id_format")
+
+
+# --- TC-5.1.16 --------------------------------------------------------------
+
+# docs/AI_CONTRACT.md 3.2절의 허용 목록. 구현의 상수를 가져오지 않고 여기에 따로 적는다. 그래야
+# 구현의 목록에서 값을 빼거나 더했을 때 테스트가 빨개진다(ADR-067).
+EXPECTED_LICENSES = [
+    f"CC-{kind}-{version}"
+    for kind in ("BY", "BY-SA", "BY-NC", "BY-NC-SA", "BY-ND", "BY-NC-ND")
+    for version in ("1.0", "2.0", "2.5", "3.0", "4.0")
+] + ["CC0-1.0", "CC-PDM-1.0"]
+# 허용 목록에 없는 표기. 대소문자, 공백, 없는 버전, 유형의 이름, CC가 아닌 라이선스.
+REFUSED_LICENSES = [
+    "CC BY 4.0",
+    "cc-by-4.0",
+    "CC-BY-5.0",
+    "CC-BY-4.0 ",
+    " CC-BY-4.0",
+    "CC-BY",
+    "CC-BY-NC-SA-2.0-FR",
+    "Public Domain",
+    "All Rights Reserved",
+    "CC0",
+    "MIT",
+    "아무 말",
+]
+
+
+async def test_tracks_accepts_every_license_of_the_allowed_list(db_engine: AsyncEngine) -> None:
+    """TC-5.1.16: 허용 목록의 서른두 값은 모두 들어간다."""
+    for no, license_name in enumerate(EXPECTED_LICENSES):
+        await execute(db_engine, INSERT_TRACK, **track_params(f"t{no}", license=license_name))
+
+    async with db_engine.connect() as connection:
+        stored = await connection.execute(text("SELECT license FROM tracks ORDER BY created_at"))
+        assert sorted(row[0] for row in stored) == sorted(EXPECTED_LICENSES)
+
+
+@pytest.mark.parametrize("license_name", [*REFUSED_LICENSES, ""])
+async def test_tracks_rejects_license_outside_the_allowed_list(
+    db_engine: AsyncEngine, license_name: str
+) -> None:
+    """TC-5.1.16: 허용 목록에 없는 값은 CHECK 제약 위반이다. SQL로 직접 넣어도 막힌다."""
+    violation = await rejection(
+        db_engine, INSERT_TRACK, **track_params("track_a", license=license_name)
+    )
+
+    assert violation == Violation(CheckViolationError, "ck_tracks_license_allowed")
+
+
+def test_the_validation_and_the_constraint_allow_the_same_licenses() -> None:
+    """TC-5.1.16: 검증의 목록과 모델의 CHECK 제약이 받는 값이 같다.
+
+    한쪽에만 값을 더하거나 빼면 검증을 통과한 묶음이 저장에서 500이 되거나, 검증이 거부하는 값을
+    SQL로는 넣을 수 있게 된다(ADR-067).
+    """
+    constraint = next(
+        constraint
+        for constraint in TrackModel.__table__.constraints
+        if constraint.name is not None and str(constraint.name).endswith("license_allowed")
+    )
+    in_constraint = set(re.findall(r"'([^']*)'", str(getattr(constraint, "sqltext", ""))))
+
+    assert in_constraint == ALLOWED_LICENSES == set(EXPECTED_LICENSES)
 
 
 async def test_tracks_rejects_zero_duration_and_accepts_one(db_engine: AsyncEngine) -> None:

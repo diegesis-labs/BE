@@ -67,7 +67,7 @@ _NORMAL_TRACKS: tuple[tuple[str, str, str, int, str, str], ...] = (
         "Quiet Streets",
         "Example Artist",
         180000,
-        "CC BY 4.0",
+        "CC-BY-4.0",
         "Quiet Streets by Example Artist, CC BY 4.0",
     ),
     (
@@ -75,7 +75,7 @@ _NORMAL_TRACKS: tuple[tuple[str, str, str, int, str, str], ...] = (
         "Moonlight Sonata",
         "Example Pianist",
         240000,
-        "Public Domain",
+        "CC-PDM-1.0",
         "Moonlight Sonata, performed by Example Pianist",
     ),
     (
@@ -83,7 +83,7 @@ _NORMAL_TRACKS: tuple[tuple[str, str, str, int, str, str], ...] = (
         "Empty Room",
         "Example Artist",
         60000,
-        "CC0 1.0",
+        "CC0-1.0",
         "Empty Room by Example Artist",
     ),
 )

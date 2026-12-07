@@ -56,7 +56,7 @@ NORMAL_TRACKS = [
         "artist": "Example Artist",
         "duration_ms": 180000,
         "audio_file": "track_a.mp3",
-        "license": "CC BY 4.0",
+        "license": "CC-BY-4.0",
         "attribution": "Quiet Streets by Example Artist, CC BY 4.0",
     },
     {
@@ -65,7 +65,7 @@ NORMAL_TRACKS = [
         "artist": "Example Pianist",
         "duration_ms": 240000,
         "audio_file": "track_b.mp3",
-        "license": "Public Domain",
+        "license": "CC-PDM-1.0",
         "attribution": "Moonlight Sonata, performed by Example Pianist",
     },
     {
@@ -74,7 +74,7 @@ NORMAL_TRACKS = [
         "artist": "Example Artist",
         "duration_ms": 60000,
         "audio_file": "track_c.mp3",
-        "license": "CC0 1.0",
+        "license": "CC0-1.0",
         "attribution": "Empty Room by Example Artist",
     },
 ]
@@ -103,7 +103,7 @@ OLD_TRACKS = [
         "artist": "Example Artist",
         "duration_ms": 170000,
         "audio_file": "track_a.mp3",
-        "license": "CC BY 4.0",
+        "license": "CC-BY-4.0",
         "attribution": "Quiet Streets by Example Artist, CC BY 4.0",
     },
 ]
