@@ -89,8 +89,9 @@ def _create_client(*, account_id: str, access_key_id: str, secret_access_key: st
 
     계정 ID가 16진수 32자가 아니면 boto3에 넘기지 않고 포트의 예외를 던진다. boto3는 경로나 전체
     주소가 든 값을 받아들여 다른 호스트로 서명하고, 포트 번호가 든 값은 서명할 때에야 그 값을
-    메시지에 담아 실패하기 때문이다. 그 뒤에 boto3가 던지는 ValueError도 포트의 예외로 바꾼다.
-    메시지에는 예외의 종류와 값의 이름만 넣고 값은 넣지 않는다.
+    메시지에 담아 실패하기 때문이다. 그 뒤에 boto3가 던지는 BotoCoreError와 ValueError도 포트의
+    예외로 바꾸되, 계정 ID는 이미 검사했으므로 그 원인을 R2_ACCOUNT_ID라고 적지 않는다. 메시지에는
+    예외의 종류와 값의 이름만 넣고 값은 넣지 않는다.
     """
     if ACCOUNT_ID_PATTERN.fullmatch(account_id) is None:
         raise ObjectStorageError(
@@ -105,15 +106,9 @@ def _create_client(*, account_id: str, access_key_id: str, secret_access_key: st
             aws_secret_access_key=secret_access_key,
             config=client_config(),
         )
-    except BotoCoreError as exc:
-        # botocore의 예외 가운데 ValueError이기도 한 것(InvalidRegionError 등)도 여기서 받는다.
+    except (BotoCoreError, ValueError) as exc:
         raise ObjectStorageError(
             f"음원 저장소의 클라이언트를 만들지 못했다 ({type(exc).__name__})"
-        ) from exc
-    except ValueError as exc:
-        raise ObjectStorageError(
-            "음원 저장소의 클라이언트를 만들지 못했다: R2_ACCOUNT_ID를 접속 주소의 호스트로 쓸 수 "
-            f"없다 ({type(exc).__name__})"
         ) from exc
 
 
