@@ -696,9 +696,9 @@ def test_botocore_failure_unrelated_to_the_account_id_does_not_name_it(
 ) -> None:
     """3차 리뷰 TST-3. 클라이언트를 만들다 botocore의 예외가 나면 이유에 그 예외의 종류만 넣는다.
 
-    앞의 둘은 BotoCoreError이면서 ValueError이기도 하다. 계정 ID의 ValueError보다 먼저 받아야
-    계정 ID와 상관없는 실패에 R2_ACCOUNT_ID라고 적지 않는다. 마지막은 ValueError가 아닌
-    BotoCoreError이며, 이것도 새지 않고 쓸 수 없는 저장소가 된다.
+    앞의 둘은 BotoCoreError이면서 ValueError이기도 하다. 계정 ID의 꼴을 검사한 뒤에 나는 실패이므로
+    R2_ACCOUNT_ID라고 적지 않는다(순수한 ValueError는 아래의 4차 리뷰 TST-2 테스트가 본다). 마지막은
+    ValueError가 아닌 BotoCoreError이며, 이것도 새지 않고 쓸 수 없는 저장소가 된다.
     """
     for name, value in R2_VALUES.items():
         monkeypatch.setenv(name, value)
