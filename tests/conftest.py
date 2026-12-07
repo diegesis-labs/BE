@@ -27,6 +27,7 @@ from app.books import models as book_models
 from app.core.config import get_settings
 from app.core.database import create_engine, create_session_factory
 from app.core.models import Base
+from app.music import models as music_models
 from tests.support.embedding_models import insert_seeded_embedding_models
 from tests.support.postgres import alembic_config, start_database
 from tests.support.settings import (
@@ -43,7 +44,7 @@ pytest_plugins = ["pytester"]
 
 # 모델 모듈을 import해야 그 테이블이 Base.metadata에 실리고, clean_db가 그 테이블을 비운다.
 # migrations/env.py의 MODEL_MODULES와 같은 모듈을 둔다.
-MODEL_MODULES = (auth_models, book_models)
+MODEL_MODULES = (auth_models, book_models, music_models)
 
 
 @pytest.fixture(scope="session")

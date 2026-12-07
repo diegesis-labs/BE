@@ -103,7 +103,8 @@ _INTEGER_MIN = -(2**31)
 _INTEGER_MAX = 2**31 - 1
 
 # 데이터베이스가 담을 수 없는 글자. U+0000은 text에 담기지 않고, 짝이 없는 서로게이트는 UTF-8로
-# 나타낼 수 없다(docs/GLOSSARY.md). 묶음의 검증(app/admin/validation.py)이 거부하는 글자와 같다.
+# 나타낼 수 없다(docs/GLOSSARY.md). 묶음의 검증(app/admin/validation_common.py)이 거부하는 글자와
+# 같다.
 _UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
 # 32비트 실수를 십진 표기로 적었다가 다시 읽어도 언제나 같은 값이 되는 유효 숫자의 자릿수.

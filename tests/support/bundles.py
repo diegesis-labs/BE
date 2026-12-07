@@ -9,6 +9,8 @@
 - unit_vector(): 길이가 1인 벡터. 같은 인자에는 같은 값을 돌려준다.
 - to_zip_bytes(): 초안을 묶음 파일(zip)의 바이트로 바꾼다. 어댑터와 router의 테스트가 쓴다. 벡터
   파일은 pyarrow로 Parquet를 만든다(테스트는 pyarrow를 쓸 수 있다, ADR-046).
+- as_read_bundle(), as_zip_bytes(), file_name_in_manifest(): 위의 두 바꾸기가 묶음의 종류와 상관없이
+  하는 일. 음악 묶음의 도우미(tests/support/music_bundles.py)도 이것으로 ReadBundle과 zip을 만든다.
 - FakeBundleReader, FakeBookStore: BundleReader와 BookStore 포트의 가짜. 받은 것을 기록한다.
 
 어댑터, 검증, service, router, 예시 묶음의 테스트가 이 도우미를 쓴다. 도우미가 지키는 약속은
@@ -68,15 +70,18 @@ class BundleDraft:
     @property
     def sentences_file(self) -> str:
         """문장 파일의 이름. manifest의 files.sentences가 문자열이면 그 값, 아니면 기본값이다."""
-        return _file_name(self.manifest, "sentences", SENTENCES_FILE)
+        return file_name_in_manifest(self.manifest, "sentences", SENTENCES_FILE)
 
     @property
     def scenes_file(self) -> str:
         """장면 파일의 이름. manifest의 files.scenes가 문자열이면 그 값이고, 아니면 기본값이다."""
-        return _file_name(self.manifest, "scenes", SCENES_FILE)
+        return file_name_in_manifest(self.manifest, "scenes", SCENES_FILE)
 
 
-def _file_name(manifest: Any, key: str, default: str) -> str:
+def file_name_in_manifest(manifest: Any, key: str, default: str) -> str:
+    """manifest의 files[key]가 문자열이면 그 값이고, 아니면(manifest나 files가 객체가 아님, 값이
+    문자열이 아님) default다. 초안을 한 곳씩 깨뜨려도 파일을 담을 이름이 정해지게 한다.
+    """
     files = manifest.get("files") if isinstance(manifest, dict) else None
     name = files.get(key) if isinstance(files, dict) else None
     return name if isinstance(name, str) else default
@@ -240,19 +245,39 @@ def to_read_bundle(draft: BundleDraft, *, errors: Sequence[BundleError] = ()) ->
     - errors를 넘기면 그대로 담는다.
     - 초안을 깊이 복사해 담으므로, 만든 뒤에 초안을 바꿔도 ReadBundle은 바뀌지 않는다.
     """
+    return as_read_bundle(
+        draft.manifest,
+        {draft.sentences_file: draft.sentences, draft.scenes_file: draft.scenes},
+        draft.vectors,
+        errors=errors,
+    )
+
+
+def as_read_bundle(
+    manifest: Any,
+    jsonl_files: Mapping[str, list[Any]],
+    vectors: Mapping[str, list[tuple[Any, list[Any]]]],
+    *,
+    errors: Sequence[BundleError] = (),
+) -> ReadBundle:
+    """manifest, JSONL 파일들, 벡터 파일들을 "오류 없이 읽힌" ReadBundle로 바꾼다.
+
+    - jsonl_files는 파일 이름에서 줄마다의 JSON 값으로 간다. n번째 항목이 line_no n이다. 같은
+      이름이 둘이면 dict처럼 뒤의 것이다.
+    - vectors는 파일 이름에서 (id, 값들)의 목록으로 간다.
+    - errors를 넘기면 그대로 담는다.
+    - 깊이 복사해 담으므로, 만든 뒤에 넘긴 값을 바꿔도 ReadBundle은 바뀌지 않는다.
+    """
     return ReadBundle(
         manifest_read=True,
-        manifest=copy.deepcopy(draft.manifest),
-        jsonl_files={
-            draft.sentences_file: _json_lines(draft.sentences),
-            draft.scenes_file: _json_lines(draft.scenes),
-        },
+        manifest=copy.deepcopy(manifest),
+        jsonl_files={name: _json_lines(values) for name, values in jsonl_files.items()},
         vector_files={
             name: [
                 VectorRow(id=copy.deepcopy(row_id), embedding=copy.deepcopy(values))
                 for row_id, values in rows
             ]
-            for name, rows in draft.vectors.items()
+            for name, rows in vectors.items()
         },
         errors=list(errors),
     )
@@ -290,13 +315,37 @@ def to_zip_bytes(
     JSON에 쓸 수 없는 값(NaN, 무한대)이 초안에 있으면 ValueError다. JSON이 아닌 글자를 몰래 쓰지
     않기 위해서다. 초안은 바꾸지 않는다.
     """
-    entries: dict[str, bytes] = {
-        MANIFEST_FILE: _json_bytes(draft.manifest),
-        draft.sentences_file: _jsonl_bytes(draft.sentences),
-        draft.scenes_file: _jsonl_bytes(draft.scenes),
-    }
+    return as_zip_bytes(
+        draft.manifest,
+        {draft.sentences_file: draft.sentences, draft.scenes_file: draft.scenes},
+        draft.vectors,
+        float_type=float_type,
+        overrides=overrides,
+        extra=extra,
+    )
+
+
+def as_zip_bytes(
+    manifest: Any,
+    jsonl_files: Mapping[str, list[Any]],
+    vectors: Mapping[str, list[tuple[Any, list[Any]]]],
+    *,
+    float_type: Literal["float32", "float64"] = "float32",
+    overrides: Mapping[str, bytes | None] | None = None,
+    extra: Mapping[str, bytes] | None = None,
+) -> bytes:
+    """manifest, JSONL 파일들, 벡터 파일들을 묶음 파일(zip)의 바이트로 만든다.
+
+    항목은 manifest.json, jsonl_files의 순서, vectors의 순서로 zip의 최상위에 deflate로 담는다.
+    JSONL 파일은 줄마다 JSON 하나를 쓰고 줄마다 `\n`으로 끝낸다. 벡터 파일은 Parquet이며 id 열은
+    문자열, embedding 열은 float_type의 목록이다. overrides와 extra, JSON에 쓸 수 없는 값의 처리는
+    to_zip_bytes()와 같다. 넘긴 값은 바꾸지 않는다.
+    """
+    entries: dict[str, bytes] = {MANIFEST_FILE: _json_bytes(manifest)}
+    for name, values in jsonl_files.items():
+        entries[name] = _jsonl_bytes(values)
     arrow_float = pa.float32() if float_type == "float32" else pa.float64()
-    for name, rows in draft.vectors.items():
+    for name, rows in vectors.items():
         entries[name] = _parquet_bytes(rows, arrow_float)
     for name, content in (overrides or {}).items():
         if name not in entries:

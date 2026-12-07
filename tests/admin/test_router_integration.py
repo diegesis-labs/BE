@@ -359,17 +359,43 @@ def test_file_that_is_not_a_zip_is_bundle_invalid(clean_db: str, client: TestCli
 
 
 def test_music_bundle_is_bundle_invalid(clean_db: str, client: TestClient) -> None:
-    """TC-3.5.7의 뒤의 경우. 음악 묶음은 적재하려 들지 않고 manifest.json의 오류 하나로 끝낸다."""
+    """TC-3.5.7의 뒤의 경우. 책 묶음의 bundle_type만 music으로 바꾼 묶음은 음악 묶음으로 검증되어
+    422로 끝나고 아무것도 저장하지 않는다(E5 S5.4). 음악 묶음에 있어야 할 files.tracks와
+    files.segments가 없다는 manifest.json의 오류다.
+    """
     token = add_admin_login(clean_db)
     draft = normal_bundle()
     draft.manifest["bundle_type"] = "music"
 
     response = upload(client, token, to_zip_bytes(draft))
 
+    detail = assert_bundle_invalid(response)
+    assert [set(item) for item in detail] == [{"file", "reason"}] * 2
+    assert [item["file"] for item in detail] == ["manifest.json"] * 2
+    assert "files.tracks" in detail[0]["reason"]
+    assert "files.segments" in detail[1]["reason"]
+    assert row_counts(clean_db) == NO_ROWS
+
+
+def test_bundle_of_an_unknown_kind_is_bundle_invalid_with_one_manifest_error(
+    clean_db: str, client: TestClient
+) -> None:
+    """모르는 종류(audio)의 묶음은 manifest.json의 오류 하나인 422이고 아무것도 저장하지 않는다.
+
+    책 묶음도 음악 묶음도 아니므로 나머지 파일을 검사하지 않는다(E3 S3.3, E5 S5.4).
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["bundle_type"] = "audio"
+
+    response = upload(client, token, to_zip_bytes(draft))
+
     [item] = assert_bundle_invalid(response)
     assert set(item) == {"file", "reason"}
     assert item["file"] == "manifest.json"
+    assert "audio" in item["reason"]
     assert row_counts(clean_db) == NO_ROWS
+    assert execute(clean_db, "SELECT count(*) AS n FROM tracks") == [{"n": 0}]
 
 
 def test_bundle_missing_a_named_file_is_bundle_invalid_naming_that_file(
@@ -385,6 +411,75 @@ def test_bundle_missing_a_named_file_is_bundle_invalid_naming_that_file(
     [item] = assert_bundle_invalid(response)
     assert set(item) == {"file", "reason"}
     assert item["file"] == "scenes.jsonl"
+    assert row_counts(clean_db) == NO_ROWS
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"not-here.jsonl": b"this line is not json\n"}],
+    ids=["file-missing", "line-not-json"],
+)
+def test_book_bundle_naming_an_unreadable_file_under_a_music_key_is_loaded(
+    clean_db: str, client: TestClient, extra: dict[str, bytes]
+) -> None:
+    """1차 리뷰 BEH-1. files.tracks는 책 묶음의 규격에 없는 필드다(docs/AI_CONTRACT.md 2절, 4.1절).
+
+    어댑터는 묶음의 종류를 보지 않고 그 키의 파일도 읽는다. 그 파일이 없거나 JSON이 아니어도 규격을
+    지킨 책 묶음은 그 필드를 무시한 필드로 알리며 적재된다. Epic 3에서와 같다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = "not-here.jsonl"
+
+    response = upload(client, token, to_zip_bytes(draft, extra=extra))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == success(
+        1, ignored_fields=[{"file": "manifest.json", "field": "files.tracks"}]
+    )
+    assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
+
+
+def test_book_bundle_naming_its_own_vector_file_under_a_music_key_is_loaded(
+    clean_db: str, client: TestClient
+) -> None:
+    """2차 리뷰 BEH-1. files.tracks가 그 책 묶음 자신의 벡터 파일을 가리킨다.
+
+    어댑터는 그 파일을 JSONL로도 읽어 오류를 내지만, 벡터 파일로는 읽는다. 규격을 지킨 책 묶음은
+    files.tracks를 무시한 필드로 알리며 적재된다. Epic 3에서와 같다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = MUQ_VECTOR_FILE
+
+    response = upload(client, token, to_zip_bytes(draft))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == success(
+        1, ignored_fields=[{"file": "manifest.json", "field": "files.tracks"}]
+    )
+    assert row_counts(clean_db) == NORMAL_BUNDLE_ROWS
+
+
+def test_book_bundle_naming_its_own_vector_file_as_scenes_and_under_a_music_key_is_invalid(
+    clean_db: str, client: TestClient
+) -> None:
+    """3차 리뷰 TST-1. files.scenes, files.embeddings, 그리고 규격에 없는 files.tracks가 모두 그 책
+    묶음 자신의 벡터 파일을 가리킨다.
+
+    어댑터는 그 파일을 벡터 파일로는 읽지만, 장면 파일(JSONL)로는 읽지 못한다. 그 읽기 오류는
+    규격에 있는 키의 오류이므로, 무시한 필드가 같은 이름을 가리켜도 그 파일을 가리키는 422다.
+    """
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = MUQ_VECTOR_FILE
+    draft.manifest["files"]["tracks"] = MUQ_VECTOR_FILE
+
+    response = upload(client, token, to_zip_bytes(draft))
+
+    detail = assert_bundle_invalid(response)
+    assert detail, response.text
+    assert {item["file"] for item in detail} == {MUQ_VECTOR_FILE}, detail
     assert row_counts(clean_db) == NO_ROWS
 
 

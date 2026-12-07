@@ -1,8 +1,8 @@
 """포트의 자리 (docs/ARCHITECTURE.md 8절, ADR-029).
 
 핵심 로직이 바깥 세계나 저장소에 기대하는 약속(Protocol)은 모두 app/core/ports.py에 둔다.
-기능 폴더의 service가 저장소에 기대하는 AuthStore와 BookStore도 여기에 있다. 포트가 여러 파일에
-흩어지면 무엇이 갈아 끼울 수 있는 자리인지 한눈에 보이지 않기 때문이다.
+기능 폴더의 service가 저장소에 기대하는 AuthStore, BookStore, MusicStore도 여기에 있다. 포트가
+여러 파일에 흩어지면 무엇이 갈아 끼울 수 있는 자리인지 한눈에 보이지 않기 때문이다.
 
 포트는 특정 기술의 이름을 알지 못한다. 그래서 ports.py는 표준 라이브러리 가운데 선언에 쓰는
 모듈만 import한다(묶음을 여는 zipfile, 벡터 파일을 읽는 pyarrow, 데이터베이스의 SQLAlchemy는
@@ -15,7 +15,7 @@ import inspect
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast, get_type_hints
+from typing import Any, Literal, cast, get_args, get_origin, get_type_hints
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,12 +39,31 @@ from app.core.ports import (
     InspectedChapterOutline,
     InspectedEmbeddingModel,
     InspectedScene,
+    InspectedSegment,
+    InspectedSegmentModel,
+    InspectedTrack,
+    InspectedTrackEntry,
+    InspectedTrackPage,
+    InspectedTrackVersion,
+    InspectedTrackVersionEntry,
     InspectedVersion,
     InspectedVersionEntry,
+    LoadedTrack,
     LoginLookup,
     MentionedTrack,
+    MusicStore,
+    ObjectStorage,
+    ObjectStorageError,
+    SavedTrackVersion,
+    SegmentToStore,
+    SignedUrl,
+    TrackInspector,
+    TrackSort,
+    TrackToStore,
 )
+from app.music.repository import MusicRepository, get_music_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
+from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -94,6 +113,9 @@ def test_ports_module_declares_store_ports() -> None:
         "BookStore",
         "BookReader",
         "BookInspector",
+        "MusicStore",
+        "ObjectStorage",
+        "TrackInspector",
     } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
@@ -462,16 +484,18 @@ def test_book_inspector_records_are_frozen_and_carry_the_declared_fields(
         setattr(record, next(iter(field_types)), "changed")
 
 
-def test_book_inspector_records_cover_every_inspected_record_in_ports() -> None:
-    # 위 표에 빠진 Inspected 레코드가 있으면, 그 레코드에 벡터의 값을 담는 필드를 더해도 초록이
-    # 된다.
+def test_inspector_records_cover_every_inspected_record_in_ports() -> None:
+    # 책(위 표)과 곡(아래 _TRACK_INSPECTOR_RECORDS)의 표에 빠진 Inspected 레코드가 있으면, 그
+    # 레코드에 벡터의 값이나 데이터베이스의 UUID를 담는 필드를 더해도 초록이 된다.
     declared = {
         node.name
         for node in ast.walk(ast.parse(PORTS_PATH.read_text(encoding="utf-8")))
         if isinstance(node, ast.ClassDef) and node.name.startswith("Inspected")
     }
+    tabled = [type(record).__name__ for record, _ in _INSPECTOR_RECORDS + _TRACK_INSPECTOR_RECORDS]
 
-    assert declared == {type(record).__name__ for record, _ in _INSPECTOR_RECORDS}
+    assert declared == set(tabled)
+    assert len(tabled) == len(set(tabled))
 
 
 def test_books_repository_satisfies_book_inspector_port() -> None:
@@ -506,4 +530,385 @@ def test_fake_book_inspector_satisfies_book_inspector_port() -> None:
     assert all(
         inspect.iscoroutinefunction(getattr(FakeBookInspector, name))
         for name in public_methods(BookInspector)
+    )
+
+
+# --- MusicStore (ADR-060, ADR-066) ----------------------------------------------------
+
+
+def test_music_store_has_the_three_store_methods() -> None:
+    """음악 저장 포트는 등록된 모델, 이미 적재된 곡, 곡들의 저장 셋을 가진다(E5 T5.1.2).
+
+    세 메서드는 모두 코루틴 함수다. 이미 적재된 곡을 찾는 기능은 ID와 음원 키의 목록을 이름으로
+    받는다.
+    """
+    assert public_methods(MusicStore) == {
+        "list_embedding_models": ["self"],
+        "find_loaded_tracks": ["self", "track_ids", "storage_keys"],
+        "save_track_versions": ["self", "tracks"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(MusicStore, name))
+        for name in public_methods(MusicStore)
+    )
+    find_parameters = inspect.signature(MusicStore.find_loaded_tracks).parameters
+    assert all(
+        find_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("track_ids", "storage_keys")
+    )
+
+
+# --- ObjectStorage (ADR-062, ADR-064, ADR-065) ----------------------------------------
+
+
+def test_object_storage_has_only_the_two_sync_read_methods() -> None:
+    """음원 저장소 포트는 서명된 주소의 발급과 없는 키의 확인 둘만 가진다(E5 T5.2.1).
+
+    두 메서드는 동기 함수다. 객체를 올리거나 지우는 기능이 없다. 백엔드는 버킷에 쓰지 않는다
+    (ADR-062, ADR-064).
+    """
+    assert public_methods(ObjectStorage) == {
+        "sign_get_url": ["self", "key"],
+        "find_missing_keys": ["self", "keys"],
+    }
+    assert not any(
+        inspect.iscoroutinefunction(getattr(ObjectStorage, name))
+        for name in public_methods(ObjectStorage)
+    )
+
+
+def test_object_storage_error_is_an_exception_of_its_own() -> None:
+    # 저장소를 쓸 수 없다는 것을 다른 예외(검증 오류 등)와 가려 잡을 수 있어야 한다(ADR-061).
+    assert issubclass(ObjectStorageError, Exception)
+    assert ObjectStorageError is not Exception
+
+
+# 음악 저장과 음원 저장소의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다.
+# 평가 라벨 네 값은 묶음에 없으면 None이다(ADR-041).
+_MUSIC_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        SegmentToStore(
+            external_id="a1",
+            start_ms=0,
+            end_ms=1,
+            valence=None,
+            arousal=None,
+            tags=None,
+            gems=None,
+            embeddings={},
+        ),
+        {
+            "external_id": str,
+            "start_ms": int,
+            "end_ms": int,
+            "valence": float | None,
+            "arousal": float | None,
+            "tags": tuple[str, ...] | None,
+            "gems": tuple[str, ...] | None,
+            "embeddings": Mapping[str, Sequence[float]],
+        },
+    ),
+    (
+        TrackToStore(
+            id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC-BY-4.0",
+            attribution="a",
+            storage_key="audio/track_a.mp3",
+            segments=(),
+        ),
+        {
+            "id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "attribution": str,
+            "storage_key": str,
+            "segments": tuple[SegmentToStore, ...],
+        },
+    ),
+    (
+        LoadedTrack(id="track_a", storage_key="audio/track_a.mp3"),
+        {"id": str, "storage_key": str},
+    ),
+    (
+        SavedTrackVersion(id="track_a", version_no=1, is_new=True),
+        {"id": str, "version_no": int, "is_new": bool},
+    ),
+    (
+        SignedUrl(url="https://example.com/audio/track_a.mp3", expires_at=_AT),
+        {"url": str, "expires_at": datetime},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _MUSIC_RECORDS,
+    ids=[type(record).__name__ for record, _ in _MUSIC_RECORDS],
+)
+def test_music_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, next(iter(field_types)), "changed")
+
+
+def test_music_repository_satisfies_music_store_port() -> None:
+    """MusicRepository는 묶음 적재 service의 MusicStore를 만족하고, 의존성 함수가 그것을 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름이나 시그니처가 어긋나면 검사가 실패한다.
+    실행에서는 세 메서드가 코루틴 함수인지 본다(ADR-033, ADR-066).
+    """
+    session = cast(AsyncSession, object())
+    store: MusicStore = MusicRepository(session)
+    from_dependency: MusicStore = get_music_repository(session)
+
+    assert isinstance(store, MusicRepository)
+    assert isinstance(from_dependency, MusicRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(MusicRepository, name))
+        for name in public_methods(MusicStore)
+    )
+
+
+def test_fake_music_store_satisfies_music_store_port() -> None:
+    """FakeMusicStore(tests/support/music.py)는 MusicStore를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    store: MusicStore = FakeMusicStore()
+
+    assert isinstance(store, FakeMusicStore)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeMusicStore, name))
+        for name in public_methods(MusicStore)
+    )
+
+
+def test_fake_object_storage_satisfies_object_storage_port() -> None:
+    """FakeObjectStorage(tests/support/music.py)는 ObjectStorage를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 두 메서드가 코루틴 함수가 아닌지 본다.
+    """
+    storage: ObjectStorage = FakeObjectStorage()
+
+    assert isinstance(storage, FakeObjectStorage)
+    assert not any(
+        inspect.iscoroutinefunction(getattr(FakeObjectStorage, name))
+        for name in public_methods(ObjectStorage)
+    )
+
+
+# --- TrackInspector (ADR-063, ADR-066) ------------------------------------------------
+
+
+def test_track_inspector_has_the_three_inspector_methods() -> None:
+    """관리자용 곡 읽기 포트는 곡의 목록, 곡과 버전 목록, 버전 하나 셋을 가진다(E5 T5.5.1).
+
+    세 메서드는 모두 코루틴 함수다. 목록은 받을 수, 건너뛸 수, 순서, 찾을 말을 이름으로 받고, 버전은
+    번호로 고른다.
+    """
+    assert public_methods(TrackInspector) == {
+        "inspect_tracks": ["self", "limit", "offset", "sort", "query"],
+        "inspect_track": ["self", "track_id"],
+        "inspect_track_version": ["self", "track_id", "version_no"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(TrackInspector, name))
+        for name in public_methods(TrackInspector)
+    )
+    list_parameters = inspect.signature(TrackInspector.inspect_tracks).parameters
+    assert all(
+        list_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("limit", "offset", "sort", "query")
+    )
+
+
+def test_track_inspector_method_names_differ_from_music_store() -> None:
+    # 음악 폴더의 저장소 하나가 두 포트를 함께 만족하므로 이름이 겹치면 안 된다(ADR-066).
+    assert set(public_methods(TrackInspector)).isdisjoint(public_methods(MusicStore))
+
+
+def test_track_sort_takes_only_id_and_recent() -> None:
+    # 목록의 순서는 곡 ID의 순서와 마지막으로 적재한 순서 둘뿐이다(API.md 4.12절).
+    assert get_origin(TrackSort) is Literal
+    assert get_args(TrackSort) == ("id", "recent")
+    hints = get_type_hints(TrackInspector.inspect_tracks)
+    assert hints["sort"] == TrackSort
+    assert hints["query"] == str | None
+    assert (hints["limit"], hints["offset"]) == (int, int)
+
+
+# 관리자용 곡 조회의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다. 벡터의 값을
+# 담는 필드(Sequence[float] 등)와 데이터베이스의 구간 UUID를 담는 필드가 없다(ADR-063). 없는 평가
+# 라벨은 None이 될 수 있다(ADR-041).
+_TRACK_INSPECTOR_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        InspectedTrackEntry(
+            id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC-BY-4.0",
+            is_excluded=False,
+            current_version_no=1,
+            version_count=1,
+            segment_count=0,
+            created_at=_AT,
+            updated_at=_AT,
+        ),
+        {
+            "id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "is_excluded": bool,
+            "current_version_no": int,
+            "version_count": int,
+            "segment_count": int,
+            "created_at": datetime,
+            "updated_at": datetime,
+        },
+    ),
+    (
+        InspectedTrackPage(total_count=0, tracks=()),
+        {"total_count": int, "tracks": tuple[InspectedTrackEntry, ...]},
+    ),
+    (
+        InspectedTrackVersionEntry(version_no=1, is_current=True, created_at=_AT, segment_count=0),
+        {"version_no": int, "is_current": bool, "created_at": datetime, "segment_count": int},
+    ),
+    (
+        InspectedTrack(
+            id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC-BY-4.0",
+            attribution="a",
+            storage_key="audio/track_a.mp3",
+            is_excluded=False,
+            created_at=_AT,
+            updated_at=_AT,
+            versions=(),
+        ),
+        {
+            "id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "attribution": str,
+            "storage_key": str,
+            "is_excluded": bool,
+            "created_at": datetime,
+            "updated_at": datetime,
+            "versions": tuple[InspectedTrackVersionEntry, ...],
+        },
+    ),
+    (
+        InspectedSegmentModel(name="muq-mulan", dim=512, segment_count=0),
+        {"name": str, "dim": int, "segment_count": int},
+    ),
+    (
+        InspectedSegment(
+            external_id="a1",
+            start_ms=0,
+            end_ms=1,
+            valence=None,
+            arousal=None,
+            tags=None,
+            gems=None,
+            embedding_models=(),
+        ),
+        {
+            "external_id": str,
+            "start_ms": int,
+            "end_ms": int,
+            "valence": float | None,
+            "arousal": float | None,
+            "tags": tuple[str, ...] | None,
+            "gems": tuple[str, ...] | None,
+            "embedding_models": tuple[str, ...],
+        },
+    ),
+    (
+        InspectedTrackVersion(
+            track_id="track_a",
+            version_no=1,
+            is_current=True,
+            created_at=_AT,
+            segment_count=0,
+            embedding_models=(),
+            segments=(),
+        ),
+        {
+            "track_id": str,
+            "version_no": int,
+            "is_current": bool,
+            "created_at": datetime,
+            "segment_count": int,
+            "embedding_models": tuple[InspectedSegmentModel, ...],
+            "segments": tuple[InspectedSegment, ...],
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _TRACK_INSPECTOR_RECORDS,
+    ids=[type(record).__name__ for record, _ in _TRACK_INSPECTOR_RECORDS],
+)
+def test_track_inspector_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, next(iter(field_types)), "changed")
+
+
+def test_music_repository_satisfies_track_inspector_port() -> None:
+    """MusicRepository는 관리자용 곡 조회 service의 TrackInspector를 만족하고, 의존성 함수가 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다. 같은 저장소가 MusicStore도 만족한다
+    (ADR-066).
+    """
+    session = cast(AsyncSession, object())
+    repository = MusicRepository(session)
+    inspector: TrackInspector = repository
+    store: MusicStore = repository
+    from_dependency: TrackInspector = get_music_repository(session)
+
+    assert inspector is store
+    assert isinstance(from_dependency, MusicRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(MusicRepository, name))
+        for name in public_methods(TrackInspector)
+    )
+
+
+def test_fake_track_inspector_satisfies_track_inspector_port() -> None:
+    """FakeTrackInspector(tests/support/music.py)는 TrackInspector를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    inspector: TrackInspector = FakeTrackInspector()
+
+    assert isinstance(inspector, FakeTrackInspector)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeTrackInspector, name))
+        for name in public_methods(TrackInspector)
     )

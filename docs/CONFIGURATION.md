@@ -46,9 +46,9 @@ cp .env.example .env.local
 
 docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `docker compose --env-file .env.local up ...`처럼 `--env-file .env.local`을 붙입니다. compose는 이름이 `.env`인 파일만 저절로 읽기 때문입니다. 띄우는 명령은 [README](../README.md#로컬에서-서버-띄우기)에 있습니다.
 
-이때 `.env.local`의 값 가운데 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 세 값만 서버에 들어갑니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 세 값만 그렇게 받기 때문입니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
+이때 `.env.local`의 값 가운데 서버에 들어가는 것은 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`과 3.5절의 다섯 값(`R2_`로 시작하는 네 값과 `AUDIO_URL_TTL_SECONDS`)뿐입니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 값들만 그렇게 받기 때문입니다. 마이그레이션 컨테이너는 이 가운데 앞의 세 값만 받습니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
 
-`.env.local`이 없거나 세 값이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
+`.env.local`이 없거나 이 값들이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `R2_`로 시작하는 네 값도 비어 있으므로 음원을 쓰는 기능만 실패하고(3.5절), `AUDIO_URL_TTL_SECONDS`는 `3600`이 됩니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
 
 ## 3. 설정값 목록
 
@@ -104,21 +104,21 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 
 ### 3.5 음원 저장소
 
+음원은 Cloudflare R2의 음원 버킷에서 가져옵니다. 어느 환경에서 어느 버킷을 읽는지는 [INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)에 있습니다.
+
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
-| `STORAGE_BACKEND` | 음원 파일을 어디에서 가져올지 정합니다. `local`과 `r2` 가운데 하나입니다. 로컬 개발에서는 `local`을 쓰고, 배포 환경에서는 Cloudflare R2를 가리키는 `r2`를 씁니다([ADR-023](ADR.md#adr-023-배포-인프라)). | `local` | `r2` |
-| `STORAGE_LOCAL_DIR` | `STORAGE_BACKEND`가 `local`일 때 저장소의 버킷을 대신하는 폴더입니다. 음원의 키가 `audio/track_0001100.mp3`이면 이 폴더 아래의 `audio/track_0001100.mp3`를 읽습니다. | `./var/storage` | `./var/storage` |
-| `STORAGE_LOCAL_BASE_URL` | `STORAGE_BACKEND`가 `local`일 때 브라우저가 음원을 받을 주소의 앞부분입니다. 이 값 뒤에 음원 파일의 이름, 만료 시각, 서명이 붙습니다. | `http://localhost:8080/api/dev/audio` | `http://localhost:8080/api/dev/audio` |
-| `STORAGE_LOCAL_SIGNING_KEY` | `STORAGE_BACKEND`가 `local`일 때 서명된 주소를 만드는 데 쓰는 비밀값입니다. 로컬 개발에서만 쓰이므로 기본값이 있습니다. | `local-dev-only` | `local-dev-only` |
-| `R2_ACCOUNT_ID` | `STORAGE_BACKEND`가 `r2`일 때 Cloudflare 계정의 ID입니다. R2의 접속 주소(`https://<계정 ID>.r2.cloudflarestorage.com`)를 만드는 데 씁니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | `0123456789abcdef0123456789abcdef` |
-| `R2_BUCKET` | `STORAGE_BACKEND`가 `r2`일 때 음원을 담은 버킷의 이름입니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | `diegesis-music` |
-| `R2_ACCESS_KEY_ID` | `STORAGE_BACKEND`가 `r2`일 때 백엔드가 쓰는 R2 API 토큰의 액세스 키 ID입니다. 그 버킷의 객체를 읽을 수 있는 토큰이어야 합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | (비밀값이므로 예시를 적지 않습니다) |
-| `R2_SECRET_ACCESS_KEY` | 위 액세스 키 ID와 짝을 이루는 비밀값입니다. `r2`일 때에는 비어 있으면 서버가 시작되지 않습니다. | (없음) | (비밀값이므로 예시를 적지 않습니다) |
-| `AUDIO_URL_TTL_SECONDS` | 서명된 음원 주소가 유효한 시간입니다. 초 단위입니다. 곡 한 곡을 끝까지 듣는 동안 주소가 만료되지 않도록 가장 긴 곡보다 넉넉하게 잡습니다. | `3600` (1시간) | `1800` |
+| `R2_ACCOUNT_ID` | Cloudflare 계정의 ID입니다. 16진수 32자이며, 접속 주소 전체가 아니라 ID만 넣습니다. R2의 접속 주소(`https://<계정 ID>.r2.cloudflarestorage.com`)를 만드는 데 씁니다. | (빈 값) | `0123456789abcdef0123456789abcdef` |
+| `R2_BUCKET` | 음원을 담은 버킷의 이름입니다. | (빈 값) | `diegesis-music` |
+| `R2_ACCESS_KEY_ID` | 백엔드가 쓰는 R2 API 토큰의 액세스 키 ID입니다. 그 버킷의 객체를 읽을 수 있는 토큰이어야 합니다([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)). | (빈 값) | (비밀값이므로 예시를 적지 않습니다) |
+| `R2_SECRET_ACCESS_KEY` | 위 액세스 키 ID와 짝을 이루는 비밀값입니다. | (빈 값) | (비밀값이므로 예시를 적지 않습니다) |
+| `AUDIO_URL_TTL_SECONDS` | 서명된 음원 주소가 유효한 시간입니다. 초 단위이며 1 이상 604800(7일) 이하의 정수입니다. 서명된 주소의 유효 시간이 7일을 넘을 수 없기 때문입니다. 곡 한 곡을 끝까지 듣는 동안 주소가 만료되지 않도록 가장 긴 곡보다 넉넉하게 잡습니다. | `3600` (1시간) | `1800` |
 
-음원의 키는 어느 환경에서나 `audio/<음원 파일의 이름>`입니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 이 절의 값 가운데 `R2_`로 시작하는 값은 음악 묶음을 적재하는 Epic(E5)에서 설정 클래스에 추가합니다.
+`R2_`로 시작하는 네 값 가운데 하나라도 비어 있어도 서버는 시작합니다. 다만 음원을 쓰는 기능(음악 묶음의 적재, 서명된 음원 주소의 발급)은 `500 INTERNAL_ERROR`로 실패하고, 어느 값이 비어 있는지를 로그에 남깁니다. `R2_ACCOUNT_ID`가 16진수 32자가 아닐 때에도 비어 있을 때와 같이 동작하며, 로그에는 값이 아니라 그 이름을 남깁니다. 로컬에서 이 기능을 쓰려면 백엔드 담당자에게 읽기 전용 토큰을 받아 `.env.local`에 네 값을 넣습니다. 운영에서는 네 값이 모두 있어야 하며, `scripts/prod_env.py`가 이를 검사합니다(4.2절).
 
-음원 파일은 어느 환경에서나 서명된 주소로만 받을 수 있습니다([ARCHITECTURE.md](ARCHITECTURE.md#2-전체-구성)). 그래서 로컬 개발에서도 백엔드가 같은 방식으로 만료 시각과 서명이 붙은 주소를 만들어 주며, 서명이 맞지 않거나 시간이 지난 요청은 거부합니다. 이렇게 하면 프론트엔드가 로컬에서도 배포 환경과 같은 동작을 확인할 수 있습니다.
+음원의 키는 `audio/<음원 파일의 이름>`입니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)).
+
+음원 파일은 서명된 주소로만 받을 수 있습니다([ARCHITECTURE.md](ARCHITECTURE.md#2-전체-구성)). 서명된 주소의 형태는 [API.md 4.7절](API.md#47-위치-알림)에 있습니다.
 
 ### 3.6 묶음 적재
 
@@ -127,7 +127,7 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 | `BUNDLE_MAX_SIZE_MB` | 관리자 API로 올릴 수 있는 산출물 묶음(zip 파일)의 최대 크기입니다. MB 단위입니다. 배포 환경이 받는 요청 본문의 크기(32MiB)보다 작아야 합니다([ADR-044](ADR.md#adr-044-묶음-적재의-응답과-오류-규격에-없는-필드의-처리)). | `30` | `20` |
 | `BUNDLE_MAX_UNCOMPRESSED_SIZE_MB` | 묶음을 푼 크기의 합의 상한입니다. MB 단위입니다. 묶음은 메모리에서 풀어 읽으므로, 서버 인스턴스의 메모리보다 충분히 작아야 합니다([ADR-045](ADR.md#adr-045-책-묶음-검증의-보강)). | `100` | `200` |
 | `BOOK_BUNDLE_SCHEMA_VERSION_NO` | 백엔드가 받는 책 묶음의 규격 버전 번호입니다. 책 묶음의 `manifest.json`에 적힌 `schema_version_no`가 이 값과 다르면 적재를 거부합니다([ADR-049](ADR.md#adr-049-받는-규격-버전-번호를-설정값으로-둔다)). | `1` | `2` |
-| `MUSIC_BUNDLE_SCHEMA_VERSION_NO` | 백엔드가 받는 음악 묶음의 규격 버전 번호입니다. 책 묶음의 번호와 따로 셉니다. 음악 묶음을 적재하는 Epic(E5)에서 설정 클래스에 추가합니다. | `1` | `2` |
+| `MUSIC_BUNDLE_SCHEMA_VERSION_NO` | 백엔드가 받는 음악 묶음의 규격 버전 번호입니다. 책 묶음의 번호와 따로 셉니다. 음악 묶음의 `manifest.json`에 적힌 `schema_version_no`가 이 값과 다르면 적재를 거부합니다([ADR-049](ADR.md#adr-049-받는-규격-버전-번호를-설정값으로-둔다)). | `1` | `2` |
 
 크기를 정하는 두 값의 1MB는 1024×1024바이트입니다. 이 절의 값은 모두 1 이상의 정수여야 하며, 0이나 음수를 넣으면 서버가 시작하지 않습니다. 규격 버전 번호는 묶음을 읽는 코드가 이해하는 규격의 번호이므로, 규격이 바뀌면 코드를 그 규격에 맞게 고친 뒤에 이 값을 올립니다.
 
@@ -155,9 +155,11 @@ LOGIN_SESSION_TTL_HOURS=336
 RECOMMENDATION_TOP_K=10
 DEFAULT_EMBEDDING_MODEL=muq-mulan
 
-# 음원 저장소
-STORAGE_BACKEND=local
-STORAGE_LOCAL_DIR=./var/storage
+# 음원 저장소 (3.5절. 비워 두면 음원을 쓰는 기능만 실패합니다)
+R2_ACCOUNT_ID=0123456789abcdef0123456789abcdef
+R2_BUCKET=diegesis-music
+R2_ACCESS_KEY_ID=여기에_액세스_키_ID를_넣습니다
+R2_SECRET_ACCESS_KEY=여기에_비밀값을_넣습니다
 AUDIO_URL_TTL_SECONDS=3600
 ```
 
@@ -177,13 +179,19 @@ DATABASE_URL=postgresql+asyncpg://<사용자>:<비밀번호>@<Neon의 직접 연
 GOOGLE_CLIENT_ID=<Google OAuth 클라이언트 ID>
 GOOGLE_CLIENT_SECRET=<Google OAuth 클라이언트의 비밀값>
 LOGIN_SESSION_TTL_HOURS=336
+
+# 음원 저장소 (3.5절)
+R2_ACCOUNT_ID=<Cloudflare 계정의 ID>
+R2_BUCKET=diegesis-music
+R2_ACCESS_KEY_ID=<백엔드용 R2 API 토큰의 액세스 키 ID>
+R2_SECRET_ACCESS_KEY=<백엔드용 R2 API 토큰의 비밀값>
 ```
 
 `.env.prod`는 `.env.local`과 다음이 다릅니다. `scripts/prod_env.py`는 이 가운데 하나라도 어긋나면 운영의 리소스를 하나도 바꾸지 않고 틀린 키와 이유만 보여 준 뒤 멈춥니다.
 
 - 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름(예: 아직 읽는 코드가 없는 3.4절의 값)이 있으면 오타로 봅니다.
 - `PORT`처럼 Cloud Run이 정하는 이름과, `K_`나 `CLOUD_RUN_`으로 시작하는 이름은 두지 않습니다.
-- 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
+- 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
 - `FRONTEND_URL`은 `https`로 시작해야 합니다. 지금의 값은 [INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)에 있습니다.
 - `DATABASE_URL`은 3.2절의 꼴이어야 합니다.
 

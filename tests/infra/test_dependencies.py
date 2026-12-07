@@ -10,6 +10,10 @@ import하는 패키지가 개발 의존성에만 있으면, 테스트는 초록�
 묶음의 Parquet 파일은 pyarrow로 읽고, pyarrow는 `app/` 안에서 묶음을 읽는 어댑터만 import한다.
 pandas와 numpy는 의존성에 직접 넣지 않는다(ADR-046). service와 검증 로직이 벡터 파일의 형식을
 몰라야 하기 때문이다.
+
+음원 저장소(Cloudflare R2)와는 boto3로 통신하고, boto3와 botocore는 `app/` 안에서 음원 저장소
+어댑터만 import한다. 그 어댑터는 버킷에 쓰거나 버킷에서 지우는 호출을 갖지 않는다(ADR-062, ADR-064,
+ADR-066, TC-5.2.10).
 """
 
 import ast
@@ -100,6 +104,8 @@ RUNTIME_PACKAGES = [
     "pyarrow",
     # FastAPI가 묶음을 올리는 요청(multipart/form-data)의 본문을 읽는다.
     "python-multipart",
+    # 음원 저장소 어댑터(app/adapters/storage.py)가 Cloudflare R2와 통신한다(ADR-062).
+    "boto3",
 ]
 
 
@@ -208,3 +214,72 @@ def test_pandas_and_numpy_are_not_direct_dependencies() -> None:
     dependencies = runtime_dependencies() | dev_dependencies() | locked_runtime_dependencies()
 
     assert DATAFRAME_LIBRARIES.isdisjoint(dependencies), DATAFRAME_LIBRARIES & dependencies
+
+
+# --- ADR-062, ADR-064, ADR-066, TC-5.2.10: boto3를 import하는 곳과 버킷에 쓰는 호출 ----------
+
+STORAGE_ADAPTER = "app/adapters/storage.py"
+# `app/` 안에서 boto3나 botocore를 import할 수 있는 파일. 음원 저장소 어댑터 하나뿐이다.
+BOTO_IMPORTERS = frozenset({STORAGE_ADAPTER})
+
+# 버킷에 객체를 올리거나, 지우거나, 덮어쓰는 boto3의 호출과 그 연산의 이름. 어댑터의 어디에도(주석과
+# 문자열을 포함해) 이 글자가 없어야 한다. `delete_object`는 `delete_objects`를, `upload_file`은
+# `upload_fileobj`를 함께 걸러 낸다.
+BUCKET_WRITE_CALLS = (
+    "put_object",
+    "delete_object",
+    "upload_file",
+    "upload_part",
+    "copy_object",
+    "multipart_upload",
+    "generate_presigned_post",
+    "put_bucket",
+    "delete_bucket",
+    "restore_object",
+    "PutObject",
+    "DeleteObject",
+    "CopyObject",
+    "UploadPart",
+)
+# 서명된 주소의 HTTP 메서드로 쓰기를 고르는 것도 막는다. 서명하는 연산은 get_object 하나다.
+BUCKET_WRITE_METHODS = re.compile(r"\b(PUT|POST|DELETE|PATCH)\b")
+
+
+def test_only_storage_adapter_imports_boto3_or_botocore() -> None:
+    """TC-5.2.10: `app/` 안에서 boto3나 botocore를 import하는 파일은 음원 저장소 어댑터뿐이다.
+
+    service와 검증 로직은 ObjectStorage 포트에만 기대고 R2라는 이름을 모른다(ADR-066).
+    """
+    assert app_files_importing("boto3") == BOTO_IMPORTERS
+    assert app_files_importing("botocore") <= BOTO_IMPORTERS
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("import boto3", True),
+        ("from botocore.config import Config", True),
+        ("import boto3.session", True),
+        ("def make():\n    import botocore.exceptions\n", True),
+        ("import boto3_helpers", False),
+        ("text = 'import boto3'", False),
+    ],
+)
+def test_boto_import_detector(source: str, found: bool) -> None:
+    assert bool({"boto3", "botocore"} & imported_packages(source)) is found
+
+
+def test_storage_adapter_has_no_bucket_write_call() -> None:
+    """TC-5.2.10: 어댑터에는 객체를 올리거나 지우거나 덮어쓰는 호출이 없다(ADR-064).
+
+    백엔드의 토큰은 읽기 전용이고 로컬과 운영이 같은 버킷을 쓴다. 어댑터가 저장소에 하는 요청은 키
+    목록을 받는 것뿐이고, 서명하는 주소는 GET으로 객체를 받는 주소뿐이다.
+    """
+    source = (REPO_ROOT / STORAGE_ADAPTER).read_text(encoding="utf-8")
+    # 전제: 읽은 것이 어댑터의 내용이다. 비어 있거나 다른 파일이면 아래 검사는 언제나 초록이다.
+    assert "generate_presigned_url" in source
+    assert "list_objects_v2" in source
+    assert '"get_object"' in source
+
+    assert [name for name in BUCKET_WRITE_CALLS if name in source] == []
+    assert BUCKET_WRITE_METHODS.findall(source) == []

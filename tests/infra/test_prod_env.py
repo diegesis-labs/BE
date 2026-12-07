@@ -1,4 +1,4 @@
-"""`scripts/prod_env.py`의 테스트 (E2 S2.2, TC-2.2.1부터 TC-2.2.5).
+"""`scripts/prod_env.py`의 테스트 (E2 S2.2, TC-2.2.1부터 TC-2.2.5, 그리고 E5의 TC-5.2.11).
 
 - TC-2.2.1: `.env.prod`가 틀리면 틀린 키의 이름을 알리고 2로 끝나며, 실행기를 한 번도 부르지 않는다.
   설정 클래스의 확인은 `.env.prod`의 값만 보고, 환경변수와 작업 폴더의 `.env.local`은 보지 않는다.
@@ -19,6 +19,10 @@
 읽거나 조회하지 못하면 반영했다고 하지 않는 것(TST-1), 비밀번호에 인코딩하지 않은 `@`와 `/`가 함께
 든 주소를 거절하는 것(SEC-1). 1차 리뷰의 사람 판단(BEH-2 A): 서비스가 없는 처음 배포에서는
 반영할 이미지로 마이그레이션 Job을 먼저 실행하고, 성공한 뒤에야 서비스를 만드는 것.
+
+- TC-5.2.11: `R2_`로 시작하는 네 값 가운데 하나라도 없거나 비어 있으면 그 키의 이름을 알리고 2로
+  끝나며, 실행기를 한 번도 부르지 않는다. 네 값은 설정 클래스에서 필수가 아니지만 운영에는 있어야
+  한다(ADR-064).
 
 실제 gcloud는 부르지 않는다. `FakeGcloud`가 받은 명령의 인자와 표준 입력을 순서대로 기록하고,
 들고 있는 상태(시크릿마다 버전의 값, 서비스와 Job이 있는지)대로 응답한다. 바꾸는 명령은 gcloud의
@@ -54,16 +58,27 @@ from tests.support.settings import SETTING_ENV_NAMES
 
 DB_PASSWORD = "s3cr3t-db-password"
 GOOGLE_SECRET = "s3cr3t-google"
-SECRET_VALUES = (DB_PASSWORD, GOOGLE_SECRET)
+R2_SECRET = "s3cr3t-r2-secret-access-key"
+R2_ACCESS_KEY_ID = "test-r2-access-key-id"
+SECRET_VALUES = (DB_PASSWORD, GOOGLE_SECRET, R2_SECRET)
 DATABASE_URL = (
     f"postgresql+asyncpg://u:{DB_PASSWORD}@ep-x.ap-southeast-1.aws.neon.tech/neondb?ssl=require"
 )
-# testcase.md S2.2의 "올바른 `.env.prod`".
+# 운영에 있어야 하는 R2의 네 값(docs/CONFIGURATION.md 4.2절, ADR-064).
+# 설정 클래스에서는 필수가 아니다.
+R2_VALUES = {
+    "R2_ACCOUNT_ID": "0123456789abcdef0123456789abcdef",
+    "R2_BUCKET": "diegesis-music",
+    "R2_ACCESS_KEY_ID": R2_ACCESS_KEY_ID,
+    "R2_SECRET_ACCESS_KEY": R2_SECRET,
+}
+# testcase.md S2.2의 "올바른 `.env.prod`"에 E5부터 필수인 R2의 네 값을 더한 것.
 VALID = {
     "DATABASE_URL": DATABASE_URL,
     "FRONTEND_URL": "https://localhost:5173",
     "GOOGLE_CLIENT_ID": "id.apps.googleusercontent.com",
     "GOOGLE_CLIENT_SECRET": GOOGLE_SECRET,
+    **R2_VALUES,
 }
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 # Cloud Run은 Docker Hub의 이미지를 Artifact Registry의 원격 저장소로 받는다(ADR-040).
@@ -491,6 +506,90 @@ def test_env_prod가_없으면_아무것도_부르지_않는다(
     assert fake.calls == []
 
 
+# --- TC-5.2.11: R2의 네 값 (docs/CONFIGURATION.md 4.2절, ADR-064) ---------------------------
+
+
+def reported_keys(stderr: str) -> list[str]:
+    """틀린 것을 알리는 줄(`  키: 이유`)에서 키의 이름만 차례로 꺼낸다."""
+    return [line.split(":", 1)[0].strip() for line in stderr.splitlines() if line.startswith("  ")]
+
+
+R2_INVALID_FILES = [pytest.param(_without(key), key, id=f"{key}이 없다") for key in R2_VALUES] + [
+    pytest.param(_with(key, ""), key, id=f"{key}의 값이 비었다") for key in R2_VALUES
+]
+
+
+@pytest.mark.parametrize(("change", "bad_key"), R2_INVALID_FILES)
+def test_R2의_값이_없거나_비었으면_그_키만_알리고_운영을_바꾸지_않는다(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[dict[str, str]], dict[str, str]],
+    bad_key: str,
+) -> None:
+    env_file = write_env(tmp_path, change(VALID))
+    fake = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 2
+
+    captured = capsys.readouterr()
+    # 틀린 키 하나만 알린다. 맞는 R2의 키나 다른 키를 함께 알리지 않는다.
+    assert reported_keys(captured.err) == [bad_key]
+    # 운영을 바꾸는 명령을 받지 않았고, 조회하는 명령도 받지 않았다. 확인은 gcloud보다 먼저 한다.
+    assert fake.mutating() == []
+    assert fake.calls == []
+    # 값은 출력하지 않고 이름만 출력한다.
+    output = captured.out + captured.err
+    for value in (*SECRET_VALUES, R2_ACCESS_KEY_ID, R2_VALUES["R2_ACCOUNT_ID"]):
+        assert value not in output
+
+
+@pytest.mark.parametrize("source", ["환경변수", "작업 폴더의 .env.local"])
+def test_파일에_없는_R2_SECRET_ACCESS_KEY를_다른_곳이_채워도_받지_않는다(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    isolated: Path,
+    source: str,
+) -> None:
+    if source == "환경변수":
+        monkeypatch.setenv("R2_SECRET_ACCESS_KEY", R2_SECRET)
+    else:
+        (isolated / ".env.local").write_text(f"R2_SECRET_ACCESS_KEY={R2_SECRET}\n", "utf-8")
+    env_file = write_env(tmp_path, _without("R2_SECRET_ACCESS_KEY")(VALID))
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 2
+
+    captured = capsys.readouterr()
+    assert reported_keys(captured.err) == ["R2_SECRET_ACCESS_KEY"]
+    assert R2_SECRET not in captured.out + captured.err
+    assert fake.calls == []
+
+
+def test_R2의_네_값이_모두_있으면_검사를_통과하고_서비스와_Job에_건다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    for key, value in R2_VALUES.items():
+        add = only(fake.calls_of("secrets", "versions", "add", secret_name(key)))
+        assert add.stdin == value
+    for call in (
+        only(fake.calls_of("run", "services", "update")),
+        only(fake.calls_of("run", "jobs", "update")),
+    ):
+        refs = secret_refs(call)
+        for key in R2_VALUES:
+            assert refs[key] == f"{secret_name(key)}:1"
+    output = output_of(capsys)
+    for value in (R2_SECRET, R2_ACCESS_KEY_ID, R2_VALUES["R2_ACCOUNT_ID"]):
+        assert value not in output
+        assert not [arg for call in fake.calls for arg in call.args if value in arg]
+
+
 # --- TC-2.2.2: 비밀값은 표준 입력으로만 ---------------------------------------------------
 
 
@@ -632,6 +731,8 @@ def test_서비스와_Job에_같은_숫자_버전의_참조를_걸고_이미지�
         "FRONTEND_URL": 2,
         "GOOGLE_CLIENT_ID": 3,
         "GOOGLE_CLIENT_SECRET": 2,
+        # R2의 네 값은 최신 버전(1)의 값이 같으므로 새 버전을 올리지 않는다.
+        **dict.fromkeys(R2_VALUES, 1),
         "LOG_LEVEL": 1,
     }
     assert secret_refs(service) == {

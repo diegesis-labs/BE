@@ -3,12 +3,17 @@
 이 도우미의 약속은 tests/support/test_openapi.py가 본다. 대조 함수가 아무것도 걸러 내지 못하면
 그것을 쓰는 테스트가 모두 초록이 되기 때문이다.
 
-- 문서의 스키마는 FastAPI가 만드는 모양(JSON Schema의 일부)만 다룬다. $ref, anyOf, const,
-  type(object, array, string, integer, number, boolean, null), properties, required, items,
-  format(date-time)이다. 값이 없으면 null로 담는 필드(str | None)는 FastAPI가 anyOf에 type이 null인
-  갈래를 더해 싣는다. 모르는 키워드와 format을 만나면 건너뛰지 않고 예외를 낸다. 조용히 건너뛰면 그
-  부분을 대조하지 않은 채 초록이 된다. 같은 이유로 type 없이 properties·required·items를 적은
-  스키마와, type이 string이 아닌 스키마의 format에도 예외를 낸다.
+- 문서의 스키마는 FastAPI가 만드는 모양(JSON Schema의 일부)만 다룬다. $ref, anyOf, oneOf,
+  discriminator, const, type(object, array, string, integer, number, boolean, null), properties,
+  required, items, format(date-time)이다. 값이 없으면 null로 담는 필드(str | None)는 FastAPI가
+  anyOf에 type이 null인 갈래를 더해 싣는다. 모르는 키워드와 format을 만나면 건너뛰지 않고 예외를
+  낸다. 조용히 건너뛰면 그 부분을 대조하지 않은 채 초록이 된다. 같은 이유로 type 없이
+  properties·required·items를 적은 스키마와, type이 string이 아닌 스키마의 format에도 예외를 낸다.
+- oneOf는 값이 갈래 하나에만 맞아야 한다. 둘 이상에 함께 맞아도 어긋난 것이다. 판별 필드로 갈리는
+  합(Field(discriminator=...))은 FastAPI가 oneOf에 discriminator(propertyName, mapping)를 붙여
+  싣는다. 이때 값은 객체이고, 판별 필드의 값이 mapping에 있으며, 그 값이 가리키는 갈래에 맞아야
+  한다. discriminator는 oneOf와 함께 있고, mapping을 적었고, mapping이 oneOf의 갈래만 가리킬
+  때에만 대조한다. 그 밖의 모양은 예외를 낸다.
 - format이 date-time인 문자열은 시간대가 있는 ISO 8601 시각이어야 한다(RFC 3339). 응답의 시각이
   초 단위이고 Z로 끝나는지(ADR-055)는 이 대조가 아니라 그 경로의 테스트가 본다.
 - 객체는 문서가 적지 않은 키를 가지면 어긋난 것으로 본다. 프론트엔드가 문서로 만든 타입에 그 키가
@@ -25,6 +30,8 @@ _KNOWN_KEYWORDS = frozenset(
     {
         "$ref",
         "anyOf",
+        "oneOf",
+        "discriminator",
         "const",
         "type",
         "properties",
@@ -37,6 +44,8 @@ _KNOWN_KEYWORDS = frozenset(
 )
 # type이 있어야 대조할 수 있는 키워드. type이 object나 array일 때에만 쓰인다.
 _SHAPE_KEYWORDS = frozenset({"properties", "required", "items"})
+# discriminator가 적을 수 있는 키 가운데 대조 함수가 아는 것.
+_DISCRIMINATOR_KEYS = frozenset({"propertyName", "mapping"})
 
 Document = Mapping[str, Any]
 Schema = Mapping[str, Any]
@@ -99,6 +108,10 @@ def mismatches(document: Document, schema: Schema, value: object, where: str = "
         raise ValueError(f"대조할 줄 모르는 키워드 {sorted(unknown)} ({where or '최상위'})")
     if "$ref" in schema:
         return mismatches(document, resolve(document, schema), value, where)
+    if "discriminator" in schema and "oneOf" not in schema:
+        raise ValueError(f"oneOf 없이 적은 discriminator는 대조할 줄 모른다 ({where or '최상위'})")
+    if "oneOf" in schema:
+        return _one_of_mismatches(document, schema, value, where)
     if "anyOf" in schema:
         found = [mismatches(document, branch, value, where) for branch in schema["anyOf"]]
         if any(not branch for branch in found):
@@ -107,6 +120,55 @@ def mismatches(document: Document, schema: Schema, value: object, where: str = "
     if "const" in schema and value != schema["const"]:
         return [f"{where or '최상위'}: {value!r}이 아니라 {schema['const']!r}여야 한다"]
     return _type_mismatches(document, schema, value, where)
+
+
+def _one_of_mismatches(document: Document, schema: Schema, value: object, where: str) -> list[str]:
+    """value가 oneOf의 스키마에 맞지 않는 곳. 갈래 하나에만 맞아야 하고, discriminator가 있으면 판별
+    필드의 값이 가리키는 갈래에 맞아야 한다.
+    """
+    label = where or "최상위"
+    problems: list[str] = []
+    if "discriminator" in schema:
+        problems += _discriminator_mismatches(document, schema, value, where)
+    found = [mismatches(document, branch, value, where) for branch in schema["oneOf"]]
+    matched = sum(1 for branch in found if not branch)
+    if matched == 0:
+        problems.append(f"{label}: oneOf의 어느 갈래에도 맞지 않는다 {found}")
+    elif matched > 1:
+        problems.append(f"{label}: oneOf의 갈래 하나에만 맞아야 하는데 {matched}개에 맞는다")
+    return problems
+
+
+def _discriminator_mismatches(
+    document: Document, schema: Schema, value: object, where: str
+) -> list[str]:
+    """value가 discriminator에 맞지 않는 곳. 판별 필드의 값이 가리키는 갈래로 대조한다."""
+    label = where or "최상위"
+    discriminator: Mapping[str, Any] = schema["discriminator"]
+    unknown = set(discriminator) - _DISCRIMINATOR_KEYS
+    if unknown:
+        raise ValueError(f"discriminator의 대조할 줄 모르는 키 {sorted(unknown)} ({label})")
+    mapping: Mapping[str, str] | None = discriminator.get("mapping")
+    if mapping is None:
+        raise ValueError(f"mapping 없이 적은 discriminator는 대조할 줄 모른다 ({label})")
+    branch_refs = {branch.get("$ref") for branch in schema["oneOf"]}
+    outside = sorted(ref for ref in mapping.values() if ref not in branch_refs)
+    if outside:
+        raise ValueError(f"discriminator의 mapping이 oneOf에 없는 {outside}를 가리킨다 ({label})")
+    if not isinstance(value, dict):
+        return [f"{label}: 객체가 아니다 ({value!r})"]
+    fields = cast(dict[str, object], value)
+    name: str = discriminator["propertyName"]
+    path = f"{where}.{name}" if where else name
+    if name not in fields:
+        return [f"{path}: 갈래를 가르는 필드인데 없다"]
+    kind = fields[name]
+    if not isinstance(kind, str) or kind not in mapping:
+        return [f"{path}: discriminator의 mapping에 없는 값이다 ({kind!r})"]
+    problems = mismatches(document, {"$ref": mapping[kind]}, value, where)
+    if problems:
+        return [f"{path}: {kind!r}이 가리키는 갈래에 맞지 않는다", *problems]
+    return []
 
 
 def _type_mismatches(document: Document, schema: Schema, value: object, where: str) -> list[str]:

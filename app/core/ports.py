@@ -4,15 +4,15 @@
 어댑터나 기능 폴더의 repository가 맡는다. 그 기능의 Epic이 필요한 포트만 여기에 더한다.
 
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
-로그인 service의 AuthStore, 묶음 적재 service의 BookStore, 독자용 조회 service의 BookReader,
-관리자용 조회 service의 BookInspector)과 그 약속이 주고받는 레코드도 포트이므로 여기에 둔다.
-Protocol은 이 파일에만 선언한다(ADR-029).
+로그인 service의 AuthStore, 묶음 적재 service의 BookStore와 MusicStore, 독자용 조회 service의
+BookReader, 관리자용 조회 service의 BookInspector와 TrackInspector)과 그 약속이 주고받는 레코드도
+포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 
@@ -306,6 +306,169 @@ class BookStore(Protocol):
         ...
 
 
+# --- 음악 저장 (ADR-060, ADR-066) -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SegmentToStore:
+    """저장할 구간 하나.
+
+    external_id는 묶음의 구간 ID 그대로다. start_ms와 end_ms는 곡의 음원 파일에서 구간이 시작하고
+    끝나는 위치이며 밀리초다. 평가 라벨 네 값은 묶음에 없으면 None이다(ADR-041). embeddings는 모델
+    이름에서 벡터로 가며, 벡터는 이미 길이가 1이다. 정규화는 검증 로직이 끝낸다(ADR-045).
+    """
+
+    external_id: str
+    start_ms: int
+    end_ms: int
+    valence: float | None
+    arousal: float | None
+    tags: tuple[str, ...] | None
+    gems: tuple[str, ...] | None
+    embeddings: Mapping[str, Sequence[float]]
+
+
+@dataclass(frozen=True)
+class TrackToStore:
+    """검증을 마친 곡 하나.
+
+    id는 AI 레포가 붙인 곡 ID 그대로다. storage_key는 오브젝트 저장소 안의 키이며, 묶음에 적힌 음원
+    파일의 이름 앞에 "audio/"를 붙인 값이다(ADR-062). segments는 묶음에 적힌 순서이며, 구간이 없는
+    곡이면 빈 튜플이다(ADR-060).
+    """
+
+    id: str
+    title: str
+    artist: str
+    duration_ms: int
+    license: str
+    attribution: str
+    storage_key: str
+    segments: tuple[SegmentToStore, ...]
+
+
+@dataclass(frozen=True)
+class LoadedTrack:
+    """이미 적재된 곡 하나의 ID와 음원 키(tracks의 id와 storage_key)."""
+
+    id: str
+    storage_key: str
+
+
+@dataclass(frozen=True)
+class SavedTrackVersion:
+    """저장한 곡 하나와 그 곡에 새로 만든 버전.
+
+    id는 곡 ID이고 version_no는 새 버전의 번호다. is_new는 이번 저장으로 처음 적재된 곡인지다.
+    """
+
+    id: str
+    version_no: int
+    is_new: bool
+
+
+class MusicStore(Protocol):
+    """묶음 적재 service(app/admin/service.py)가 음악을 저장하는 곳(ADR-066).
+
+    app/music/repository.py의 저장소가 구조적으로 만족하며, app/admin/router.py가 그 의존성 함수로
+    넣는다(ADR-033). 커밋하지 않는다. 트랜잭션의 경계는 요청의 데이터베이스 세션이 정한다.
+    """
+
+    async def list_embedding_models(self) -> list[EmbeddingModelInfo]:
+        """등록된 임베딩 모델을 모두 돌려준다.
+
+        부를 때마다 저장소에서 읽는다. 읽은 값을 담아 두지 않는다(ADR-043).
+        """
+        ...
+
+    async def find_loaded_tracks(
+        self, *, track_ids: Sequence[str], storage_keys: Sequence[str]
+    ) -> list[LoadedTrack]:
+        """track_ids에 든 ID를 가졌거나 storage_keys에 든 음원 키를 가진, 이미 적재된 곡을 돌려준다.
+
+        적재 service는 이것으로 다시 올린 곡의 음원 파일이 바뀌지 않았는지(AI_CONTRACT.md 3.5절)와
+        다른 곡이 이미 같은 음원 파일을 가리키는지(ADR-065)를 확인한다.
+
+        - 두 목록이 모두 비어 있으면 빈 목록이다.
+        - 받은 ID와 키에 해당하는 곡만 읽는다. 전체 곡을 읽지 않는다.
+        - 데이터베이스가 담을 수 없는 문자열(U+0000, 짝이 없는 서로게이트)이 들어 있어도 예외를
+          올리지 않고 그 값을 없는 것으로 다룬다. 그런 값을 가진 곡은 적재되어 있을 수 없기
+          때문이다.
+        - 한 곡은 한 번만 든다. 순서는 정하지 않는다.
+        """
+        ...
+
+    async def save_track_versions(self, tracks: Sequence[TrackToStore]) -> list[SavedTrackVersion]:
+        """검증을 마친 곡들을 곡마다 새 버전으로 저장하고, 곡마다 새로 만든 버전을 돌려준다.
+
+        - 돌려주는 목록은 곡 ID의 오름차순이다. 적재 응답의 music.tracks가 이 순서다(API.md 4.9절).
+        - 처음 저장하는 곡은 버전 1이고 is_new가 참이다. 그 곡의 is_excluded는 false다.
+        - 이미 있는 곡은 그 곡의 가장 큰 version_no에 1을 더한 버전이 되고 is_new가 거짓이다.
+          tracks의 행은 제목, 아티스트, 길이, 라이선스, 저작자 표기와 updated_at만 바꾸고,
+          created_at, storage_key, is_excluded는 바꾸지 않는다(ADR-060, D-62).
+        - 이미 있는 곡의 storage_key가 넘겨받은 값과 다르면 새 버전을 만들지 않고 예외를 올린다.
+          구간과 벡터가 다른 음원 파일을 기준으로 만든 것이기 때문이다(ADR-061). 검증이 이미 적재된
+          곡을 읽은 뒤에 다른 적재가 같은 곡을 먼저 넣은 경우다. 이 예외는 묶음의 문제로 바꾸지
+          않으며, 요청의 트랜잭션이 되돌려진다.
+        - 새 버전이 그 곡의 현재 버전(is_current)이 된다. 이전 버전의 행은 is_current만 내리고, 그
+          버전과 구간과 벡터를 지우거나 고치지 않는다(ADR-060).
+        - 구간이 없는 곡도 새 버전을 만든다.
+        - 커밋하지 않는다. 트랜잭션의 경계는 요청의 데이터베이스 세션이 정한다.
+        """
+        ...
+
+
+# --- 음원 저장소 (ADR-062, ADR-064, ADR-065) -------------------------------------------
+
+
+class ObjectStorageError(Exception):
+    """음원 저장소를 쓸 수 없다.
+
+    저장소에 닿지 못했거나, 권한이 없거나, 응답을 해석할 수 없거나, 설정이 없어 쓸 수 없는 경우에
+    모두 이 예외 하나를 낸다. 묶음의 문제가 아니므로 부르는 쪽은 이것을 BUNDLE_INVALID나 "음원이
+    없음"으로 바꾸지 않는다. 공통 에러 처리가 500 INTERNAL_ERROR로 응답한다(ADR-061). 메시지에
+    토큰의 값과 서명된 주소의 쿼리를 넣지 않는다.
+    """
+
+
+@dataclass(frozen=True)
+class SignedUrl:
+    """음원 하나의 서명된 주소와 그 주소가 만료되는 시각. expires_at은 시간대가 UTC인 값이다."""
+
+    url: str
+    expires_at: datetime
+
+
+class ObjectStorage(Protocol):
+    """음원 파일을 보관하는 오브젝트 저장소(docs/ARCHITECTURE.md 8절, ADR-062, ADR-064).
+
+    app/adapters/storage.py의 어댑터가 구조적으로 만족하며, create_app()이 app/core/storage.py의
+    set_object_storage_factory로 넣는다. 부르는 쪽은 get_object_storage로 받는다.
+
+    - 두 기능 모두 동기 함수다.
+    - 저장소에 쓰거나 저장소에서 지우는 기능이 없다. 백엔드의 토큰은 읽기 전용이고, 로컬과 운영이
+      같은 버킷을 쓰기 때문이다(ADR-064).
+    - 저장소에 닿지 못했거나 설정이 없어 쓸 수 없으면 두 기능 모두 ObjectStorageError를 던진다.
+      "모두 있음"이나 "모두 없음"으로 답하지 않는다(ADR-061, ADR-064).
+    """
+
+    def sign_get_url(self, key: str) -> SignedUrl:
+        """음원의 키로, 그 음원을 GET으로 받는 서명된 주소와 그 주소가 만료되는 시각을 만든다.
+
+        네트워크에 요청하지 않는다. 계산만으로 끝나므로 곡을 조회하는 요청이 저장소의 상태에 기대지
+        않는다.
+        """
+        ...
+
+    def find_missing_keys(self, keys: Sequence[str]) -> list[str]:
+        """받은 키 가운데 저장소에 없는 키를 받은 순서대로 돌려준다. 모두 있으면 빈 목록이다.
+
+        네트워크를 기다리므로, 부르는 service가 이벤트 루프를 막지 않도록 스레드에서 부른다. 키의
+        목록을 받아 견주는지 키마다 묻는지는 구현의 일이다(ADR-065).
+        """
+        ...
+
+
 # --- 독자용 책 읽기 (ADR-056) -----------------------------------------------------------
 
 
@@ -583,5 +746,194 @@ class BookInspector(Protocol):
         그런 책이 없거나, 그 책에 version_no의 버전이 없거나, 그 버전에 chapter_no의 챕터가 없으면
         None이다. 장면이 걸치지 않은 챕터는 None이 아니라 scenes가 빈 튜플인 값이다. 본문은
         저장된 chapters.content의 paragraphs 그대로이며 다시 나누지 않는다(ADR-012).
+        """
+        ...
+
+
+# --- 관리자용 곡 조회 (ADR-063, ADR-066) ------------------------------------------------
+
+# 곡 목록의 순서. "id"는 곡 ID의 오름차순, "recent"는 마지막으로 적재한 시각(tracks.updated_at)의
+# 내림차순이며 시각이 같으면 곡 ID의 오름차순이다(docs/API.md 4.12절).
+TrackSort = Literal["id", "recent"]
+
+
+@dataclass(frozen=True)
+class InspectedTrackEntry:
+    """관리자용 곡 목록의 항목 하나.
+
+    곡 정보(제목, 아티스트, 길이, 라이선스, is_excluded, 두 시각)는 tracks의 값이다(ADR-060).
+    current_version_no는 is_current인 버전의 번호이고, version_count는 저장된 버전의 수다.
+    segment_count는 최신 버전(is_current인 버전)의 구간 수이며, 옛 버전의 구간은 세지 않는다.
+    created_at은 처음 적재한 시각, updated_at은 마지막으로 적재한 시각이며 시간대가 있다.
+    """
+
+    id: str
+    title: str
+    artist: str
+    duration_ms: int
+    license: str
+    is_excluded: bool
+    current_version_no: int
+    version_count: int
+    segment_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class InspectedTrackPage:
+    """곡 목록의 한 쪽.
+
+    total_count는 찾을 말에 맞는 곡 전체의 수이고, 찾을 말이 없으면 적재된 곡 전체의 수다. limit과
+    offset의 영향을 받지 않으며, offset이 이 수 이상이면 tracks는 빈 튜플이고 수는 그대로다. 다만
+    데이터베이스가 담을 수 없는 값을 받은 경우는 TrackInspector의 docstring을 따른다.
+    """
+
+    total_count: int
+    tracks: tuple[InspectedTrackEntry, ...]
+
+
+@dataclass(frozen=True)
+class InspectedTrackVersionEntry:
+    """곡의 버전 하나. created_at은 그 버전을 적재한 시각, segment_count는 그 버전의 구간 수다."""
+
+    version_no: int
+    is_current: bool
+    created_at: datetime
+    segment_count: int
+
+
+@dataclass(frozen=True)
+class InspectedTrack:
+    """곡 하나의 정보와 버전의 목록. versions는 version_no의 내림차순이다.
+
+    곡 정보는 tracks의 값이다(ADR-060). storage_key는 오브젝트 저장소 안의 음원 키이며, 조회
+    service가 이 키로 서명된 주소를 발급한다(ADR-063). is_current인 버전은 versions에 하나뿐이다.
+    """
+
+    id: str
+    title: str
+    artist: str
+    duration_ms: int
+    license: str
+    attribution: str
+    storage_key: str
+    is_excluded: bool
+    created_at: datetime
+    updated_at: datetime
+    versions: tuple[InspectedTrackVersionEntry, ...]
+
+
+@dataclass(frozen=True)
+class InspectedSegmentModel:
+    """그 버전의 구간 벡터가 저장된 모델 하나.
+
+    segment_count는 그 버전에서 이 모델의 벡터가 저장된 구간의 수다. 벡터의 값은 담지 않는다
+    (ADR-063).
+    """
+
+    name: str
+    dim: int
+    segment_count: int
+
+
+@dataclass(frozen=True)
+class InspectedSegment:
+    """저장된 구간 하나. 벡터의 값은 담지 않는다(ADR-063).
+
+    - external_id는 묶음의 구간 ID(track_segments.external_id)다. 데이터베이스의
+      track_segments.id(UUID)가 아니다.
+    - start_ms와 end_ms는 저장된 값 그대로다.
+    - 평가 라벨 네 값은 저장되지 않았으면 None이다. 빈 목록이나 0으로 바꾸지 않는다(ADR-041).
+      valence와 arousal은 저장한 값 그대로이며, 32비트 실수를 64비트로 넓힌 표기가 아니다
+      (ADR-053).
+    - embedding_models는 이 구간의 벡터가 저장된 모델의 이름이며 이름의 오름차순이다.
+    """
+
+    external_id: str
+    start_ms: int
+    end_ms: int
+    valence: float | None
+    arousal: float | None
+    tags: tuple[str, ...] | None
+    gems: tuple[str, ...] | None
+    embedding_models: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class InspectedTrackVersion:
+    """곡의 버전 하나와 그 버전의 구간.
+
+    - is_current와 created_at은 그 버전(track_versions)의 값이다. segment_count는 그 버전의 구간
+      수이며 segments의 길이와 같다.
+    - embedding_models에는 그 버전의 구간에 벡터가 하나라도 저장된 모델만 이름의 오름차순으로 든다.
+    - segments는 start_ms의 오름차순이고, 같으면 external_id의 순서다.
+    - 구간이 없는 버전은 None이 아니라 segments와 embedding_models가 빈 튜플인 값이다.
+    """
+
+    track_id: str
+    version_no: int
+    is_current: bool
+    created_at: datetime
+    segment_count: int
+    embedding_models: tuple[InspectedSegmentModel, ...]
+    segments: tuple[InspectedSegment, ...]
+
+
+class TrackInspector(Protocol):
+    """관리자용 곡 조회 service(app/admin/tracks_service.py)가 적재된 곡을 읽는 곳(ADR-066).
+
+    app/music/repository.py의 저장소가 MusicStore와 함께 구조적으로 만족하며,
+    app/admin/tracks_router.py가 그 의존성 함수로 넣는다(ADR-033). 그래서 메서드의 이름은
+    MusicStore의 것과 겹치지 않는다.
+
+    - 옛 버전을 포함해 모든 버전을 읽는다(ADR-063). 곡 정보(제목, 아티스트, 길이, 라이선스, 저작자
+      표기, 음원 키, is_excluded, 두 시각)는 어느 버전을 조회하든 tracks의 값이다(ADR-060).
+    - 순서: 목록은 sort가 "id"면 곡 ID의 오름차순, "recent"면 updated_at의 내림차순이며 같으면 곡
+      ID의 오름차순이다. 어느 순서든 쪽을 넘겨도 곡이 빠지거나 두 번 나오지 않는다. 버전은
+      version_no의 내림차순, 구간은 start_ms의 오름차순이고 같으면 external_id의 순서, 임베딩
+      모델의 이름은 오름차순이다.
+    - 찾을 말(query): None이면 조건이 없다. 있으면 곡 ID가 그 말로 시작하거나, 제목에 그 말이
+      들어 있거나, 아티스트에 그 말이 들어 있는 곡이다. 곡 ID는 앞에서부터만 견준다. 영문의
+      대소문자를 가리지 않고, "%", "_", "\\"는 패턴으로 해석하지 않고 그 글자 그대로 찾는다. 곡
+      ID에 "_"가 들어 있기 때문이다.
+    - limit, offset, sort, query의 형식은 경로가 검사한다. 이 포트는 받은 값으로 읽기만 한다.
+    - 벡터의 값과 구간의 UUID를 읽지 않으며, 어느 레코드에도 없다. 벡터에 관해 읽는 것은 어느 구간에
+      어느 모델의 행이 있는지뿐이다(ADR-063).
+    - 다른 곡의 버전, 같은 곡의 다른 버전의 구간을 섞지 않는다.
+    - 없는 대상은 예외가 아니라 None으로 알린다. 404로 바꾸는 것은 service의 일이다. 데이터베이스가
+      담을 수 없는 값(32비트 정수를 넘는 버전 번호, U+0000이나 짝이 없는 서로게이트가 든 곡 ID나
+      찾을 말)도 데이터베이스의 오류를 올리지 않고 None이나 빈 쪽(total_count 0, tracks는 빈
+      튜플)이다. 64비트 정수를 넘는 offset도 오류를 올리지 않으며, total_count는 그대로이고
+      tracks만 빈 튜플이다(ADR-054).
+    - 곡이나 구간의 수와 상관없이 정해진 수의 문장으로 읽는다.
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다.
+    """
+
+    async def inspect_tracks(
+        self, *, limit: int, offset: int, sort: TrackSort, query: str | None
+    ) -> InspectedTrackPage:
+        """찾을 말에 맞는 곡을 sort의 순서로 offset개 건너뛰고 limit개까지 돌려준다.
+
+        total_count는 찾을 말에 맞는 곡 전체의 수다. 곡마다 최신 버전의 번호, 버전의 수, 최신
+        버전의 구간 수를 담는다. 구간이 없는 곡과 is_excluded인 곡도 목록에 든다. 곡이 없으면
+        total_count가 0이고 tracks가 빈 튜플이다.
+        """
+        ...
+
+    async def inspect_track(self, track_id: str) -> InspectedTrack | None:
+        """곡 하나의 정보와 버전의 목록(version_no의 내림차순). 그런 곡이 없으면 None이다.
+
+        버전마다 그 버전의 구간 수를 담는다.
+        """
+        ...
+
+    async def inspect_track_version(
+        self, track_id: str, version_no: int
+    ) -> InspectedTrackVersion | None:
+        """버전 하나와 그 버전의 구간.
+
+        그런 곡이 없거나 그 곡에 version_no의 버전이 없으면 None이다. 구간이 없는 버전은 None이
+        아니다.
         """
         ...

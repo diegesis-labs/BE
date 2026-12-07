@@ -45,9 +45,9 @@ services:
       # 빠지면 실패한다. 그래서 api와 같은 값을 받는다. 값의 뜻은 docs/CONFIGURATION.md에 있다.
       #
       # compose는 `--env-file`로 받은 파일(로컬에서는 `.env.local`)을 아래의 `${...}`를 채우는
-      # 데에만 읽는다. 그래서 개발자의 `.env.local`에서는 이 세 값만 컨테이너로 들어가고, 그 안의
-      # DATABASE_URL은 들어가지 않는다. 그 파일 없이 띄우면 기본값으로 뜬다. Google의 값이 비어
-      # 있으면 Google 로그인만 실패한다.
+      # 데에만 읽는다. 그래서 개발자의 `.env.local`에서는 `${...}`로 받는 값만 컨테이너로 들어가고,
+      # 그 안의 DATABASE_URL은 들어가지 않는다. 그 파일 없이 띄우면 기본값으로 뜬다. Google의 값이
+      # 비어 있으면 Google 로그인만 실패한다.
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -63,6 +63,15 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # 음원 저장소. 로컬에서 띄운 서버도 R2의 음원 버킷을 읽는다(docs/ADR.md의 ADR-064). 값은
+      # migrate와 같은 방법으로 `.env.local`에서 받는다. 그 파일 없이 띄우면 R2의 값이 비어 있고,
+      # 서버는 뜨되 음원을 쓰는 기능만 실패한다. 마이그레이션은 음원 저장소를 쓰지 않으므로 migrate에는
+      # 넘기지 않는다.
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      AUDIO_URL_TTL_SECONDS: ${AUDIO_URL_TTL_SECONDS:-3600}
     ports:
       # 8080을 다른 프로그램이 쓰고 있으면 API_PORT로 바꾼다. 이 컴퓨터(127.0.0.1)에만 연다.
       - "127.0.0.1:${API_PORT:-8080}:8080"

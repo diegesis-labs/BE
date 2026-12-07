@@ -1,0 +1,1276 @@
+{
+  "info": {
+    "name": "Diegesis BE · Epic 5 MANUAL 점검",
+    "description": "phases/5-music-bundle/MANUAL.md의 요청을 표의 번호대로 담은 컬렉션이다. 준비(R2 값, 서버, 예시 묶음, 로그인 상태)는 MANUAL.md의 준비 1~4번대로 먼저 한다. 응답을 판정하는 스크립트는 넣지 않았다. 응답은 사람이 MANUAL.md의 표와 대조한다. T7에만 스크립트가 있으며, 받은 audio_url을 컬렉션 변수에 담기만 한다. 요청의 이름 끝은 기대하는 상태 코드이고, 본문의 기대는 MANUAL.md에 있다.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "admin",
+      "value": "manual-admin-token",
+      "type": "string"
+    },
+    {
+      "key": "reader",
+      "value": "manual-reader-token",
+      "type": "string"
+    },
+    {
+      "key": "outsider",
+      "value": "manual-outsider-token",
+      "type": "string"
+    },
+    {
+      "key": "audio_url",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "audio_url_tampered",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. 적재 (U1~U4)",
+      "item": [
+        {
+          "name": "U1 · sample-music-missing-audio.zip 올리기 → 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music-missing-audio.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "BUNDLE_INVALID. detail은 항목 하나이고 file이 tracks.jsonl, line_no가 1이며, reason에 no_such_audio.mp3가 있다. 음원이 저장소에 없는 묶음이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "U2 · sample-music.zip 올리기 → 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "필드는 bundle_type, music, ignored_fields, normalized_embeddings뿐이다(book이 없다). bundle_type은 music이다. music의 track_count는 1, new_track_count는 1, tracks는 [{\"id\": \"sample_moonlight_sonata\", \"version_no\": 1}]이다. segment_count는 여덟 이상이며, 그 값을 아래 \"관찰한 값\"에 적는다. ignored_fields와 normalized_embeddings는 []이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "U3 · sample-music.zip 올리기 → 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "tracks의 version_no가 2이고 new_track_count가 0이다. track_count와 segment_count는 U2와 같다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "U4 · sample-music-missing-audio.zip 올리기 → 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music-missing-audio.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "BUNDLE_INVALID. detail의 항목이 tracks.jsonl의 line_no 1을 가리키고, reason에 sample_moonlight_sonata.mp3가 있다. 이미 적재된 곡의 음원 파일 이름을 바꾼 묶음이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. 조회 정상 요청 (T1~T9)",
+      "item": [
+        {
+          "name": "T1 · /api/admin/tracks → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ]
+            },
+            "description": "total_count는 1이고 tracks는 한 곡이다. 항목의 필드는 id, title, artist, duration_ms, license, is_excluded, current_version_no, version_count, segment_count, created_at, updated_at뿐이다(attribution과 audio_url이 없다). id는 sample_moonlight_sonata, artist는 Ludwig van Beethoven, duration_ms는 335539, license는 CC-PDM-1.0, is_excluded는 false다. current_version_no와 version_count는 2이고, segment_count는 U2의 segment_count와 같다. 시각은 2026-12-05T05:12:33Z처럼 초까지만 있고 Z로 끝나며, updated_at이 created_at보다 늦다."
+          }
+        },
+        {
+          "name": "T2 · /api/admin/tracks?sort=recent&limit=1&offset=0 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?sort=recent&limit=1&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "sort",
+                  "value": "recent"
+                },
+                {
+                  "key": "limit",
+                  "value": "1"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "total_count는 1이고 곡이 하나다."
+          }
+        },
+        {
+          "name": "T3 · /api/admin/tracks?q=MOONLIGHT → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?q=MOONLIGHT",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "MOONLIGHT"
+                }
+              ]
+            },
+            "description": "total_count는 1이다. 제목에 든 말을 대소문자를 가리지 않고 찾는다."
+          }
+        },
+        {
+          "name": "T4 · /api/admin/tracks?q=sample_moon → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?q=sample_moon",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "sample_moon"
+                }
+              ]
+            },
+            "description": "total_count는 1이다. 곡 ID가 이 말로 시작한다."
+          }
+        },
+        {
+          "name": "T5 · /api/admin/tracks?q=zzz → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?q=zzz",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "zzz"
+                }
+              ]
+            },
+            "description": "total_count는 0이고 tracks는 []이다."
+          }
+        },
+        {
+          "name": "T6 · /api/admin/tracks?offset=5 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?offset=5",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "offset",
+                  "value": "5"
+                }
+              ]
+            },
+            "description": "total_count는 1이고 tracks는 []이다."
+          }
+        },
+        {
+          "name": "T7 · /api/admin/tracks/sample_moonlight_sonata → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata"
+              ]
+            },
+            "description": "필드는 id, title, artist, duration_ms, license, attribution, storage_key, is_excluded, audio_url, audio_url_expires_at, created_at, updated_at, versions뿐이다. storage_key는 audio/sample_moonlight_sonata.mp3다. attribution에 Paul Pitman과 Musopen이 있다. audio_url은 https://로 시작하고, 호스트가 .r2.cloudflarestorage.com으로 끝나며, 경로가 /diegesis-music/audio/sample_moonlight_sonata.mp3이고, 쿼리에 X-Amz-Signature가 있다. audio_url_expires_at은 지금부터 한 시간쯤 뒤다(AUDIO_URL_TTL_SECONDS를 바꾸지 않았을 때). versions는 (version_no 2, is_current true), (1, false)의 순서이고, 두 버전의 segment_count가 U2의 값과 같다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// 응답을 판정하지 않는다. S1~S3이 쓸 주소를 컬렉션 변수에 담기만 한다.",
+                  "const body = pm.response.json();",
+                  "if (body && body.audio_url) {",
+                  "  const u = body.audio_url;",
+                  "  pm.collectionVariables.set('audio_url', u);",
+                  "  pm.collectionVariables.set('audio_url_tampered', u.replace(/(X-Amz-Signature=)([0-9a-f])/, (m, p, c) => p + (c === '0' ? '1' : '0')));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "T8 · /api/admin/tracks/sample_moonlight_sonata/versions/2 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/2",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "2"
+              ]
+            },
+            "description": "필드는 track_id, version_no, is_current, created_at, segment_count, embedding_models, segments뿐이다. is_current는 true다. embedding_models는 test-random(dim 512) 하나이고 그 segment_count가 버전의 segment_count와 같다. segments의 길이가 segment_count와 같고 여덟 개 이상이며, start_ms의 오름차순이다. 구간마다 필드는 id, start_ms, end_ms, valence, arousal, tags, gems, embedding_models뿐이고, embedding_models는 [\"test-random\"]이다. 평가 라벨 네 필드가 모두 null인 구간과 값이 있는 구간이 각각 하나 이상 있다. 응답에 벡터의 값(숫자 512개의 목록)이 없다."
+          }
+        },
+        {
+          "name": "T9 · /api/admin/tracks/sample_moonlight_sonata/versions/1 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "1"
+              ]
+            },
+            "description": "is_current는 false다. 같은 묶음을 두 번 올렸으므로 구간은 T8과 같다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. 조회 예외 요청 (E1~E14)",
+      "item": [
+        {
+          "name": "E1 · /api/admin/tracks/no_such_track → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/no_such_track",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "no_such_track"
+              ]
+            },
+            "description": "NOT_FOUND"
+          }
+        },
+        {
+          "name": "E2 · /api/admin/tracks/Sample%20Track → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/Sample%20Track",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "Sample%20Track"
+              ]
+            },
+            "description": "NOT_FOUND. 곡 ID의 형식은 검사하지 않으므로 400이 아니다."
+          }
+        },
+        {
+          "name": "E3 · /api/admin/tracks/no_such_track/versions/1 → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/no_such_track/versions/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "no_such_track",
+                "versions",
+                "1"
+              ]
+            },
+            "description": "NOT_FOUND"
+          }
+        },
+        {
+          "name": "E4 · /api/admin/tracks/sample_moonlight_sonata/versions/3 → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/3",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "3"
+              ]
+            },
+            "description": "NOT_FOUND"
+          }
+        },
+        {
+          "name": "E5 · /api/admin/tracks/sample_moonlight_sonata/versions/0 → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "0"
+              ]
+            },
+            "description": "NOT_FOUND"
+          }
+        },
+        {
+          "name": "E6 · /api/admin/tracks/sample_moonlight_sonata/versions/-1 → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/-1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "-1"
+              ]
+            },
+            "description": "NOT_FOUND"
+          }
+        },
+        {
+          "name": "E7 · /api/admin/tracks/sample_moonlight_sonata/versions/abc → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/abc",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "abc"
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 version_no다."
+          }
+        },
+        {
+          "name": "E8 · /api/admin/tracks/sample_moonlight_sonata/versions/+1 → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/+1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "+1"
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 version_no다."
+          }
+        },
+        {
+          "name": "E9 · /api/admin/tracks/sample_moonlight_sonata/versions/1.0 → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/1.0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "1.0"
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 version_no다."
+          }
+        },
+        {
+          "name": "E10 · /api/admin/tracks?limit=0 → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?limit=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 limit이다."
+          }
+        },
+        {
+          "name": "E11 · /api/admin/tracks?limit=201 → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?limit=201",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "201"
+                }
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 limit이다."
+          }
+        },
+        {
+          "name": "E12 · /api/admin/tracks?offset=-1 → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?offset=-1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "offset",
+                  "value": "-1"
+                }
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 offset이다."
+          }
+        },
+        {
+          "name": "E13 · /api/admin/tracks?sort=name → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?sort=name",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "sort",
+                  "value": "name"
+                }
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 sort다."
+          }
+        },
+        {
+          "name": "E14 · /api/admin/tracks?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa… → 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            },
+            "description": "VALIDATION_ERROR. field는 q다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. 로그인과 권한 (G1~G10)",
+      "item": [
+        {
+          "name": "G1 · /api/admin/tracks → 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ]
+            },
+            "description": "NOT_AUTHENTICATED"
+          }
+        },
+        {
+          "name": "G2 · /api/admin/tracks → 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session=unknown-token",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ]
+            },
+            "description": "NOT_AUTHENTICATED"
+          }
+        },
+        {
+          "name": "G3 · /api/admin/tracks → 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{outsider}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ]
+            },
+            "description": "NOT_ALLOWED"
+          }
+        },
+        {
+          "name": "G4 · /api/admin/tracks → 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ]
+            },
+            "description": "ADMIN_ONLY"
+          }
+        },
+        {
+          "name": "G5 · /api/admin/tracks/no_such_track → 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/no_such_track",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "no_such_track"
+              ]
+            },
+            "description": "ADMIN_ONLY. 관문이 조회보다 먼저이므로 404가 아니다."
+          }
+        },
+        {
+          "name": "G6 · /api/admin/tracks/sample_moonlight_sonata/versions/abc → 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks/sample_moonlight_sonata/versions/abc",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks",
+                "sample_moonlight_sonata",
+                "versions",
+                "abc"
+              ]
+            },
+            "description": "ADMIN_ONLY. 관문이 번호의 검사보다 먼저다."
+          }
+        },
+        {
+          "name": "G7 · /api/admin/tracks?limit=0 → 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/tracks?limit=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tracks"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "ADMIN_ONLY. 관문이 쿼리의 검사보다 먼저다."
+          }
+        },
+        {
+          "name": "G8 · 묶음 올리기 (reader, Origin http://localhost:5173) → 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "ADMIN_ONLY 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "G9 · 묶음 올리기 (admin, Origin https://evil.example) → 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "https://evil.example",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "ORIGIN_MISMATCH 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        },
+        {
+          "name": "G10 · 묶음 올리기 (쿠키 없음, Origin http://localhost:5173) → 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "NOT_AUTHENTICATED 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. 서명된 주소 (S1~S3)",
+      "item": [
+        {
+          "name": "S1 · 서명된 주소 (Origin http://localhost:5173) → 206",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Range",
+                "value": "bytes=0-1023",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{audio_url}}"
+            },
+            "description": "응답 헤더의 Content-Range가 bytes 0-1023/으로 시작하고, Access-Control-Allow-Origin이 http://localhost:5173이다. 본문은 1,024바이트다. T7을 먼저 보내야 주소가 변수에 담긴다. 쿠키를 붙이지 않는다."
+          }
+        },
+        {
+          "name": "S2 · 서명된 주소 (Origin https://evil.example) → 206",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Range",
+                "value": "bytes=0-1023",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "https://evil.example",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{audio_url}}"
+            },
+            "description": "응답 헤더에 Access-Control-Allow-Origin이 없다. 허용하지 않은 출처다. T7을 먼저 보내야 주소가 변수에 담긴다. 쿠키를 붙이지 않는다."
+          }
+        },
+        {
+          "name": "S3 · 서명된 주소 (Origin http://localhost:5173) → 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Range",
+                "value": "bytes=0-1023",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5173",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{audio_url_tampered}}"
+            },
+            "description": "서명(`X-Amz-Signature`)의 첫 글자를 바꾼 주소다. 음원이 내려오지 않는다. T7을 먼저 보내야 주소가 변수에 담긴다. 쿠키를 붙이지 않는다."
+          }
+        }
+      ]
+    }
+  ]
+}

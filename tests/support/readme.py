@@ -1,8 +1,9 @@
 """README의 절에 적힌 SQL을 읽어 실제 데이터베이스에서 실행하는 도구.
 
-README의 SQL(허용 목록, 임베딩 모델, 예시 책 지우기)은 사람이 운영에서도 그대로 실행한다. 그래서 그
-SQL을 확인하는 테스트는 SQL을 자기 안에 옮겨 적지 않고, README에서 읽어서 실행한다. 옮겨 적으면
-README가 스키마와 어긋나도 테스트가 통과하기 때문이다(E1 S1.6, E3 S3.7 "못 박을 것").
+README의 SQL(허용 목록, 임베딩 모델, 곡을 검색에서 빼고 되돌리기, 곡 지우기, 예시 책과 예시 음악
+지우기)은 사람이 운영에서도 그대로 실행한다. 그래서 그 SQL을 확인하는 테스트는 SQL을 자기 안에 옮겨
+적지 않고, README에서 읽어서 실행한다. 옮겨 적으면 README가 스키마와 어긋나도 테스트가 통과하기
+때문이다(E1 S1.6, E3 S3.7, E5 S5.8 "못 박을 것").
 
 - 절은 줄 번호가 아니라 제목으로 찾는다. README의 다른 절이 바뀌면 줄 번호가 밀리기 때문이다. 코드
   블록 안에서 `#`으로 시작하는 줄(셸의 주석)은 제목으로 보지 않는다.
@@ -13,6 +14,8 @@ README가 스키마와 어긋나도 테스트가 통과하기 때문이다(E1 S1
   사라졌을 때 아무것도 실행하지 않고 통과하면 안 되기 때문이다.
 - 실행하는 연결과 결과를 읽는 연결을 나눈다. `COMMIT`이 빠져 트랜잭션이 열린 채로 남으면, 다른
   연결에서는 바뀐 내용이 보이지 않아 실패한다.
+- README를 일부러 틀리게 바꾼 문서(`mutate`)로 같은 확인을 돌려, 확인이 실패하는지도 본다. README가
+  스키마나 의도와 어긋나면 그 테스트가 빨개져야 하기 때문이다.
 
 이 도구의 테스트는 같은 폴더의 test_readme.py에 있다.
 """
@@ -81,6 +84,19 @@ def code_blocks(lines: Sequence[str]) -> list[tuple[str, str]]:
     if info is not None:
         raise ValueError("닫히지 않은 코드 블록이 있습니다.")
     return blocks
+
+
+def mutate(markdown: str, title: str, pattern: str, replacement: str) -> str:
+    """제목이 `title`인 절 안에서만 `pattern`(여러 줄 모드의 정규식)을 바꾼 문서.
+
+    바뀐 곳이 없으면 실패한다. README가 바뀌어 이 변형이 아무것도 바꾸지 못하면, 틀린 문서로
+    확인하는 테스트가 README 그대로를 확인하게 되기 때문이다.
+    """
+    section = "\n".join(section_lines(markdown, title))
+    changed, count = re.subn(pattern, replacement, section, flags=re.MULTILINE)
+    assert count >= 1, f"{title!r} 절에 {pattern!r}이(가) 없습니다."
+    assert markdown.count(section) == 1
+    return markdown.replace(section, changed)
 
 
 def section_sql(markdown: str, title: str) -> list[str]:

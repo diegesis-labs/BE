@@ -38,7 +38,7 @@ from typing import Any, Literal, Self
 
 import pytest
 
-from app.admin.validation import BookValidation, validate_book_bundle
+from app.admin.validation import BookValidation, IgnoredField, validate_book_bundle
 from app.core.ports import (
     BookToStore,
     BundleError,
@@ -873,6 +873,98 @@ def test_named_file_missing_without_a_read_error_is_reported(file: str) -> None:
     assert result.book is None
 
 
+# 음악 묶음의 키(files.tracks)는 책 묶음의 규격에 없다. 어댑터는 묶음의 종류를 보지 않고 그 키에
+# 적힌 파일도 읽으므로(ADR-048), 그 파일을 읽지 못한 오류가 읽은 묶음의 errors에 들어 있을 수 있다.
+OUTSIDE_SPEC_FILE = "not-here.jsonl"
+
+
+@pytest.mark.parametrize("line_no", [None, 1], ids=["whole-file", "one-line"])
+def test_unread_file_named_only_by_a_key_outside_the_spec_does_not_block_the_book(
+    line_no: int | None,
+) -> None:
+    """1차 리뷰 BEH-1. 규격에 없는 키는 무시한 필드이며, 그 키가 가리키는 파일을 읽지 못했다고 책을
+    거부하지 않는다(docs/AI_CONTRACT.md 2절). 그 읽기 오류는 응답할 읽기 오류에도 들지 않는다."""
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = OUTSIDE_SPEC_FILE
+    unread = BundleError(
+        file=OUTSIDE_SPEC_FILE,
+        reason=UNREAD_FILE if line_no is None else UNREAD_LINE,
+        line_no=line_no,
+    )
+
+    result = validate(dataclasses.replace(to_read_bundle(draft), errors=[unread]))
+
+    assert_passes(result)
+    assert result.ignored_fields == (IgnoredField(file=MANIFEST, field="files.tracks"),)
+    assert result.read_errors == ()
+
+
+def test_vector_file_named_by_a_key_outside_the_spec_does_not_block_the_book() -> None:
+    """2차 리뷰 BEH-1. 규격에 없는 키(files.tracks)가 그 묶음의 벡터 파일을 가리킨다.
+
+    어댑터는 그 이름을 JSONL로도 읽어 오류를 내지만, 벡터 파일로는 읽었다. 오류에는 파일의 이름만
+    있으므로 규격에 있는 키(files.embeddings)의 이름이라고 남기면, 무시한 필드 때문에 규격을 지킨
+    책을 거부하게 된다(docs/AI_CONTRACT.md 2절).
+    """
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = MUQ_VECTORS
+    read_as_jsonl = BundleError(file=MUQ_VECTORS, reason="UTF-8로 읽을 수 없는 바이트가 있습니다.")
+    bundle = to_read_bundle(draft)
+    assert MUQ_VECTORS in bundle.vector_files  # 전제: 벡터 파일로는 읽었다.
+
+    result = validate(dataclasses.replace(bundle, errors=[read_as_jsonl]))
+
+    assert_passes(result)
+    assert result.ignored_fields == (IgnoredField(file=MANIFEST, field="files.tracks"),)
+    assert result.read_errors == ()
+
+
+def test_read_errors_keep_the_book_files_even_if_a_key_outside_the_spec_names_them_too() -> None:
+    """가드. 규격에 있는 키(files.scenes, files.embeddings)가 가리키는 파일의 읽기 오류는, 규격에
+    없는 키가 같은 이름을 가리켜도 응답할 읽기 오류다. 순서도 그대로다."""
+    draft = normal_bundle()
+    draft.manifest["files"]["tracks"] = SCENES
+    draft.manifest["files"]["segments"] = MUQ_VECTORS
+    bundle = without_file(to_read_bundle(draft), SCENES)
+    vector_error = BundleError(file=MUQ_VECTORS, reason=UNREAD_FILE)
+    bundle = dataclasses.replace(
+        bundle,
+        vector_files={},
+        errors=[*bundle.errors, vector_error],
+    )
+
+    result = validate(bundle)
+
+    assert result.book is None
+    assert result.read_errors == (BundleError(file=SCENES, reason=UNREAD_FILE), vector_error)
+
+
+@pytest.mark.parametrize(
+    "outside_keys", [(), ("tracks",), ("tracks", "segments")], ids=["none", "one", "two"]
+)
+def test_read_error_of_scenes_naming_the_vector_file_is_kept_even_if_it_was_read_as_vectors(
+    outside_keys: tuple[str, ...],
+) -> None:
+    """3차 리뷰 TST-1. 규격에 있는 JSONL 키(files.scenes)가 그 묶음의 벡터 파일을 가리킨다.
+
+    files.embeddings와 규격에 없는 키도 같은 이름을 가리키고, 그 파일은 벡터 파일로는 읽혔다.
+    JSONL로 읽다 난 오류는 files.scenes의 오류이기도 하므로 응답할 읽기 오류다. 이 오류를 빼면
+    오류가 없는데 책이 없는 결과가 되어 service가 500으로 끝난다.
+    """
+    draft = normal_bundle()
+    draft.manifest["files"]["scenes"] = MUQ_VECTORS
+    for key in outside_keys:
+        draft.manifest["files"][key] = MUQ_VECTORS
+    read_as_jsonl = BundleError(file=MUQ_VECTORS, reason="UTF-8로 읽을 수 없는 바이트가 있습니다.")
+    bundle = without_file(to_read_bundle(draft), SCENES, reported=False)
+    assert MUQ_VECTORS in bundle.vector_files  # 전제: 벡터 파일로는 읽었다.
+
+    result = validate(dataclasses.replace(bundle, errors=[read_as_jsonl]))
+
+    assert result.book is None
+    assert result.read_errors == (read_as_jsonl,)
+
+
 def test_unknown_sentences_file_name_is_one_manifest_error() -> None:
     """files.sentences가 문자열이 아니면 manifest.json의 오류 하나다.
 
@@ -1580,13 +1672,14 @@ def test_imported_modules_detector(source: str, expected: set[str]) -> None:
 
 
 def test_validation_imports_only_ports_from_app() -> None:
-    """app/admin/validation.py가 import하는 app/의 모듈은 app/core/ports.py뿐이다(ADR-048)."""
+    """app/admin/validation.py가 import하는 app/의 모듈은 app/core/ports.py와 공통 모듈
+    app/admin/validation_common.py뿐이다(ADR-048, ADR-066)."""
     modules = imported_modules(VALIDATION_PATH.read_text(encoding="utf-8"))
 
     app_modules = {
         name for name in modules if name.startswith(".") or name == "app" or name.startswith("app.")
     }
-    assert app_modules == {"app.core.ports"}
+    assert app_modules == {"app.core.ports", "app.admin.validation_common"}
 
 
 # 검증 로직이 import하지 않는 것. 데이터베이스와 웹 프레임워크와 벡터 파일의 형식(ADR-046, ADR-048),

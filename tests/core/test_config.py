@@ -1,6 +1,7 @@
 """설정 클래스의 테스트.
 
-TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, TC-3.2.10, TC-3.5.12, 그리고 로그인 설정값.
+TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, TC-3.2.10, TC-3.5.12, TC-5.2.1,
+TC-5.4.21의 설정 부분, 그리고 로그인 설정값.
 
 설정 클래스는 작업 경로의 `.env.local`을 읽는다. 테스트는 작업 경로를 임시 폴더로 옮겨서
 그 안의 `.env.local`만 보이게 하고, 관련 환경변수를 지운 상태에서 확인한다.
@@ -37,6 +38,12 @@ SETTING_FIELDS = {
     "bundle_max_size_mb",
     "bundle_max_uncompressed_size_mb",
     "book_bundle_schema_version_no",
+    "music_bundle_schema_version_no",
+    "r2_account_id",
+    "r2_bucket",
+    "r2_access_key_id",
+    "r2_secret_access_key",
+    "audio_url_ttl_seconds",
 }
 
 # DATABASE_URL 말고 기본값이 없는 값. `.env.local`에 이 줄들을 함께 적으면 DATABASE_URL 하나만
@@ -157,6 +164,13 @@ def test_copy_of_env_example_is_read(isolated_env: Path) -> None:
     # 견본의 Google 값은 비어 있다. 빈 값으로도 서버는 뜨고, Google 로그인만 실패한다.
     assert settings.google_client_id == ""
     assert settings.google_client_secret.get_secret_value() == ""
+    # 견본의 R2 값도 비어 있다. 빈 값으로도 서버는 뜨고, 음원을 쓰는 기능만 실패한다(ADR-064).
+    assert settings.r2_account_id == ""
+    assert settings.r2_bucket == ""
+    assert settings.r2_access_key_id == ""
+    assert settings.r2_secret_access_key.get_secret_value() == ""
+    assert settings.audio_url_ttl_seconds == 3600
+    assert settings.music_bundle_schema_version_no == 1
 
 
 # --- TC-0.1.3 ---------------------------------------------------------------
@@ -480,20 +494,21 @@ def test_cookie_secure_ignores_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.cookie_secure is False
 
 
-# --- TC-3.2.10, TC-3.5.12: 묶음 적재의 설정값 (docs/CONFIGURATION.md 3.6절, ADR-049) ---
+# --- TC-3.2.10, TC-3.5.12, TC-5.4.21: 묶음 적재의 설정값 (docs/CONFIGURATION.md 3.6절, ADR-049) ---
 #
-# MUSIC_BUNDLE_SCHEMA_VERSION_NO는 음악 묶음을 적재하는 Epic(E5)에서 설정 클래스에 더한다(ADR-049).
-# `.env.example`에 그 줄이 있어도 클래스에 생기지 않았다는 것은 위의 SETTING_FIELDS 비교가 본다.
+# TC-5.4.21의 설정 부분: MUSIC_BUNDLE_SCHEMA_VERSION_NO는 없으면 1이고, 2는 받으며, 0은 검증 오류다.
+# 경로가 이 값을 검증에 넘기는지는 적재 경로의 테스트가 본다.
 
 BUNDLE_SETTINGS = [
     ("BUNDLE_MAX_SIZE_MB", "bundle_max_size_mb"),
     ("BUNDLE_MAX_UNCOMPRESSED_SIZE_MB", "bundle_max_uncompressed_size_mb"),
     ("BOOK_BUNDLE_SCHEMA_VERSION_NO", "book_bundle_schema_version_no"),
+    ("MUSIC_BUNDLE_SCHEMA_VERSION_NO", "music_bundle_schema_version_no"),
 ]
 
 
 def test_bundle_values_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    """세 값을 주지 않으면 30, 100, 1이다."""
+    """네 값을 주지 않으면 30, 100, 1, 1이다."""
     set_required_env(monkeypatch)
 
     settings = get_settings()
@@ -501,6 +516,7 @@ def test_bundle_values_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.bundle_max_size_mb == 30
     assert settings.bundle_max_uncompressed_size_mb == 100
     assert settings.book_bundle_schema_version_no == 1
+    assert settings.music_bundle_schema_version_no == 1
 
 
 @pytest.mark.parametrize(
@@ -509,10 +525,12 @@ def test_bundle_values_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         ("BUNDLE_MAX_SIZE_MB", "bundle_max_size_mb", "20", 20),
         ("BUNDLE_MAX_UNCOMPRESSED_SIZE_MB", "bundle_max_uncompressed_size_mb", "200", 200),
         ("BOOK_BUNDLE_SCHEMA_VERSION_NO", "book_bundle_schema_version_no", "2", 2),
+        ("MUSIC_BUNDLE_SCHEMA_VERSION_NO", "music_bundle_schema_version_no", "2", 2),
         # 1은 받는 가장 작은 값이다. 하한을 1보다 크게 잡은 구현을 걸러 낸다.
         ("BUNDLE_MAX_SIZE_MB", "bundle_max_size_mb", "1", 1),
         ("BUNDLE_MAX_UNCOMPRESSED_SIZE_MB", "bundle_max_uncompressed_size_mb", "1", 1),
         ("BOOK_BUNDLE_SCHEMA_VERSION_NO", "book_bundle_schema_version_no", "1", 1),
+        ("MUSIC_BUNDLE_SCHEMA_VERSION_NO", "music_bundle_schema_version_no", "1", 1),
     ],
 )
 def test_bundle_values_are_read(
@@ -541,3 +559,172 @@ def test_bundle_values_must_be_positive_integers(
         get_settings()
 
     assert error_locations(excinfo.value) == [(field,)]
+
+
+@pytest.mark.parametrize(
+    ("name", "other_field"),
+    [
+        ("MUSIC_BUNDLE_SCHEMA_VERSION_NO", "book_bundle_schema_version_no"),
+        ("BOOK_BUNDLE_SCHEMA_VERSION_NO", "music_bundle_schema_version_no"),
+    ],
+)
+def test_book_and_music_schema_version_nos_are_counted_separately(
+    monkeypatch: pytest.MonkeyPatch, name: str, other_field: str
+) -> None:
+    """책 묶음과 음악 묶음의 받는 규격 버전 번호는 따로 센다(CONFIGURATION.md 3.6절).
+
+    한 값을 바꿔도 다른 값은 기본값 그대로다. 두 이름이 한 필드를 함께 읽는 구현을 걸러 낸다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv(name, "2")
+
+    assert getattr(get_settings(), other_field) == 1
+
+
+# --- TC-5.2.1: 음원 저장소의 설정값 (docs/CONFIGURATION.md 3.5절, ADR-064) ---------------
+#
+# R2의 네 값은 없거나 비어 있어도 설정이 만들어진다. 서버는 그 값 없이도 뜨고, 음원을 쓰는 기능만
+# 실패한다(ADR-064). 운영에서 값이 빠지는 것은 scripts/prod_env.py가 막는다.
+
+R2_SETTINGS = [
+    ("R2_ACCOUNT_ID", "r2_account_id"),
+    ("R2_BUCKET", "r2_bucket"),
+    ("R2_ACCESS_KEY_ID", "r2_access_key_id"),
+    ("R2_SECRET_ACCESS_KEY", "r2_secret_access_key"),
+]
+# 출력에 비밀값이 남았는지 찾을 때 다른 문자열과 헷갈리지 않도록 고유한 값을 쓴다.
+TEST_R2_SECRET_ACCESS_KEY = "test-r2-secret-access-key-7c1e"
+TEST_R2_VALUES = {
+    "R2_ACCOUNT_ID": "0123456789abcdef0123456789abcdef",
+    "R2_BUCKET": "diegesis-music",
+    "R2_ACCESS_KEY_ID": "test-r2-access-key-id",
+    "R2_SECRET_ACCESS_KEY": TEST_R2_SECRET_ACCESS_KEY,
+}
+
+
+def set_r2_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in TEST_R2_VALUES.items():
+        monkeypatch.setenv(name, value)
+
+
+def r2_values(settings: Settings) -> dict[str, str]:
+    """설정의 R2 네 값. 비밀값도 꺼내서 함께 돌려준다."""
+    return {
+        "R2_ACCOUNT_ID": settings.r2_account_id,
+        "R2_BUCKET": settings.r2_bucket,
+        "R2_ACCESS_KEY_ID": settings.r2_access_key_id,
+        "R2_SECRET_ACCESS_KEY": settings.r2_secret_access_key.get_secret_value(),
+    }
+
+
+def test_r2_values_are_not_required_and_default_to_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2의 네 값이 환경변수에도 `.env.local`에도 없어도 설정이 만들어지고, 네 값은 빈 값이다."""
+    set_required_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert r2_values(settings) == dict.fromkeys(TEST_R2_VALUES, "")
+
+
+def test_r2_values_accept_empty_strings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`.env.example`을 복사한 것처럼 네 값이 빈 값으로 있어도 설정이 만들어진다."""
+    set_required_env(monkeypatch)
+    for name, _ in R2_SETTINGS:
+        monkeypatch.setenv(name, "")
+
+    settings = get_settings()
+
+    assert r2_values(settings) == dict.fromkeys(TEST_R2_VALUES, "")
+
+
+@pytest.mark.parametrize(("name", "field"), R2_SETTINGS)
+def test_each_r2_value_can_be_missing_alone(
+    monkeypatch: pytest.MonkeyPatch, name: str, field: str
+) -> None:
+    """네 값 가운데 하나만 빠져도 설정이 만들어지고, 빠진 값만 빈 값이다."""
+    set_required_env(monkeypatch)
+    set_r2_env(monkeypatch)
+    monkeypatch.delenv(name)
+
+    settings = get_settings()
+
+    assert r2_values(settings) == {**TEST_R2_VALUES, name: ""}
+
+
+def test_r2_values_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required_env(monkeypatch)
+    set_r2_env(monkeypatch)
+
+    assert r2_values(get_settings()) == TEST_R2_VALUES
+
+
+def test_r2_values_are_read_from_dotenv(isolated_env: Path) -> None:
+    """네 값은 `.env.local`에서도 읽는다. 로컬에서는 그 파일에 읽기 전용 토큰을 넣는다."""
+    write_dotenv(
+        isolated_env,
+        "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
+        + OTHER_REQUIRED_DOTENV
+        + "".join(f"{name}={value}\n" for name, value in TEST_R2_VALUES.items()),
+    )
+
+    assert r2_values(get_settings()) == TEST_R2_VALUES
+
+
+def test_r2_secret_access_key_is_hidden_when_settings_are_printed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """설정 객체가 로그나 예외 메시지에 찍혀도 R2의 비밀값은 드러나지 않는다."""
+    set_required_env(monkeypatch)
+    set_r2_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert settings.r2_secret_access_key.get_secret_value() == TEST_R2_SECRET_ACCESS_KEY
+    assert TEST_R2_SECRET_ACCESS_KEY not in repr(settings)
+    assert TEST_R2_SECRET_ACCESS_KEY not in str(settings)
+    assert TEST_R2_SECRET_ACCESS_KEY not in str(settings.model_dump())
+
+
+def test_audio_url_ttl_seconds_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AUDIO_URL_TTL_SECONDS를 주지 않으면 3600(1시간)이다."""
+    set_required_env(monkeypatch)
+
+    assert get_settings().audio_url_ttl_seconds == 3600
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # 1과 604800(7일)은 받는 가장 작은 값과 가장 큰 값이다.
+        ("1", 1),
+        ("604800", 604800),
+        ("1800", 1800),
+    ],
+)
+def test_audio_url_ttl_seconds_is_read(
+    monkeypatch: pytest.MonkeyPatch, value: str, expected: int
+) -> None:
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("AUDIO_URL_TTL_SECONDS", value)
+
+    assert get_settings().audio_url_ttl_seconds == expected
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "604801", "an-hour"])
+def test_audio_url_ttl_seconds_out_of_range_fails_validation(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """범위를 벗어나면 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    서명된 주소의 유효 시간은 7일(604800초)을 넘을 수 없다. 0 이하이면 발급한 주소가 곧바로
+    만료된다. 값이 잘못됐으면 주소를 발급하는 순간이 아니라 서버가 시작하는 순간에 알아야 한다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("AUDIO_URL_TTL_SECONDS", value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [("audio_url_ttl_seconds",)]

@@ -9,9 +9,11 @@ from fastapi import FastAPI
 
 from app.adapters.bundle import ZipBundleReader
 from app.adapters.google import GoogleIdentityProvider
+from app.adapters.storage import object_storage_from_settings
 from app.admin.books_router import router as admin_books_router
 from app.admin.router import router as admin_router
 from app.admin.router import set_bundle_reader_factory
+from app.admin.tracks_router import router as admin_tracks_router
 from app.auth.repository import AuthRepository
 from app.auth.router import router as auth_router
 from app.auth.router import set_identity_provider_factory
@@ -20,6 +22,7 @@ from app.core.database import database_lifespan
 from app.core.errors import document_app_errors, register_error_handlers
 from app.core.gate import set_login_lookup_factory
 from app.core.origin import ORIGIN_MISMATCH, OriginCheckMiddleware, checks_origin
+from app.core.storage import set_object_storage_factory
 from app.health.router import router as health_router
 
 
@@ -66,6 +69,14 @@ def create_app() -> FastAPI:
     # 파일이 아니라 경로가 app/books/의 의존성 함수로 받으므로 더 잇는 어댑터가 없다(ADR-033,
     # ADR-056).
     app.include_router(admin_books_router)
+    # 음원 저장소는 Cloudflare R2 어댑터다. 신원 제공자와 같이 설정으로 어댑터를 만드는 함수를 넣어
+    # 두고, 음원을 쓰는 경로가 처음 요청을 받았을 때 만든다. R2의 설정값이 비어 있어도 만드는 일은
+    # 실패하지 않고, 음원을 쓰는 기능만 실패한다(ADR-064, ADR-066).
+    set_object_storage_factory(app, object_storage_from_settings)
+    # 관리자용 적재된 음악 조회 경로(관리자만). 묶음 적재, 책 조회와 따로 등록한다. 곡을 읽는
+    # repository는 이 파일이 아니라 경로가 app/music/의 의존성 함수로 받고, 음원 저장소는 위에서
+    # 넣은 함수로 공통 층의 의존성이 만든다(ADR-033, ADR-066).
+    app.include_router(admin_tracks_router)
     return app
 
 
