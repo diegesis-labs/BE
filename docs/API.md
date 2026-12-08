@@ -753,7 +753,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
   - **프론트엔드의 재생 규칙**: 후보 가운데 무엇을 틀지는 프론트엔드가 아래 규칙으로 정합니다([ADR-020](ADR.md#adr-020-위치-알림은-후보-k개를-돌려주고-프론트엔드가-재생할-곡을-고른다), [ADR-069](ADR.md#adr-069-지정-곡-후보의-형식과-순서)).
     1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. `designated`인 후보가 여럿이면 목록의 순서가 우선순위입니다. 맨 앞의 것을 재생하고, 그 곡을 재생할 수 없을 때에만 다음 `designated`인 후보로 넘어갑니다. `designated`인 후보가 없거나 모두 재생할 수 없으면 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
-    2. `designated`인 후보는 `track.spotify_track_id`의 곡을 Spotify로 재생합니다. 곡의 처음부터 한 번 재생하고, 끝나면 멈춥니다. Spotify를 연결한 사용자에게는 곡 전체를, 연결하지 않은 사용자에게는 Spotify가 내주는 미리듣기를 틉니다. 미리듣기는 길이와 재생 위치를 Spotify가 정하는 짧은 발췌입니다. 미리듣기가 끝났을 때에도 멈추며, 다음 후보를 이어서 틀지 않습니다([DECISIONS.md](DECISIONS.md)의 D-67, D-70). 두 가지를 재생하는 방법은 4.13절의 "프론트엔드가 지정 곡을 재생하는 방법"에 있습니다.
+    2. `designated`인 후보는 `track.spotify_track_id`의 곡을 Spotify로 재생합니다. 곡의 처음부터 한 번 재생하고, 끝나면 멈춥니다. 곡이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다. 이 후보는 Spotify를 연결한 사용자에게만 재생할 수 있습니다. Spotify를 연결하지 않은 사용자와 곡 전체를 재생할 수 없는 계정에서는 재생할 수 없는 후보로 보고 1번에 따라 다음 후보로 넘어갑니다([DECISIONS.md](DECISIONS.md)의 D-70, D-72). 재생하는 방법은 4.13절의 "프론트엔드가 지정 곡을 재생하는 방법"에 있습니다.
     3. `embedding`인 후보는 구간이 시작하는 위치(`segment.start_ms`)에서 재생을 시작하고, 구간이 끝나는 위치(`segment.end_ms`)에서 멈춥니다. 구간이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다.
     4. Spotify의 곡과 우리 음원을 동시에 틀지 않으며, 한쪽에서 다른 쪽으로 넘어갈 때 크로스페이드로 잇지 않습니다. 앞의 곡을 멈춘 뒤에 다음 곡을 시작합니다. 그리고 `designated`인 후보를 재생하는 동안에는 Spotify가 출처임을 표시하고, 그 곡의 Spotify 주소(`https://open.spotify.com/track/{spotify_track_id}`)로 가는 링크를 보여 줍니다([DECISIONS.md](DECISIONS.md)의 D-69).
     5. 사용자가 `embedding`인 후보에 싫어요를 누르면 그 후보의 반응 기록으로 `disliked`를 보내고(4.8절), 아직 틀지 않은 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
@@ -1569,7 +1569,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
 ### 4.13 Spotify 연결
 
-지정 곡(4.7절)을 끝까지 들으려는 사용자는 자기 Spotify 계정을 앱에 연결합니다. 연결은 선택이며, 앱의 로그인(4.2절)과는 별개입니다. 연결하지 않은 사용자도 모든 기능을 쓰고, 지정 곡만 미리듣기로 듣습니다([DECISIONS.md](DECISIONS.md)의 D-67). 이렇게 설계한 이유는 [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)에 있습니다.
+지정 곡(4.7절)을 들으려는 사용자는 자기 Spotify 계정을 앱에 연결합니다. 연결은 선택이며, 앱의 로그인(4.2절)과는 별개입니다. 연결하지 않은 사용자도 그 밖의 기능을 모두 쓰며, 지정 곡이 있는 장면에서는 지정 곡 대신 장면의 벡터로 고른 후보를 듣습니다([DECISIONS.md](DECISIONS.md)의 D-67, D-72). 이렇게 설계한 이유는 [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)에 있습니다.
 
 연결은 다음 순서로 이루어집니다.
 
@@ -1782,9 +1782,9 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
     - 연결을 끊으면 백엔드에는 그 사용자의 Spotify 정보가 남지 않습니다([DECISIONS.md](DECISIONS.md)의 D-69). 프론트엔드는 메모리에 둔 access token을 버리고 재생 중인 Spotify의 곡을 멈춥니다.
     - Spotify 쪽에 남아 있는 이 앱의 접근 권한은 사용자가 Spotify의 계정 화면(앱 관리)에서 끊을 수 있습니다. 백엔드는 그것을 대신 끊지 못합니다.
 
-**프론트엔드가 지정 곡을 재생하는 방법.** 곡 전체의 재생과 미리듣기는 백엔드 담당자가 자기 계정(Premium 베이직 요금제)으로 확인한 방법입니다(2026-12-08). 곡 전체를 재생할 수 없는 계정의 동작은 Spotify의 문서에 적힌 것이며, 직접 확인하지는 않았습니다.
+**프론트엔드가 지정 곡을 재생하는 방법.** 아래의 재생 방법은 백엔드 담당자가 자기 계정(Premium 베이직 요금제)으로 확인한 것입니다(2026-12-08). 곡 전체를 재생할 수 없는 계정의 동작은 Spotify의 문서에 적힌 것이며, 직접 확인하지는 않았습니다.
 
-- **곡 전체 (연결한 사용자):** Spotify의 Web Playback SDK(`https://sdk.scdn.co/spotify-player.js`)로 브라우저 안에 재생 기기를 만듭니다.
+- **연결한 사용자:** Spotify의 Web Playback SDK(`https://sdk.scdn.co/spotify-player.js`)로 브라우저 안에 재생 기기를 만듭니다.
   1. `Spotify.Player`를 만들 때 `getOAuthToken` 콜백에서 `POST /api/spotify/token`으로 받은 `access_token`을 넘깁니다. SDK는 토큰이 필요할 때마다 이 콜백을 부릅니다.
   2. `ready` 이벤트로 받은 `device_id`를 기억합니다.
   3. 지정 곡을 재생할 때 Spotify의 Web API를 직접 호출합니다. 응답은 `204`입니다.
@@ -1798,14 +1798,13 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
      ```
 
   4. 곡이 끝났는지는 SDK의 `player_state_changed` 이벤트로 압니다.
-- **곡 전체를 재생할 수 없는 계정:** SDK의 `account_error` 이벤트(Premium이 아닌 계정)나 재생 요청의 `403`(대시보드에 등록되지 않은 계정)으로 압니다. 이때에는 연결하지 않은 사용자와 같이 미리듣기를 틉니다.
-- **미리듣기 (연결하지 않은 사용자):** Spotify의 Embed를 iFrame API(`https://open.spotify.com/embed/iframe-api/v1`)로 띄우고 `spotify:track:{spotify_track_id}`를 재생합니다. 백엔드를 거치지 않으며 토큰이 필요 없습니다. Spotify에 로그인하지 않은 브라우저에서는 10초쯤의 발췌가 재생되고, 재생할 위치는 고를 수 없습니다. Embed에는 Spotify의 표시와 그 곡으로 가는 링크가 들어 있습니다.
-- **콘텐츠 보안 정책(CSP):** 프론트엔드의 CSP는 위의 두 스크립트와 그것이 만드는 iframe(`https://sdk.scdn.co`, `https://open.spotify.com`), 그리고 `https://api.spotify.com`으로 가는 요청을 허용해야 합니다.
+- **곡 전체를 재생할 수 없는 계정:** SDK의 `account_error` 이벤트(Premium이 아닌 계정)나 재생 요청의 `403`(대시보드에 등록되지 않은 계정)으로 압니다. 이때에는 연결하지 않은 사용자와 같이 다룹니다.
+- **연결하지 않은 사용자:** 지정 곡을 재생하지 않습니다. `GET /api/spotify/connection`의 응답이나 `POST /api/spotify/token`의 `404 SPOTIFY_NOT_CONNECTED`로 연결하지 않았음을 알고, `designated`인 후보를 건너뛰어 `embedding`인 후보를 재생합니다(4.7절의 재생 규칙 1번). Spotify의 Embed(iframe)와 미리듣기는 쓰지 않습니다([DECISIONS.md](DECISIONS.md)의 D-72).
+- **콘텐츠 보안 정책(CSP):** 프론트엔드의 CSP는 SDK의 스크립트와 그것이 만드는 iframe(`https://sdk.scdn.co`), 그리고 `https://api.spotify.com`으로 가는 요청을 허용해야 합니다.
 - **자동 재생:** 브라우저는 사용자의 조작 없이 시작하는 재생을 막을 수 있습니다. 페이지를 넘기는 조작에 이어서 재생이 시작되는지는 프론트엔드가 브라우저마다 확인합니다(5절).
 
 ## 5. 프론트엔드와 더 합의할 것
 
 - 독자가 페이지를 빠르게 연달아 넘길 때 위치 알림 요청을 얼마나 묶어서 보낼지 정해야 합니다.
-- 지정 곡의 재생(4.13절의 Web Playback SDK와 Embed)이 사용자의 조작 없이 시작되는지를 브라우저마다 확인해야 합니다. 시작되지 않는 브라우저에서 지정 곡을 어떻게 다룰지도 함께 정합니다.
-- 미리듣기가 10초쯤으로 짧습니다(4.13절). 연결하지 않은 사용자에게 미리듣기를 틀지, 틀지 않고 장면의 벡터로 고른 후보를 틀지를 화면을 만들어 보고 정합니다.
+- 지정 곡의 재생(4.13절의 Web Playback SDK)이 사용자의 조작 없이 시작되는지를 브라우저마다 확인해야 합니다. 시작되지 않는 브라우저에서 지정 곡을 어떻게 다룰지도 함께 정합니다.
 - `designated`인 후보에 대한 좋아요와 싫어요를 어떻게 다룰지 정해야 합니다. 반응 기록(4.8절)을 만드는 Epic에서 정합니다.
