@@ -46,9 +46,9 @@ cp .env.example .env.local
 
 docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `docker compose --env-file .env.local up ...`처럼 `--env-file .env.local`을 붙입니다. compose는 이름이 `.env`인 파일만 저절로 읽기 때문입니다. 띄우는 명령은 [README](../README.md#로컬에서-서버-띄우기)에 있습니다.
 
-이때 `.env.local`의 값 가운데 서버에 들어가는 것은 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`과 3.5절의 다섯 값(`R2_`로 시작하는 네 값과 `AUDIO_URL_TTL_SECONDS`)뿐입니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 값들만 그렇게 받기 때문입니다. 마이그레이션 컨테이너는 이 가운데 앞의 세 값만 받습니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
+이때 `.env.local`의 값 가운데 서버에 들어가는 것은 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, 3.4절의 두 값(`RECOMMENDATION_TOP_K`, `DEFAULT_EMBEDDING_MODEL`), 3.5절의 다섯 값(`R2_`로 시작하는 네 값과 `AUDIO_URL_TTL_SECONDS`)뿐입니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 값들만 그렇게 받기 때문입니다. 마이그레이션 컨테이너는 이 가운데 앞의 세 값만 받습니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
 
-`.env.local`이 없거나 이 값들이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `R2_`로 시작하는 네 값도 비어 있으므로 음원을 쓰는 기능만 실패하고(3.5절), `AUDIO_URL_TTL_SECONDS`는 `3600`이 됩니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
+`.env.local`이 없거나 이 값들이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `R2_`로 시작하는 네 값도 비어 있으므로 음원을 쓰는 기능만 실패하고(3.5절), `AUDIO_URL_TTL_SECONDS`는 `3600`이 됩니다. 3.4절의 두 값은 기본값이 됩니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
 
 ## 3. 설정값 목록
 
@@ -99,8 +99,10 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
-| `RECOMMENDATION_TOP_K` | 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대 수입니다. 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있습니다. 값이 클수록 다양한 곡이 나오지만 장면과 덜 어울리는 곡이 재생될 가능성도 커지고, 사용자가 이 수만큼 싫어요를 눌러야 그 페이지의 음악이 멈춥니다. | `10` | `5` |
-| `DEFAULT_EMBEDDING_MODEL` | 사용자가 설정을 바꾸기 전에 적용되는 임베딩 모델의 이름입니다. 백엔드에 등록된 모델이어야 합니다. | `muq-mulan` | `laion-clap-music` |
+| `RECOMMENDATION_TOP_K` | 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대 수입니다. 1 이상의 정수입니다. 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있습니다. 지정 곡 후보는 이 수에 세지 않습니다([API.md 4.7절](API.md#47-위치-알림)). 값이 클수록 다양한 곡이 나오지만 장면과 덜 어울리는 곡이 재생될 가능성도 커지고, 사용자가 이 수만큼 싫어요를 눌러야 그 페이지의 음악이 멈춥니다. | `10` | `5` |
+| `DEFAULT_EMBEDDING_MODEL` | 사용자가 설정을 바꾸기 전에 적용되는 임베딩 모델의 이름입니다. 사용자의 선곡 설정을 만들기 전에는 모든 사용자의 위치 알림이 이 모델로 후보를 고릅니다. 빈 값은 받지 않습니다. | `muq-mulan` | `laion-clap-music` |
+
+`DEFAULT_EMBEDDING_MODEL`은 `embedding_models` 테이블에 등록된 모델의 이름이어야 합니다([ARCHITECTURE.md 7절](ARCHITECTURE.md#7-임베딩-모델을-쉽게-추가하는-구조)). 서버는 시작할 때 이를 확인하지 않으므로 등록되지 않은 이름으로도 뜨지만, 위치 알림이 `500 INTERNAL_ERROR`로 실패합니다([ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)). 또한 후보는 이 모델의 벡터끼리만 비교해서 고릅니다. 그래서 적재된 책과 음악에 이 모델의 벡터가 없으면 벡터 검색으로 찾는 후보가 나오지 않습니다. 예시 묶음은 벡터를 `test-random` 모델로 담고 있으므로([DECISIONS.md](DECISIONS.md)의 D-58, D-65), 예시 묶음만 적재한 환경에서는 이 값을 `test-random`으로 둡니다.
 
 ### 3.5 음원 저장소
 
@@ -151,7 +153,7 @@ GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=여기에_비밀값을_넣습니다
 LOGIN_SESSION_TTL_HOURS=336
 
-# 선곡
+# 선곡 (3.4절. 예시 묶음만 적재했으면 DEFAULT_EMBEDDING_MODEL은 test-random)
 RECOMMENDATION_TOP_K=10
 DEFAULT_EMBEDDING_MODEL=muq-mulan
 
@@ -180,6 +182,9 @@ GOOGLE_CLIENT_ID=<Google OAuth 클라이언트 ID>
 GOOGLE_CLIENT_SECRET=<Google OAuth 클라이언트의 비밀값>
 LOGIN_SESSION_TTL_HOURS=336
 
+# 선곡 (3.4절. 실제 묶음을 적재하기 전에는 test-random)
+DEFAULT_EMBEDDING_MODEL=muq-mulan
+
 # 음원 저장소 (3.5절)
 R2_ACCOUNT_ID=<Cloudflare 계정의 ID>
 R2_BUCKET=diegesis-music
@@ -189,7 +194,7 @@ R2_SECRET_ACCESS_KEY=<백엔드용 R2 API 토큰의 비밀값>
 
 `.env.prod`는 `.env.local`과 다음이 다릅니다. `scripts/prod_env.py`는 이 가운데 하나라도 어긋나면 운영의 리소스를 하나도 바꾸지 않고 틀린 키와 이유만 보여 준 뒤 멈춥니다.
 
-- 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름(예: 아직 읽는 코드가 없는 3.4절의 값)이 있으면 오타로 봅니다.
+- 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름이 있으면 오타로 봅니다.
 - `PORT`처럼 Cloud Run이 정하는 이름과, `K_`나 `CLOUD_RUN_`으로 시작하는 이름은 두지 않습니다.
 - 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
 - `FRONTEND_URL`은 `https`로 시작해야 합니다. 지금의 값은 [INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)에 있습니다.

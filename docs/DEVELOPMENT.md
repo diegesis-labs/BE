@@ -112,8 +112,8 @@ RED 커밋을 따로 남기는 이유는, 테스트를 먼저 썼다는 사실�
 | --- | --- |
 | `app/books/service.py` | `tests/books/test_service.py` |
 | `app/books/router.py` | `tests/books/test_router.py` |
-| `app/adapters/pgvector.py` | `tests/adapters/test_pgvector.py` |
-| `app/recommendation/service.py` | `tests/recommendation/test_service.py` 또는 `tests/recommendation/test_service_sampling.py` |
+| `app/adapters/storage.py` | `tests/adapters/test_storage.py` |
+| `app/recommendation/service.py` | `tests/recommendation/test_service.py` 또는 `tests/recommendation/test_service_keep.py` |
 
 한 파일의 테스트가 길어지면 `test_<이름>_<주제>.py`의 형태로 나눌 수 있습니다. 기능 폴더마다 `service.py`가 있으므로, 다른 폴더에 있는 같은 이름의 테스트는 그 파일의 테스트로 보지 않습니다.
 

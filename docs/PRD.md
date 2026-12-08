@@ -73,8 +73,8 @@ Diegesis
 - 상황: 특정 음악의 제목과 아티스트가 소설에 **직접 언급**된다.
 - 유저 스토리:
   - 독자는 **비틀즈(The Beatles)의 〈Norwegian Wood (This Bird Has Flown)〉**이 직접 언급되는 구절이 등장하는 페이지로 막 넘겼다.
-  - Diegesis에서 해당 음악이 재생되거나, DB에 있는 음악 중 가장 비슷한 분위기의 음악이 재생된다. 
-    - *참고: 마일스톤 '1차: MVP'에서는 저작권이 있는 음악은 DB 내에서 최대한 비슷한 음악이 재생되도록 되어있다. 따라서 마일스톤 1차에 있는 독자는 〈Norwegian Wood (This Bird Has Flown)〉을 직접 듣지는 못하고 비슷한 분위기의 음악을 듣게 된다.*
+  - Diegesis에서 해당 음악이 Spotify로 재생된다. 그 음악을 재생할 수 없으면 DB에 있는 음악 중 가장 비슷한 분위기의 음악이 재생된다.
+    - *참고: 마일스톤 '1차: MVP'에서 Spotify 계정을 Diegesis에 연결한 독자는 〈Norwegian Wood (This Bird Has Flown)〉을 끝까지 듣고, 연결하지 않은 독자는 Spotify가 내주는 짧은 미리듣기를 듣는다.*
 
  
 
