@@ -99,7 +99,7 @@ PostgreSQL은 Neon의 무료 등급에 둡니다([ADR-034](ADR.md#adr-034-배포
 | 백엔드의 권한 | 그 버킷의 객체를 읽을 수 있는 R2 API 토큰을 만들어 백엔드의 설정값으로 둡니다. 백엔드는 이 토큰으로 서명된 주소를 만들고, 묶음을 적재할 때 `audio/` 아래의 키 목록을 받아 음원이 있는지 확인합니다([ADR-065](ADR.md#adr-065-음악-묶음-적재의-거부-조건-보강과-음원을-확인하는-때와-방법)). 객체를 쓰거나 지울 수 없는 토큰이므로, 로컬 개발에도 같은 권한의 토큰을 씁니다. |
 | 음악팀의 권한 | 그 버킷의 객체를 읽고 쓸 수 있는 R2 API 토큰을 따로 만들어 음악팀에 줍니다. 백엔드의 토큰과 섞어 쓰지 않습니다. |
 | 서명된 주소의 형태 | `https://<계정 ID>.r2.cloudflarestorage.com/diegesis-music/audio/<음원 파일의 이름>?<서명 쿼리>`입니다. 버킷 이름이 호스트가 아니라 경로에 들어가는 형태이며, 프론트엔드는 이 호스트를 콘텐츠 보안 정책에 허용합니다([API.md 4.7절](API.md#47-위치-알림)). 계정 ID는 이 문서에 적지 않습니다. |
-| 버킷의 CORS 규칙 | 운영의 프론트엔드 주소(`FRONTEND_URL`의 값)와 프론트엔드의 개발 서버(`http://localhost:5173`) 두 출처를 허용하는 규칙 하나를 겁니다. 허용하는 메서드는 `GET`과 `HEAD`이고, 허용하는 요청 헤더는 `Range`이며, 응답에서 드러내는 헤더는 `Content-Range`, `Content-Length`, `Accept-Ranges`입니다. 프론트엔드가 독자 화면에서 Web Audio로 음원을 다룰 수 있게 하려는 것입니다. 운영의 프론트엔드 주소가 바뀌면 이 규칙의 주소도 바꿉니다(3.5절). |
+| 버킷의 CORS 규칙 | 운영의 프론트엔드 주소(`FRONTEND_URL`의 값)와 프론트엔드의 개발 서버(`http://localhost:5173`, 그리고 Spotify 연결을 쓸 때의 `http://127.0.0.1:5173`) 세 출처를 허용하는 규칙 하나를 겁니다. 허용하는 메서드는 `GET`과 `HEAD`이고, 허용하는 요청 헤더는 `Range`이며, 응답에서 드러내는 헤더는 `Content-Range`, `Content-Length`, `Accept-Ranges`입니다. 프론트엔드가 독자 화면에서 Web Audio로 음원을 다룰 수 있게 하려는 것입니다. 운영의 프론트엔드 주소가 바뀌면 이 규칙의 주소도 바꿉니다(3.5절). |
 
 음악팀은 받은 토큰으로 음원을 직접 올립니다. 올리는 도구는 S3와 호환되는 것이면 되며, rclone을 쓰면 다음과 같습니다. `r2`는 받은 토큰으로 만든 rclone의 원격 저장소 이름입니다.
 
@@ -130,9 +130,10 @@ rclone copy ./audio r2:<버킷 이름>/audio --ignore-existing
   | 환경 | 돌아올 주소 |
   | --- | --- |
   | 로컬 | `http://localhost:5173/api/auth/google/callback` |
+  | 로컬 (Spotify 연결을 쓸 때, 3.10절) | `http://127.0.0.1:5173/api/auth/google/callback` |
   | 운영 | `https://diegesis-fe-fcfmer236q-du.a.run.app/api/auth/google/callback` |
 
-- 운영의 `FRONTEND_URL`은 프론트엔드의 주소인 `https://diegesis-fe-fcfmer236q-du.a.run.app`입니다. 도메인을 연결하는 것처럼 프론트엔드의 주소가 바뀌면, `.env.prod`의 `FRONTEND_URL`을 새 주소로 바꿔 반영하고(3.6절) 돌아올 주소도 새 주소 뒤에 `/api/auth/google/callback`을 붙인 것으로 등록합니다. 음원 버킷의 CORS 규칙이 허용하는 주소도 새 주소로 바꿉니다(3.3절).
+- 운영의 `FRONTEND_URL`은 프론트엔드의 주소인 `https://diegesis-fe-fcfmer236q-du.a.run.app`입니다. 도메인을 연결하는 것처럼 프론트엔드의 주소가 바뀌면, `.env.prod`의 `FRONTEND_URL`을 새 주소로 바꿔 반영하고(3.6절) 돌아올 주소도 새 주소 뒤에 `/api/auth/google/callback`을 붙인 것으로 등록합니다. 음원 버킷의 CORS 규칙이 허용하는 주소도 새 주소로 바꿉니다(3.3절). Spotify 대시보드에 등록한 돌아올 주소도 새 주소로 바꿉니다(3.10절).
 - 백엔드는 Google에 이름, 이메일, 프로필(`openid`, `email`, `profile`)만 요청합니다. 이 범위만 요청하면 사용자에게 테스트 중인 앱이라는 경고 화면이 보이지 않고, 동의가 7일 뒤에 만료되지도 않습니다.
 - 같은 이유로 동의 화면의 게시 상태("테스트"나 "프로덕션")는 누가 로그인할 수 있는지에 영향을 주지 않습니다. 이 범위만 요청하면 "테스트" 상태에서도 테스터 목록에 없는 사람이 로그인할 수 있기 때문입니다([Manage App Audience](https://support.google.com/cloud/answer/15549945?hl=en)). 그러므로 Google 콘솔에 테스터를 등록하지 않습니다([DECISIONS.md](DECISIONS.md)의 D-55).
 - 서비스를 쓸 수 있는 사람을 정하는 것은 백엔드의 허용 목록뿐입니다. 테스트에 참여하는 사람은 허용 목록에만 넣으며, 넣고 빼는 SQL은 [README](../README.md#허용-목록에-사람-넣고-빼기)에 있습니다. 운영의 데이터베이스에서는 같은 SQL을 Neon 콘솔의 SQL Editor에서 실행하며, 그 절차는 [README의 "운영의 허용 목록"](../README.md#운영의-허용-목록)에 있습니다.
@@ -144,6 +145,7 @@ rclone copy ./audio r2:<버킷 이름>/audio --ignore-existing
 - **보관하는 곳**: `scripts/prod_env.py`가 키마다 Secret Manager의 시크릿 `diegesis-be-<키>`(예: `diegesis-be-DATABASE_URL`)에 값을 올리고, Cloud Run의 서비스와 마이그레이션 Job에 숫자 버전을 고정한 참조로 겁니다. Cloud Run은 그 값을 서버의 환경변수로 넣습니다. 시크릿의 값을 읽는 권한은 시크릿마다 런타임 서비스 계정 `be-run`에만 주며, 서비스와 Job의 설정에는 참조만 보입니다.
 - **바꾸는 법**: `.env.prod`를 고치고 `scripts/prod_env.py`를 실행합니다. 값이 바뀐 키만 새 버전으로 올라가고, 서비스와 Job이 그 버전을 가리키도록 바뀝니다. CI는 운영의 값을 알지 못하며 바꾸지도 않습니다. 명령은 [README의 "운영의 환경변수 값을 바꾸기"](../README.md#운영의-환경변수-값을-바꾸기)에 있습니다.
 - R2의 접속 정보([CONFIGURATION.md 3.5절](CONFIGURATION.md#35-음원-저장소))도 다른 운영의 값과 같은 방법으로 보관합니다.
+- Spotify 앱의 비밀값과 refresh token의 암호화 키([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결))도 같은 방법으로 보관합니다. 암호화 키는 운영용으로 따로 만든 것을 쓰며, 로컬의 키와 같은 값을 쓰지 않습니다.
 
 ### 3.7 자동 배포
 
@@ -211,6 +213,28 @@ GCP의 무료 크레딧으로 비용을 감당한다면 아래 내용을 추가�
 - 크레딧과 무관하게 계속 무료인 범위가 무엇인지, 그리고 그 범위가 우리가 쓰는 리전(백엔드의 asia-southeast1, 프론트엔드의 asia-northeast3)에서도 적용되는지 확인해야 합니다.
 - 계정이나 프로젝트를 옮길 일이 생기면 운영 환경을 다시 세웁니다. 이때 다시 만들어야 하는 것은 Cloud Run의 서비스와 Job, Secret Manager의 값(`.env.prod`에서 다시 반영합니다), Artifact Registry의 원격 저장소 `dockerhub`, 서비스 계정과 Workload Identity Federation, GitHub의 variables, 도메인 연결, Google 로그인 설정입니다. 컨테이너 이미지(Docker Hub), 데이터베이스(Neon), 음원 파일(Cloudflare R2)은 GCP 밖에 있으므로 옮기지 않아도 됩니다.
 - 실사용 테스트 기간(2026년 12월 21일부터 27일까지) 도중에 계정을 옮기는 일이 생기지 않도록 크레딧의 기한을 일정과 맞춰야 합니다.
+
+### 3.10 Spotify 연결 설정
+
+지정 곡을 Spotify로 재생하기 위한 설정입니다. 이렇게 정한 이유는 [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)과 [ADR-074](ADR.md#adr-074-로컬에서-spotify-연결을-쓸-때의-프론트엔드-주소)에 있습니다.
+
+- **앱:** Spotify 개발자 대시보드(`https://developer.spotify.com/dashboard`)에 백엔드 담당자의 Spotify 계정으로 만든 앱 하나를 로컬과 운영이 함께 씁니다. 앱이 쓰는 API로 Web API와 Web Playback SDK를 고릅니다. 앱의 Client ID와 비밀값은 백엔드의 설정값으로 둡니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)).
+- **개발 모드:** 이 앱은 개발 모드로 둡니다. 개발 모드를 벗어나는 승인은 법인과 월 25만 명의 사용자가 조건이어서 신청하지 않습니다([DECISIONS.md](DECISIONS.md)의 D-67). 개발 모드에는 아래의 제한이 있습니다.
+  - 대시보드의 사용자 관리에 이름과 Spotify 계정의 이메일을 등록한 사람만 이 앱으로 Spotify의 API를 쓸 수 있으며, 다섯 명까지 등록할 수 있습니다. 등록할 사람은 팀과 정합니다(DECISIONS.md의 "팀과 합의해야 할 것").
+  - 곡 전체를 재생하려면 듣는 사람의 Spotify 계정이 Premium이어야 합니다. 베이직 요금제로 재생되는 것은 백엔드 담당자의 계정으로 확인했습니다(2026-12-08).
+  - 앱을 만든 계정의 Premium 구독이 끊기면 앱 전체가 멈춥니다. 실사용 테스트가 끝날 때까지 백엔드 담당자의 구독을 유지합니다.
+- **돌아올 주소:** 대시보드의 Redirect URIs에 아래 두 주소를 등록합니다. 백엔드는 설정값 `FRONTEND_URL` 뒤에 `/api/spotify/callback`을 붙여 돌아올 주소를 만들며, Spotify는 등록된 주소와 글자 하나까지 같은 주소만 받습니다. Spotify는 `localhost`를 받지 않으므로 로컬의 주소는 `127.0.0.1`입니다.
+
+  | 환경 | 돌아올 주소 |
+  | --- | --- |
+  | 로컬 | `http://127.0.0.1:5173/api/spotify/callback` |
+  | 운영 | `https://diegesis-fe-fcfmer236q-du.a.run.app/api/spotify/callback` |
+
+- **로컬에서 Spotify 연결을 쓸 때:** `FRONTEND_URL`을 `http://127.0.0.1:5173`으로 두고 프론트엔드를 그 주소로 엽니다(CONFIGURATION.md 3.7절). 이 주소에서도 로그인과 음원 재생이 되도록 다음 두 가지를 등록해 둡니다.
+  - Google 콘솔의 OAuth 클라이언트에 돌아올 주소 `http://127.0.0.1:5173/api/auth/google/callback`을 더합니다(3.5절).
+  - 음원 버킷의 CORS 규칙에 출처 `http://127.0.0.1:5173`을 더합니다(3.3절).
+- **운영의 프론트엔드 주소가 바뀌면:** 돌아올 주소를 새 주소 뒤에 `/api/spotify/callback`을 붙인 것으로 다시 등록합니다(3.5절).
+- **테스트가 끝난 뒤:** 저장된 Spotify 연결을 SQL로 지웁니다. 지우는 SQL은 [README](../README.md)에 있습니다. 사용자는 그 전에도 화면에서 연결을 스스로 끊을 수 있습니다([DECISIONS.md](DECISIONS.md)의 D-69).
 
 ## 4. 결정에 필요한 정보와 그 정보를 가진 사람
 

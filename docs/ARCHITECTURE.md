@@ -46,21 +46,26 @@ flowchart LR
     T --> B
   end
   G["Google 로그인"]
+  SP["Spotify<br/>지정 곡의 재생"]
   FE -- "/api 요청, 쿠키" --> API
   API -- "서명된 주소 발급" --> FE
   FE -- "서명된 주소로 음원 요청" --> OS
   API -- "로그인 확인" --> G
+  API -- "연결한 사용자의 토큰 발급" --> SP
+  FE -- "지정 곡 재생" --> SP
   ADM -- "AI팀이 산출물 묶음을 BE에 업로드" --- B
   OS -- "음원 파일은 AI팀이 직접 업로드" --- M
 ```
 
-그림은 왼쪽부터 프론트엔드, 가운데에 백엔드와 오브젝트 저장소, 오른쪽에 AI 레포와 Google 로그인의 순서로 놓았습니다. 화살표의 머리는 요청이나 파일이 **향하는 쪽**을 가리킵니다. 다만 AI 레포와 이어진 두 선은 이 배치를 유지하기 위해 화살표 머리 없이 그렸으며, 파일이 움직이는 방향은 선에 붙은 설명에 적었습니다.
+그림은 왼쪽부터 프론트엔드, 가운데에 백엔드와 오브젝트 저장소, 오른쪽에 AI 레포와 Google 로그인, Spotify의 순서로 놓았습니다. 화살표의 머리는 요청이나 파일이 **향하는 쪽**을 가리킵니다. 다만 AI 레포와 이어진 두 선은 이 배치를 유지하기 위해 화살표 머리 없이 그렸으며, 파일이 움직이는 방향은 선에 붙은 설명에 적었습니다.
 
 이 그림에서 가장 중요한 점은 **백엔드가 AI 모델을 실행하지 않는다**는 것입니다. 장면을 나누고, 캡션을 쓰고, 임베딩을 만드는 일은 모두 AI 레포가 GPU가 있는 환경에서 미리 해 둡니다. 그리고 그 결과를 **산출물 묶음**이라는 파일로 내놓으면, 팀원이 관리자 API로 올리고 백엔드는 내용을 검사한 뒤 데이터베이스에 넣습니다. 따라서 AI 레포와 백엔드 사이의 약속은 **산출물 묶음의 파일 규격** 하나뿐이며, 그 규격은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다.
 
 한편 사용자가 책을 읽는 동안에는 **백엔드**가 데이터베이스 안에서 **벡터 검색만 수행**합니다. 장면의 벡터와 음악 구간의 벡터가 같은 임베딩 모델로 만들어져 있어서, 둘을 바로 비교할 수 있기 때문입니다. 그래서 일반 데이터와 벡터를 PostgreSQL 한곳에 함께 저장하며, 벡터를 다루는 기능은 **pgvector**라는 PostgreSQL 확장 기능이 제공합니다.
 
 음원 파일은 용량이 크므로 데이터베이스가 아니라 **오브젝트 저장소**에 둡니다. 이때 오브젝트 저장소는 비공개로 두며, **음원 파일은 백엔드가 발급한 서명된 주소로만 받을 수 있습니다.** 서명된 주소(presigned URL)는 정해진 시간 동안만 유효한 임시 주소입니다. 백엔드는 로그인한 사용자에게 후보 곡을 줄 때마다 후보마다 서명된 주소를 새로 발급해서 응답에 담고, **브라우저는 그 주소로 저장소에서 음원을 직접 받아 재생**합니다. 따라서 음원 파일 자체는 백엔드를 거치지 않지만, 로그인하지 않은 사람이나 주소가 만료된 사람은 음원을 받을 수 없습니다. 이 규칙은 음원의 라이선스와 관계없이 항상 적용합니다.
+
+본문에 직접 언급된 곡, 곧 지정 곡은 우리 저장소에 두지 않고 **Spotify로 재생**합니다. 재생은 브라우저가 Spotify에서 직접 하며, 음원은 백엔드를 거치지 않습니다. 백엔드는 지정 곡의 Spotify 트랙 ID를 후보에 담아 내주고, 자기 Spotify 계정을 연결한 사용자에게 재생에 쓸 토큰을 발급합니다. 연결하지 않은 사용자는 Spotify가 내주는 미리듣기를 듣습니다([DECISIONS.md](DECISIONS.md)의 D-57, D-67).
 
 ## 3. 책을 읽는 동안의 흐름
 
@@ -213,6 +218,7 @@ erDiagram
 
   users ||--o{ login_sessions : "로그인한다"
   users ||--|| user_settings : "설정을 가진다"
+  users ||--o| spotify_connections : "Spotify를 연결한다"
   users ||--o{ reading_progress : "읽는다"
   users ||--o{ recommendations : "선곡을 받는다"
   users ||--o{ segment_blocks : "싫어요한다"
@@ -233,6 +239,13 @@ erDiagram
   user_settings {
     uuid user_id PK
     int embedding_model_id FK
+  }
+  spotify_connections {
+    uuid user_id PK "FK. users 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text refresh_token_encrypted "암호화한 Spotify의 refresh token"
+    text scope "사용자가 동의한 권한"
+    timestamptz created_at "기본값 now()"
+    timestamptz updated_at "마지막으로 연결하거나 토큰을 바꾼 시각"
   }
 
   books ||--o{ book_versions : "버전을 가진다"
@@ -407,6 +420,12 @@ erDiagram
     | 허용 목록에서 사람을 뺄 때 | README의 SQL이 같은 트랜잭션에서 그 사람의 행을 모두 지웁니다. 지우지 않았더라도, 그 사람을 다시 넣으면 `allowed_emails.created_at`이 새로 정해지므로 옛 행은 받아들여지지 않습니다. |
 
   - **비어 있을 수 있는 컬럼:** 이 세 테이블에서 `users.display_name`을 뺀 컬럼은 모두 `NOT NULL`입니다.
+  - **Spotify 연결:** `spotify_connections`는 Spotify를 연결한 사용자마다 한 줄을 담습니다.
+    - 저장하는 것은 Spotify의 refresh token과 사용자가 동의한 권한뿐입니다. access token, Spotify의 프로필과 이메일은 저장하지 않습니다.
+    - refresh token은 설정값 `SPOTIFY_TOKEN_ENCRYPTION_KEY`의 키로 암호화한 값만 저장합니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)). 그래서 데이터베이스의 내용만으로는 사용자의 Spotify 계정에 접근할 수 없습니다.
+    - 사용자가 다시 연결하면 그 줄을 새 값으로 바꾸고, 연결을 끊으면 지웁니다. Spotify가 더는 받지 않는 연결도 토큰을 요청받았을 때 지웁니다([API.md 4.13절](API.md#413-spotify-연결)).
+    - `users`의 행을 지우면 함께 지워집니다. 컬럼은 모두 `NOT NULL`입니다.
+    - 이렇게 정한 이유는 [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)에 있습니다.
 
 - **책 영역**
   - **책과 버전:** 책 한 권이 여러 버전을 가질 수 있고, 챕터와 장면은 특정 버전에 속합니다.
@@ -511,6 +530,7 @@ flowchart TD
     VS["pgvector 벡터 검색<br/>(음악 저장소)"]
     ST["오브젝트 저장소"]
     GI["Google 로그인"]
+    SPA["Spotify 계정 서비스"]
     BR["산출물 묶음 읽기"]
   end
   R --> SV
@@ -518,6 +538,7 @@ flowchart TD
   P -.-> VS
   P -.-> ST
   P -.-> GI
+  P -.-> SPA
   P -.-> BR
 ```
 
@@ -530,6 +551,8 @@ flowchart TD
 | `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | `app/adapters/storage.py`의 Cloudflare R2 어댑터([ADR-064](ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)) | S3, GCS            |
 | `IdentityProvider`                     | Google                           | 다른 소셜 로그인              |
 | `BundleReader`                         | zip 묶음                           | AI 모델 서비스 호출 (2차 마일스톤) |
+| `SpotifyProvider` (Spotify의 동의 화면 주소를 만들고, 인가 코드를 토큰으로 바꾸며, refresh token으로 access token을 받습니다) | `app/adapters/spotify.py`의 Spotify 어댑터 (httpx) | |
+| `TokenCipher` (Spotify의 refresh token을 암호화하고 복호화합니다) | `app/adapters/token_cipher.py`의 Fernet 어댑터 (`cryptography`) | 키 관리 서비스(KMS) |
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `AuthStore` (로그인 `service`가 허용 목록, 사용자, 로그인 상태를 읽고 씁니다) | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `BookStore` (묶음 적재 `service`가 등록된 임베딩 모델을 읽고, 검증을 마친 책을 새 버전으로 저장합니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
@@ -539,6 +562,7 @@ flowchart TD
 | `TrackInspector` (관리자용 조회 `service`가 적재된 곡의 목록, 버전, 구간을 읽습니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL) | |
 | `SceneReader` (위치 알림의 `service`가 책의 최신 버전에서 챕터의 문장 범위, 문장 범위와 겹치는 장면, 장면의 벡터를 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `ReadingProgressStore` (위치 알림의 `service`가 읽은 위치를 저장하고, 독자용 조회 `service`가 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
+| `SpotifyConnectionStore` (Spotify 연결의 `service`가 사용자의 연결을 읽고, 넣거나 바꾸고, 지웁니다) | `app/spotify/repository.py`의 `SpotifyRepository` (PostgreSQL) | |
 | `RecommendationStore` (위치 알림의 `service`가 이름으로 임베딩 모델을 찾고, 후보들의 선곡 기록을 저장하며, 선곡 ID로 그 후보의 장면을 찾습니다) | `app/recommendation/repository.py`의 `RecommendationRepository` (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).
@@ -563,6 +587,8 @@ flowchart TD
 
 위치 알림은 세 영역에 닿습니다. 경로와 `service`, 선곡 기록의 모델과 저장소는 `app/recommendation/`에 두고, 화면에 걸친 장면 가운데 하나를 고르는 규칙은 순수 함수로 `app/recommendation/scene_choice.py`에 둡니다. `service`는 장면을 읽는 `SceneReader`, 읽은 위치를 저장하는 `ReadingProgressStore`, 가까운 구간을 찾는 `VectorSearch`, 선곡 기록을 다루는 `RecommendationStore`, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다. 앞의 두 포트는 `app/books/repository.py`가, 벡터 검색은 `app/music/repository.py`가 구현하며, `app/recommendation/router.py`가 세 폴더의 의존성 함수로 구현체를 넣습니다. 벡터 검색을 위한 어댑터는 따로 두지 않습니다([ADR-070](ADR.md#adr-070-위치-알림의-코드-배치)).
 
+Spotify 연결의 경로, `service`, 모델, 저장소는 `app/spotify/`에 둡니다. `service`는 Spotify와 통신하는 `SpotifyProvider`, refresh token을 암호화하는 `TokenCipher`, 연결을 저장하는 `SpotifyConnectionStore`에만 기댑니다. Spotify와 통신하는 코드는 `app/adapters/spotify.py`에만 두고, `cryptography`를 import하는 곳은 `app/adapters/token_cipher.py`뿐입니다. 저장소는 `TokenCipher`가 만든 암호문만 받으므로, 평문의 토큰이 데이터베이스로 가는 길이 없습니다. Spotify의 설정값이 비어 있으면 부를 때마다 실패하는 구현체를 넣습니다([ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)).
+
 
 폴더 구조는 다음과 같습니다.
 
@@ -578,8 +604,9 @@ BE/
 │   ├── music/             # 곡, 구간, 음원 주소, 벡터 검색
 │   ├── recommendation/    # 위치 알림, 장면 선택, 선곡 기록
 │   ├── playback/          # 재생 이벤트, 좋아요, 싫어요한 구간 제외
+│   ├── spotify/           # Spotify 연결, 재생용 토큰 발급
 │   ├── admin/             # 묶음 적재, 적재된 책과 음악 조회, 평가 자료 내보내기
-│   └── adapters/          # 포트의 구현체 (storage, google, bundle)
+│   └── adapters/          # 포트의 구현체 (storage, google, spotify, token_cipher, bundle)
 ├── migrations/            # 데이터베이스 구조 변경 이력 (Alembic)
 ├── tests/                 # app/ 과 같은 구조로 둔다.
 ├── scripts/               # 운영 반영(prod_env.py, cloud-run-deploy.sh), 로그인 점검(login_check.py), 검사와 harness
@@ -628,6 +655,7 @@ OpenAPI 문서는 경로마다 그 경로가 거치는 함수에 적힌 오류�
 | 묶음의 벡터 파일(Parquet) 읽기 | pyarrow                               | [ADR-046](ADR.md#adr-046-parquet를-읽는-도구)                       |
 | 음원 저장소(R2)와의 통신 | boto3                                 | [ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구) |
 | 로그인                 | Google OAuth 2.0(httpx로 직접 통신), 서버에 저장하는 로그인 상태와 쿠키 | [ADR-006](ADR.md#adr-006-로그인과-접근-제한), [ADR-028](ADR.md#adr-028-google과-통신하는-방법) |
+| Spotify 연결            | Spotify의 인가 코드 흐름(httpx로 직접 통신), `cryptography`의 Fernet으로 암호화한 refresh token | [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장) |
 | 패키지 관리와 코드 품질       | uv, ruff, pyright, pytest, actionlint | [ADR-009](ADR.md#adr-009-데이터베이스-접근-도구와-개발-도구)                  |
 | 배포                  | Docker 컨테이너                           | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md)          |
 | 자동 배포와 이미지 보관       | GitHub Actions, Docker Hub            | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md#37-자동-배포) |
