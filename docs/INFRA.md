@@ -219,8 +219,10 @@ GCP의 무료 크레딧으로 비용을 감당한다면 아래 내용을 추가�
 지정 곡을 Spotify로 재생하기 위한 설정입니다. 이렇게 정한 이유는 [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)과 [ADR-074](ADR.md#adr-074-로컬에서-spotify-연결을-쓸-때의-프론트엔드-주소)에 있습니다.
 
 - **앱:** Spotify 개발자 대시보드(`https://developer.spotify.com/dashboard`)에 백엔드 담당자의 Spotify 계정으로 만든 앱 하나를 로컬과 운영이 함께 씁니다. 앱이 쓰는 API로 Web API와 Web Playback SDK를 고릅니다. 앱의 Client ID와 비밀값은 백엔드의 설정값으로 둡니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)).
-- **개발 모드:** 이 앱은 개발 모드로 둡니다. 개발 모드를 벗어나는 승인은 법인과 월 25만 명의 사용자가 조건이어서 신청하지 않습니다([DECISIONS.md](DECISIONS.md)의 D-67). 개발 모드에는 아래의 제한이 있습니다.
-  - 대시보드의 사용자 관리에 이름과 Spotify 계정의 이메일을 등록한 사람만 이 앱으로 Spotify의 API를 쓸 수 있으며, 다섯 명까지 등록할 수 있습니다. 등록할 사람은 팀과 정합니다(DECISIONS.md의 "팀과 합의해야 할 것").
+- **Personal 등급:** 이 앱은 Spotify의 Personal 등급에 둡니다. 그 위의 Business 등급은 사업자 확인을 받아야 해서 신청하지 않습니다([DECISIONS.md](DECISIONS.md)의 D-67). Personal 등급에는 아래의 제한이 있습니다.
+  - 앱을 만든 계정과, 대시보드의 사용자 관리(User Management)에 이름과 Spotify 계정의 이메일을 등록한 사람만 이 앱으로 Spotify의 API를 쓸 수 있습니다. 다섯 명까지 등록할 수 있고, 앱을 만든 계정은 등록하지 않아도 되며 다섯 명에 세지 않습니다. 등록할 사람은 팀과 정합니다(DECISIONS.md의 "팀과 합의해야 할 것").
+  - 등록하는 이메일은 그 사람의 Spotify 계정에 적힌 이메일과 글자 하나까지 같아야 합니다. 다르면 등록했더라도 등록되지 않은 계정으로 다뤄집니다.
+  - 등록되지 않은 계정도 Spotify의 동의 화면까지는 지나갑니다. 백엔드는 연결할 때 그것을 확인해 연결을 저장하지 않습니다([API.md 4.13절](API.md#413-spotify-연결)).
   - 곡 전체를 재생하려면 듣는 사람의 Spotify 계정이 Premium이어야 합니다. 베이직 요금제로 재생되는 것은 백엔드 담당자의 계정으로 확인했습니다(2026-12-08).
   - 앱을 만든 계정의 Premium 구독이 끊기면 앱 전체가 멈춥니다. 실사용 테스트가 끝날 때까지 백엔드 담당자의 구독을 유지합니다.
 - **돌아올 주소:** 대시보드의 Redirect URIs에 아래 두 주소를 등록합니다. 백엔드는 설정값 `FRONTEND_URL` 뒤에 `/api/spotify/callback`을 붙여 돌아올 주소를 만들며, Spotify는 등록된 주소와 글자 하나까지 같은 주소만 받습니다. Spotify는 `localhost`를 받지 않으므로 로컬의 주소는 `127.0.0.1`입니다.

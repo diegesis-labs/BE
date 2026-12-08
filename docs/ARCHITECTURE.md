@@ -420,7 +420,7 @@ erDiagram
     | 허용 목록에서 사람을 뺄 때 | README의 SQL이 같은 트랜잭션에서 그 사람의 행을 모두 지웁니다. 지우지 않았더라도, 그 사람을 다시 넣으면 `allowed_emails.created_at`이 새로 정해지므로 옛 행은 받아들여지지 않습니다. |
 
   - **비어 있을 수 있는 컬럼:** 이 세 테이블에서 `users.display_name`을 뺀 컬럼은 모두 `NOT NULL`입니다.
-  - **Spotify 연결:** `spotify_connections`는 Spotify를 연결한 사용자마다 한 줄을 담습니다.
+  - **Spotify 연결:** `spotify_connections`는 Spotify를 연결한 사용자마다 한 줄을 담습니다. 연결했는지는 이 줄이 있는지로 정하며, 앱에 등록되지 않은 Spotify 계정의 연결은 저장하지 않습니다.
     - 저장하는 것은 Spotify의 refresh token과 사용자가 동의한 권한뿐입니다. access token, Spotify의 프로필과 이메일은 저장하지 않습니다.
     - refresh token은 설정값 `SPOTIFY_TOKEN_ENCRYPTION_KEY`의 키로 암호화한 값만 저장합니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)). 그래서 데이터베이스의 내용만으로는 사용자의 Spotify 계정에 접근할 수 없습니다.
     - 사용자가 다시 연결하면 그 줄을 새 값으로 바꾸고, 연결을 끊으면 지웁니다. Spotify가 더는 받지 않는 연결도 토큰을 요청받았을 때 지웁니다([API.md 4.13절](API.md#413-spotify-연결)).
@@ -551,7 +551,7 @@ flowchart TD
 | `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | `app/adapters/storage.py`의 Cloudflare R2 어댑터([ADR-064](ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)) | S3, GCS            |
 | `IdentityProvider`                     | Google                           | 다른 소셜 로그인              |
 | `BundleReader`                         | zip 묶음                           | AI 모델 서비스 호출 (2차 마일스톤) |
-| `SpotifyProvider` (Spotify의 동의 화면 주소를 만들고, 인가 코드를 토큰으로 바꾸며, refresh token으로 access token을 받습니다) | `app/adapters/spotify.py`의 Spotify 어댑터 (httpx) | |
+| `SpotifyProvider` (Spotify의 동의 화면 주소를 만들고, 인가 코드를 토큰으로 바꾸고, 그 계정이 앱에 등록되어 있는지 확인하며, refresh token으로 access token을 받습니다) | `app/adapters/spotify.py`의 Spotify 어댑터 (httpx) | |
 | `TokenCipher` (Spotify의 refresh token을 암호화하고 복호화합니다) | `app/adapters/token_cipher.py`의 Fernet 어댑터 (`cryptography`) | 키 관리 서비스(KMS) |
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `AuthStore` (로그인 `service`가 허용 목록, 사용자, 로그인 상태를 읽고 씁니다) | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |

@@ -176,7 +176,6 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 | [`GET /api/admin/tracks`](#412-관리자-적재된-음악-조회) | 적재된 곡의 목록을 조회합니다. | 관리자 |
 | [`GET /api/admin/tracks/{track_id}`](#412-관리자-적재된-음악-조회) | 곡 하나의 정보, 버전 목록, 서명된 음원 주소를 조회합니다. | 관리자 |
 | [`GET /api/admin/tracks/{track_id}/versions/{version_no}`](#412-관리자-적재된-음악-조회) | 버전 하나에 저장된 구간을 조회합니다. | 관리자 |
-| [`GET /api/spotify/connection`](#413-spotify-연결) | 내가 Spotify를 연결했는지 조회합니다. | 로그인한 사용자 |
 | [`POST /api/spotify/connect`](#413-spotify-연결) | Spotify 연결을 시작하고, 브라우저를 보낼 Spotify의 동의 화면 주소를 받습니다. | 로그인한 사용자 |
 | [`GET /api/spotify/callback`](#413-spotify-연결) | Spotify가 연결의 결과를 돌려주는 주소입니다. | Spotify가 돌려보낸 로그인한 사용자 |
 | [`POST /api/spotify/token`](#413-spotify-연결) | Spotify로 곡을 재생할 때 쓰는 access token을 받습니다. | 로그인한 사용자 |
@@ -1582,31 +1581,17 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 | --- | --- | --- |
 | `/?spotify=connected` | 연결을 저장했을 때 | 연결됐다는 안내 |
 | `/?spotify=denied` | 사용자가 Spotify의 동의 화면에서 취소했을 때 | 따로 안내하지 않아도 됩니다. |
+| `/?spotify=not_registered` | 연결하려는 Spotify 계정이 이 앱에 등록되어 있지 않을 때. 연결은 저장되지 않습니다. | 이 Spotify 계정은 앱에 등록되어 있지 않아서 지정 곡을 들을 수 없다는 안내 |
 | `/?spotify=failed` | 연결이 끝나지 못했을 때. 연결을 시작한 브라우저와 결과를 받은 브라우저가 다르거나, 그 사이에 다른 사용자로 로그인했거나, Spotify와 통신하다 실패한 경우입니다. | 다시 연결해 달라는 안내 |
 
 Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바꿀 수 없습니다.
 
-- 이 앱은 Spotify의 개발 모드 앱이어서, Spotify 개발자 대시보드에 등록한 다섯 명의 Spotify 계정만 쓸 수 있습니다([INFRA.md 3.10절](INFRA.md#310-spotify-연결-설정)).
+- 이 앱은 Spotify의 Personal 등급 앱이어서, 앱을 만든 계정과 Spotify 개발자 대시보드에 등록한 다섯 명의 Spotify 계정만 쓸 수 있습니다([INFRA.md 3.10절](INFRA.md#310-spotify-연결-설정)).
 - 곡 전체를 재생하려면 그 Spotify 계정이 Premium이어야 합니다.
-- 백엔드는 연결한 계정이 Premium인지, 대시보드에 등록된 계정인지를 알지 못합니다. 그래서 `connected`가 `true`인 사용자도 곡 전체를 재생하지 못할 수 있으며, 이는 프론트엔드가 재생을 시도해서 압니다(아래의 "프론트엔드가 지정 곡을 재생하는 방법").
+- 등록된 계정인지는 백엔드가 연결할 때 확인하며, 등록되지 않은 계정의 연결은 저장하지 않습니다. Premium인지는 Spotify가 백엔드에 알려 주지 않으므로, 프론트엔드가 연결 직후에 확인해서 안내합니다(아래의 "프론트엔드가 지정 곡을 재생하는 방법").
+- 연결한 뒤에도 Premium이 끝나거나 등록에서 빠질 수 있습니다. 그래서 연결한 사용자도 지정 곡을 재생하지 못할 수 있으며, 그때에는 그 후보를 건너뜁니다(4.7절의 재생 규칙 1번).
 
 각 엔드포인트의 형식은 다음과 같습니다.
-
-- **`GET /api/spotify/connection`**: 내가 Spotify를 연결했는지 조회합니다.
-  - **Request Header**
-
-    ```http
-    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
-    ```
-
-  - **Request Body**: 없습니다.
-  - **Response Body** (`200 OK`)
-
-    ```json
-    { "connected": true }
-    ```
-
-  - **설명**: 백엔드에 그 사용자의 연결이 저장되어 있는지만 봅니다. Spotify에 묻지 않으므로, 사용자가 Spotify의 계정 화면에서 이 앱의 접근을 끊었더라도 `true`일 수 있습니다. 그때에는 `POST /api/spotify/token`이 `404 SPOTIFY_NOT_CONNECTED`를 응답합니다.
 
 - **`POST /api/spotify/connect`**: Spotify 연결을 시작합니다.
   - **Request Header**
@@ -1635,7 +1620,7 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
     - 프론트엔드는 받은 `authorization_url`을 고치지 않고 브라우저의 주소로 넣습니다(`window.location.href`). `fetch`로 호출하지 않습니다.
     - 이미 연결한 사용자가 다시 호출해도 됩니다. 연결을 끝내면 새 연결이 옛 연결을 바꿉니다. 다른 Spotify 계정으로 바꿀 때 씁니다.
     - `state`는 `secrets.token_urlsafe(32)`로 만든 43자의 base64url 문자열입니다. `FRONTEND_URL`이 `https`로 시작하면 쿠키에 `Secure`가 더 붙습니다.
-    - 요청하는 권한(`scope`)은 `streaming`, `user-read-email`, `user-read-private`, `user-modify-playback-state`입니다. 앞의 셋은 Spotify의 Web Playback SDK가 요구하는 것이고, 마지막은 재생할 곡을 지정하는 데 필요합니다. 백엔드는 Spotify의 프로필과 이메일을 읽지도 저장하지도 않습니다.
+    - 요청하는 권한(`scope`)은 `streaming`, `user-read-email`, `user-read-private`, `user-modify-playback-state`입니다. 앞의 셋은 Spotify의 Web Playback SDK가 요구하는 것이고, 마지막은 재생할 곡을 지정하는 데 필요합니다. 백엔드는 등록된 계정인지 확인하려고 Spotify의 프로필을 한 번 조회하지만, 응답의 내용은 쓰지도 저장하지도 않습니다.
     - `show_dialog=true`를 붙이므로, 전에 동의한 사용자에게도 Spotify가 동의 화면을 다시 보여 줍니다. 어느 Spotify 계정을 연결하는지를 사용자가 확인하게 하려는 것입니다.
     - Spotify는 돌아올 주소에 `localhost`를 받지 않습니다. 그래서 로컬에서 Spotify 연결을 쓸 때에는 프론트엔드를 `http://127.0.0.1:5173`으로 열고, 백엔드의 `FRONTEND_URL`도 그 값으로 둡니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)). 위 예시의 `redirect_uri`가 그 경우입니다.
 
@@ -1666,6 +1651,7 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
     - 이 경로도 관문(2.2절)을 거칩니다. 로그인 상태의 쿠키는 `SameSite=Lax`이므로, Spotify에서 돌아오는 화면 이동에도 붙습니다. 로그인 상태가 없거나 만료됐으면 `401 NOT_AUTHENTICATED`를 응답합니다.
     - 쿠키의 `state`와 쿼리의 `state`는 `hmac.compare_digest`로 비교하며, 어느 한쪽이 비어 있으면 맞지 않는 것으로 봅니다. 쿠키에 담긴 사용자 ID가 지금 로그인한 사용자와 다르면 연결하지 않습니다.
     - 백엔드는 `code`를 Spotify의 토큰으로 바꾸고, 그 가운데 refresh token만 암호화해서 저장합니다. access token은 저장하지 않습니다([ARCHITECTURE.md 6절](ARCHITECTURE.md#6-데이터-모델)).
+    - 백엔드는 토큰을 받은 직후 그 access token으로 Spotify의 `GET https://api.spotify.com/v1/me`를 한 번 호출해, 연결하려는 계정이 이 앱에 등록되어 있는지 확인합니다. Spotify가 `403`을 응답하면 등록되지 않은 계정이므로 연결을 저장하지 않고 `/?spotify=not_registered`로 보냅니다. 그 사용자에게 전에 저장한 연결이 있다면 그대로 둡니다. Spotify가 등록되지 않은 계정에 `403`을 응답한다는 것은 Spotify의 문서에 적힌 것이며, 직접 확인하지는 않았습니다.
     - 그 사용자의 연결이 이미 있으면 새 연결로 바꿉니다.
     - 실패의 자세한 원인은 주소에 담지 않고 백엔드의 로그에만 남깁니다.
   - **동작 순서**
@@ -1698,9 +1684,16 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
           BE-->>B: 302 /?spotify=failed
         else 교환에 성공
           SP-->>BE: access token, refresh token, scope
-          BE->>BE: refresh token을 암호화
-          BE->>DB: spotify_connections에 이 사용자의 연결을 넣거나 바꿈
-          BE-->>B: 302 /?spotify=connected
+          BE->>SP: GET /v1/me (방금 받은 access token)
+          alt 403 (이 앱에 등록되지 않은 계정)
+            BE-->>B: 302 /?spotify=not_registered
+          else Spotify에 닿지 못했거나 다른 오류
+            BE-->>B: 302 /?spotify=failed
+          else 200
+            BE->>BE: refresh token을 암호화
+            BE->>DB: spotify_connections에 이 사용자의 연결을 넣거나 바꿈
+            BE-->>B: 302 /?spotify=connected
+          end
         end
       end
       Note over B,BE: 302 응답은 모두 diegesis_spotify_state 쿠키를 지웁니다.
@@ -1729,13 +1722,13 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
     }
     ```
 
-  - **Response Body** (`404 Not Found`): 그 사용자가 Spotify를 연결하지 않았으면 2.3절의 형식으로 `SPOTIFY_NOT_CONNECTED`를 응답합니다. 연결은 저장되어 있지만 Spotify가 그 연결을 더는 받지 않는 경우에도 같은 응답이며, 이때 백엔드는 저장된 연결을 지웁니다. 사용자가 Spotify의 계정 화면에서 이 앱의 접근을 끊었거나 연결한 지 오래되어 만료된 경우가 여기에 해당합니다.
+  - **Response Body** (`404 Not Found`): 그 사용자가 Spotify를 연결하지 않았으면 2.3절의 형식으로 `SPOTIFY_NOT_CONNECTED`를 응답합니다. 연결은 저장되어 있지만 Spotify가 그 연결을 더는 받지 않는 경우에도 같은 응답이며, 이때 백엔드는 저장된 연결을 지웁니다. 사용자가 Spotify의 계정 화면에서 이 앱의 접근을 끊었거나, 연결한 지 여섯 달이 지나 Spotify가 그 연결을 만료시킨 경우가 여기에 해당합니다.
   - **Response Body** (`502 Bad Gateway`): Spotify에 닿지 못했거나 Spotify가 그 밖의 오류를 응답하면 2.3절의 형식으로 `BAD_GATEWAY`를 응답합니다. 저장된 연결은 그대로 둡니다.
   - **설명**
-    - 백엔드는 호출될 때마다 저장된 refresh token으로 Spotify에서 새 access token을 받아 응답합니다. access token은 백엔드에 저장하지 않습니다.
+    - 백엔드는 호출될 때마다 저장된 refresh token으로 Spotify에서 새 access token을 받아 응답합니다. access token은 백엔드에 저장하지 않습니다. 한 시간 뒤에 만료되는 값이어서 저장해도 그동안의 캐시일 뿐이며, 그 역할은 받은 값을 메모리에 두는 프론트엔드가 합니다.
     - access token은 한 시간쯤 유효하며, `expires_at`이 그 만료 시각입니다. 프론트엔드는 받은 값을 메모리에만 두고, `expires_at`이 가까워지거나 Spotify가 토큰을 거절했을 때 다시 호출합니다. `localStorage` 같은 곳에 저장하지 않습니다.
     - access token에는 연결할 때 사용자가 동의한 권한만 들어 있습니다.
-    - `404 SPOTIFY_NOT_CONNECTED`를 받으면 프론트엔드는 그 사용자를 연결하지 않은 사용자로 다룹니다. 다시 연결하려면 `POST /api/spotify/connect`부터 시작합니다.
+    - 프론트엔드는 이 경로의 응답으로 그 사용자가 Spotify를 연결했는지를 압니다. `200`이면 연결한 사용자이고, `404 SPOTIFY_NOT_CONNECTED`이면 연결하지 않은 사용자입니다. 연결했는지만 조회하는 경로는 따로 없습니다. 다시 연결하려면 `POST /api/spotify/connect`부터 시작합니다.
     - 상태를 바꾸지 않는 것처럼 보이는 이 경로가 `POST`인 것은, 토큰을 내주는 요청이 출처 확인(2.4절)을 거치게 하기 위해서입니다.
   - **동작 순서**
 
@@ -1799,8 +1792,9 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
      ```
 
   4. 곡이 끝났는지는 SDK의 `player_state_changed` 이벤트로 압니다.
-- **곡 전체를 재생할 수 없는 계정:** SDK의 `account_error` 이벤트(Premium이 아닌 계정)나 재생 요청의 `403`(대시보드에 등록되지 않은 계정)으로 압니다. 이때에는 연결하지 않은 사용자와 같이 다룹니다.
-- **연결하지 않은 사용자:** 지정 곡을 재생하지 않습니다. `GET /api/spotify/connection`의 응답이나 `POST /api/spotify/token`의 `404 SPOTIFY_NOT_CONNECTED`로 연결하지 않았음을 알고, `designated`인 후보를 건너뛰어 `embedding`인 후보를 재생합니다(4.7절의 재생 규칙 1번). Spotify의 Embed(iframe)와 미리듣기는 쓰지 않습니다([DECISIONS.md](DECISIONS.md)의 D-72).
+- **연결 직후의 확인:** `/?spotify=connected`로 돌아오면 곧바로 위의 1번과 2번을 해서 재생 기기를 만듭니다. `ready` 이벤트가 오면 연결됐다고 안내하고, `account_error` 이벤트가 오면 Premium 계정이 아니어서 지정 곡을 재생할 수 없다고 안내합니다. 그 연결은 그대로 두며, 끊을지는 사용자가 정합니다.
+- **곡 전체를 재생할 수 없는 계정:** SDK의 `account_error` 이벤트(Premium이 아닌 계정)나 재생 요청의 `403`(연결한 뒤에 앱의 등록에서 빠진 계정)으로 압니다. 이때에는 연결하지 않은 사용자와 같이 다룹니다.
+- **연결하지 않은 사용자:** 지정 곡을 재생하지 않습니다. `POST /api/spotify/token`의 `404 SPOTIFY_NOT_CONNECTED`로 연결하지 않았음을 알고, `designated`인 후보를 건너뛰어 `embedding`인 후보를 재생합니다(4.7절의 재생 규칙 1번). Spotify의 Embed(iframe)와 미리듣기는 쓰지 않습니다([DECISIONS.md](DECISIONS.md)의 D-72).
 - **콘텐츠 보안 정책(CSP):** 프론트엔드의 CSP는 SDK의 스크립트와 그것이 만드는 iframe(`https://sdk.scdn.co`), 그리고 `https://api.spotify.com`으로 가는 요청을 허용해야 합니다.
 - **자동 재생:** 브라우저는 사용자의 조작 없이 시작하는 재생을 막을 수 있습니다. 페이지를 넘기는 조작에 이어서 재생이 시작되는지는 프론트엔드가 브라우저마다 확인합니다(5절).
 

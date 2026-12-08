@@ -3222,9 +3222,10 @@ Epic 6이 `reading_progress`와 `recommendations`를 만듭니다. [ARCHITECTURE
 
 Spotify의 문서에서 확인한 조건은 다음과 같습니다.
 
-- 개발 모드의 앱은 대시보드에 등록한 다섯 명만 쓸 수 있고, 곡 전체의 재생은 Premium 계정에서만 됩니다. 개발 모드에서는 사용자의 이메일과 요금제를 API로 읽을 수 없습니다.
+- 이 앱은 Personal 등급(2026-12-08 전의 이름은 개발 모드)이며, 앱을 만든 계정과 대시보드에 등록한 다섯 명만 쓸 수 있습니다. 등록되지 않은 계정도 동의와 토큰 교환까지는 되고, 그 뒤의 Web API 요청이 `403`을 받습니다.
+- 곡 전체의 재생은 Premium 계정에서만 됩니다. Premium이 아닌 계정은 Web Playback SDK의 `account_error` 이벤트로 드러납니다. 사용자의 프로필(`GET /v1/me`)에는 이메일과 요금제가 없습니다.
 - Web API는 곡의 미리듣기 주소(`preview_url`)를 새 앱에 주지 않습니다. 미리듣기는 Embed(iframe)로만 틀 수 있습니다.
-- 인가 코드 흐름에서 access token을 새로 받으려면 refresh token과 함께 Client ID와 secret을 보내야 합니다. 응답에 새 refresh token이 들어 있지 않을 수 있고, 그때에는 쓰던 것을 계속 씁니다. refresh token이 더는 유효하지 않으면 `invalid_grant`가 옵니다.
+- 인가 코드 흐름에서 access token을 새로 받으려면 refresh token과 함께 Client ID와 secret을 보내야 합니다. 응답에 새 refresh token이 들어 있지 않을 수 있고, 그때에는 쓰던 것을 계속 씁니다. 들어 있으면 그것을 저장해야 하며, 옛 값은 더는 쓸 수 없습니다. refresh token은 사용자가 동의한 때부터 여섯 달 유효하고, 갱신해도 그 기간이 늘지 않습니다. refresh token이 더는 유효하지 않으면 `invalid_grant`가 옵니다.
 - 돌아올 주소는 등록한 값과 정확히 같아야 하며, `localhost`는 받지 않습니다.
 
 백엔드 담당자가 자기 계정(Premium 베이직 요금제)으로 검증용 페이지를 돌려 확인한 것은 다음과 같습니다(2026-12-08).
@@ -3237,8 +3238,11 @@ Spotify의 문서에서 확인한 조건은 다음과 같습니다.
 | `PUT /v1/me/player/play`로 곡과 기기를 지정해 재생 | 됩니다(`204`). 요청한 권한은 `streaming`, `user-read-email`, `user-read-private`, `user-modify-playback-state`였습니다. |
 | 앱의 토큰(client credentials)으로 검색 | 됩니다. 곡의 정보에 `preview_url` 필드는 없었습니다. |
 | Embed의 미리듣기 | 재생됩니다. 다만 10초쯤만 재생되고 재생할 위치를 고를 수 없었습니다. |
+| refresh token으로 access token을 새로 받기 | 됩니다(`200`). access token(유효 시간 3600초)이 왔고, 응답에 새 refresh token은 없었습니다. |
+| 틀린 refresh token으로 새로 받기 | `400`과 `invalid_grant`가 옵니다. |
+| 사용자의 프로필(`GET /v1/me`) | `200`입니다. 필드는 `account_id`, `display_name`, `external_urls`, `href`, `id`, `images`, `type`, `uri`이며, 요금제(`product`)와 이메일은 없었습니다. |
 
-확인하지 않은 것은 secret과 PKCE를 함께 쓰는 흐름, 앞의 네 권한에서 `user-read-email`과 `user-read-private`를 뺀 권한으로의 SDK 재생, 대시보드에 등록하지 않은 계정이 막히는 지점, 사용자의 조작 없이 시작하는 재생입니다.
+확인하지 않은 것은 secret과 PKCE를 함께 쓰는 흐름, 앞의 네 권한에서 `user-read-email`과 `user-read-private`를 뺀 권한으로의 SDK 재생, 대시보드에 등록하지 않은 계정이 받는 `403`, Premium이 아닌 계정이 받는 `account_error`, 사용자의 조작 없이 시작하는 재생입니다. 등록하지 않은 계정과 Premium이 아닌 계정의 동작은 Spotify의 문서에 따릅니다.
 
 ### 후보 비교: 연결의 흐름을 두는 곳
 
@@ -3248,7 +3252,7 @@ Spotify의 문서에서 확인한 조건은 다음과 같습니다.
 | refresh token이 있는 곳 | 백엔드의 데이터베이스 | 브라우저의 저장소 |
 | 다른 기기에서 다시 연결해야 하는가 | 아니다 | 기기마다 연결한다 |
 | 연결을 끊고 데이터를 지우는 일 | 백엔드의 행을 지운다 | 브라우저마다 지운다 |
-| 백엔드의 일 | 엔드포인트 다섯 개와 테이블 하나 | 없다 |
+| 백엔드의 일 | 엔드포인트 네 개와 테이블 하나 | 없다 |
 
 ### 후보 비교: 저장하는 토큰
 
@@ -3260,9 +3264,10 @@ Spotify의 문서에서 확인한 조건은 다음과 같습니다.
 
 ### 결정
 
-- **흐름:** A안을 씁니다. 백엔드가 인가 코드 흐름을 맡고, Spotify 연결의 엔드포인트 다섯 개를 둡니다. 형식과 동작 순서는 [API.md 4.13절](API.md#413-spotify-연결)에 있습니다.
+- **흐름:** A안을 씁니다. 백엔드가 인가 코드 흐름을 맡고, Spotify 연결의 엔드포인트 네 개(연결의 시작, 콜백, 토큰 발급, 연결 끊기)를 둡니다. 형식과 동작 순서는 [API.md 4.13절](API.md#413-spotify-연결)에 있습니다.
 - **메서드:** 연결을 시작하는 경로와 토큰을 내주는 경로는 `POST`로 두어 출처 확인을 거치게 합니다([ADR-027](#adr-027-로그인-흐름과-로그인-상태의-보안-보강)). 연결을 시작하는 경로는 브라우저를 직접 보내지 않고 동의 화면의 주소를 응답으로 줍니다. `GET`으로 상태를 바꾸는 경로는 Spotify가 돌려보내는 콜백 하나뿐입니다.
 - **콜백의 보호:** 연결을 시작할 때 임의의 `state`와 그 사용자의 ID를 쿠키에 담고, 콜백에서 쿼리의 `state`와 지금 로그인한 사용자를 그것과 견줍니다. 콜백에도 관문을 겁니다. PKCE는 쓰지 않습니다.
+- **등록 확인:** 콜백에서 토큰을 받은 직후 그 access token으로 `GET /v1/me`를 한 번 호출합니다. `403`이면 앱에 등록되지 않은 계정이므로 연결을 저장하지 않고 `/?spotify=not_registered`로 보냅니다. 응답의 내용은 쓰지도 저장하지도 않습니다. Premium인지는 프론트엔드가 연결 직후에 Web Playback SDK를 만들어 확인하고 안내합니다.
 - **요청하는 권한:** `streaming`, `user-read-email`, `user-read-private`, `user-modify-playback-state`입니다. 인가 주소에 `show_dialog=true`를 붙입니다.
 - **저장:** 저장하는 토큰은 A안을 씁니다. `spotify_connections`에 사용자마다 한 줄을 두고, refresh token을 `cryptography`의 Fernet으로 암호화한 값과 동의한 권한만 저장합니다. access token, Spotify의 프로필과 이메일은 저장하지 않습니다. 키는 설정값 `SPOTIFY_TOKEN_ENCRYPTION_KEY`로 받습니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)).
 - **토큰 발급:** 토큰을 내주는 경로는 호출될 때마다 Spotify에서 access token을 새로 받아 응답하고, 응답에 `Cache-Control: no-store`를 붙입니다. 프론트엔드는 만료 시각까지 메모리에 둡니다.
@@ -3271,13 +3276,13 @@ Spotify의 문서에서 확인한 조건은 다음과 같습니다.
 - **Spotify 쪽의 다른 실패:** Spotify에 닿지 못하거나 그 밖의 오류가 오면 `502 BAD_GATEWAY`를 응답하고 연결은 그대로 둡니다.
 - **설정값이 없을 때:** Client ID, secret, 암호화 키 가운데 하나라도 비어 있으면 서버는 뜨고 Spotify 연결의 경로만 `500`으로 실패합니다. 운영에서는 `scripts/prod_env.py`가 세 값을 필수로 검사합니다. 음원 저장소의 값과 같은 방식입니다([ADR-064](#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)).
 - **재생:** 지정 곡은 프론트엔드가 Web Playback SDK와 Spotify의 재생 API로 재생합니다. 백엔드는 Spotify의 재생 API를 부르지 않습니다. Embed와 미리듣기는 쓰지 않으며, 연결하지 않은 사용자에게는 지정 곡을 재생하지 않습니다([DECISIONS.md](DECISIONS.md)의 D-72).
-- **연결 상태를 알리는 곳:** 연결 여부는 `GET /api/me`에 넣지 않고 `GET /api/spotify/connection`으로 따로 둡니다.
+- **연결 상태를 알리는 곳:** 연결 여부만 조회하는 경로는 두지 않으며, `GET /api/me`에도 넣지 않습니다. 프론트엔드는 토큰을 내주는 경로의 `200`과 `404 SPOTIFY_NOT_CONNECTED`로 압니다. 연결이 있는지는 `spotify_connections`에 그 사용자의 행이 있는지로 정합니다.
 - **코드:** 경로, `service`, 모델, 저장소는 `app/spotify/`에, Spotify와 통신하는 어댑터는 `app/adapters/spotify.py`에, 암호화하는 어댑터는 `app/adapters/token_cipher.py`에 둡니다. Spotify와는 httpx로 직접 통신합니다([ADR-028](#adr-028-google과-통신하는-방법)). 구조는 [ARCHITECTURE.md 8절](ARCHITECTURE.md#8-코드-구조)에 있습니다.
 
 ### 근거
 
 - 사용자(백엔드 담당자)가 흐름을 백엔드에 두고 Epic 6에 넣기로 했고, "refresh token은 반드시 암호화해서 저장해야 한다"고 정했습니다. 작성자의 처음 제안은 평문 저장이었습니다.
-- refresh token은 access token과 달리 한 시간 뒤에 만료되지 않고, 그 사용자의 Spotify 재생을 조작할 수 있는 값입니다. 브라우저의 저장소보다 서버에 두는 편이 화면의 스크립트 결함(XSS)에 덜 노출됩니다. (작성자 판단)
+- refresh token은 여섯 달 동안 유효하고, 그 사용자의 Spotify 재생을 조작할 수 있는 값입니다. 브라우저의 저장소보다 서버에 두는 편이 화면의 스크립트 결함(XSS)에 덜 노출됩니다. (작성자 판단)
 - 백엔드에 연결이 있으면 연결을 끊는 일과 테스트가 끝난 뒤에 지우는 일을 한곳에서 할 수 있습니다([DECISIONS.md](DECISIONS.md)의 D-69). (작성자 판단)
 - access token을 저장하지 않는 것은 저장하는 비밀을 하나로 줄이기 위해서입니다. 프론트엔드가 만료 시각까지 메모리에 두므로 Spotify를 부르는 횟수는 사용자마다 한 시간에 한 번쯤입니다. (작성자 판단)
 - 암호화를 포트 뒤에 두고 저장소가 암호문만 받게 하면, 평문의 토큰을 데이터베이스에 넘기는 코드를 쓸 수 없습니다. (작성자 판단)
@@ -3286,7 +3291,11 @@ Spotify의 문서에서 확인한 조건은 다음과 같습니다.
 - `show_dialog=true`가 없으면 전에 동의한 브라우저에서는 동의 화면 없이 곧바로 연결되어, 사용자가 어느 Spotify 계정이 연결됐는지 모를 수 있습니다. (작성자 판단)
 - 저장된 값이 읽은 값과 같을 때에만 지우거나 바꾸면, 토큰 요청 둘이 겹쳤을 때 한쪽의 실패가 다른 쪽이 방금 저장한 새 연결을 지우지 않습니다. (작성자 판단)
 - 연결 상태를 `GET /api/me`에 넣지 않은 것은, Spotify 연결이 일정에서 가장 먼저 빠질 수 있는 범위여서([DECISIONS.md](DECISIONS.md)의 D-71) 이미 쓰이는 응답의 계약에 얽히지 않게 하려는 것입니다. (작성자 판단)
-- 백엔드는 연결한 계정이 Premium인지 알 수 없으므로, 곡 전체를 재생할 수 있는지는 프론트엔드가 SDK의 오류로 판단합니다.
+- 연결 여부만 조회하는 경로를 두지 않는 것은 사용자가 계약을 검토하며 정했습니다. 작성자는 처음에 `GET /api/spotify/connection`을 두었습니다. 토큰을 내주는 경로의 응답으로 같은 것을 알 수 있고, 저장된 행만 보는 조회는 사용자가 Spotify에서 접근을 끊은 연결에도 연결됐다고 답하기 때문입니다. 그 대신 Spotify가 응답하지 않는 동안에는 프론트엔드가 연결 여부를 알 수 없습니다.
+- 연결할 때 등록 여부를 확인하는 것도 사용자가 정했습니다. 재생할 수 없다는 것을 지정 곡이 처음 나올 때가 아니라 연결하는 때에 알리기 위해서입니다. 등록되지 않은 계정의 연결을 저장하지 않으면 쓸 수 없는 refresh token을 보관하지 않습니다.
+- Premium인지는 프로필에 요금제가 없어서 백엔드가 알 수 없습니다. 그래서 프론트엔드가 SDK의 `account_error`로 판단합니다. 등록과 Premium은 연결한 뒤에도 바뀔 수 있으므로, 재생할 때 지정 곡 후보를 건너뛰는 규칙은 그대로 둡니다.
+- access token을 새로 받는 응답에 새 refresh token은 없었습니다. 그래도 Spotify의 문서가 올 수 있다고 하므로, 왔을 때 저장된 값을 바꾸는 처리를 둡니다. 저장된 값과 견주는 방식으로 충분하다고 보고 행을 잠그지는 않습니다. (작성자 판단)
+- 만료 시각을 따로 저장하지 않는 것은 사용자가 정했습니다. 만료된 연결은 Spotify의 `invalid_grant`로 알 수 있고, 여섯 달이라는 Spotify의 규칙을 우리 쪽에 복사해 두지 않기 위해서입니다.
 
 ### 재검토 조건
 
@@ -3294,7 +3303,9 @@ Spotify의 문서에서 확인한 조건은 다음과 같습니다.
 - secret과 PKCE를 함께 쓰는 흐름이 되는 것을 확인하면 PKCE를 더합니다.
 - `user-read-email`과 `user-read-private` 없이도 SDK로 재생되는 것을 확인하면 그 두 권한을 뺍니다.
 - 암호화 키를 서비스를 멈추지 않고 바꿔야 하게 되면 여러 키를 받는 방식(`MultiFernet`)을 검토합니다.
-- Spotify의 개발 모드 조건이나 정책이 바뀌어 연결을 유지할 수 없으면 Spotify 연결과 지정 곡을 빼는 것을 검토합니다(D-71).
+- access token을 새로 받는 응답에 새 refresh token이 오기 시작해서, 겹친 요청 가운데 하나가 연결이 있는데도 `404`를 받는 일이 생기면 연결의 행을 잠그고 갱신하는 것을 검토합니다.
+- Spotify가 응답하지 않을 때 연결 여부를 표시하지 못하는 것이 문제가 되면 연결 여부만 조회하는 경로를 검토합니다.
+- Spotify의 Personal 등급의 조건이나 정책이 바뀌어 연결을 유지할 수 없으면 Spotify 연결과 지정 곡을 빼는 것을 검토합니다(D-71).
 
 ---
 
