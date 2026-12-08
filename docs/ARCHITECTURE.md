@@ -562,7 +562,7 @@ flowchart TD
 | `TrackInspector` (관리자용 조회 `service`가 적재된 곡의 목록, 버전, 구간을 읽습니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL) | |
 | `SceneReader` (위치 알림의 `service`가 책의 최신 버전에서 챕터의 문장 범위, 문장 범위와 겹치는 장면, 장면의 벡터를 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `ReadingProgressStore` (위치 알림의 `service`가 읽은 위치를 저장하고, 독자용 조회 `service`가 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
-| `SpotifyConnectionStore` (Spotify 연결의 `service`가 사용자의 연결을 읽고, 넣거나 바꾸고, 지웁니다) | `app/spotify/repository.py`의 `SpotifyRepository` (PostgreSQL) | |
+| `SpotifyConnectionStore` (Spotify 연결의 `service`가 사용자의 연결을 잠그고 읽고, 넣거나 바꾸고, 지웁니다) | `app/spotify/repository.py`의 `SpotifyRepository` (PostgreSQL) | |
 | `RecommendationStore` (위치 알림의 `service`가 이름으로 임베딩 모델을 찾고, 후보들의 선곡 기록을 저장하며, 선곡 ID로 그 후보의 장면을 찾습니다) | `app/recommendation/repository.py`의 `RecommendationRepository` (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).

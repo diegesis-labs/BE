@@ -1729,6 +1729,7 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
     - access token은 한 시간쯤 유효하며, `expires_at`이 그 만료 시각입니다. 프론트엔드는 받은 값을 메모리에만 두고, `expires_at`이 가까워지거나 Spotify가 토큰을 거절했을 때 다시 호출합니다. `localStorage` 같은 곳에 저장하지 않습니다.
     - access token에는 연결할 때 사용자가 동의한 권한만 들어 있습니다.
     - 프론트엔드는 이 경로의 응답으로 그 사용자가 Spotify를 연결했는지를 압니다. `200`이면 연결한 사용자이고, `404 SPOTIFY_NOT_CONNECTED`이면 연결하지 않은 사용자입니다. 연결했는지만 조회하는 경로는 따로 없습니다. 다시 연결하려면 `POST /api/spotify/connect`부터 시작합니다.
+    - 백엔드는 그 사용자의 연결을 잠그고 읽으며, 응답할 때까지 잠금을 쥡니다. 그래서 같은 사용자의 요청이 겹치면 뒤의 요청은 앞의 요청이 끝난 뒤에, 그때 저장되어 있는 연결로 access token을 받습니다. Spotify가 refresh token을 새 값으로 바꿔 주더라도 뒤의 요청이 옛 값을 보내 실패하지 않습니다. 프론트엔드가 따로 할 일은 없습니다.
     - 상태를 바꾸지 않는 것처럼 보이는 이 경로가 `POST`인 것은, 토큰을 내주는 요청이 출처 확인(2.4절)을 거치게 하기 위해서입니다.
   - **동작 순서**
 
@@ -1741,25 +1742,26 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
 
       FE->>BE: POST /api/spotify/token (Cookie: diegesis_session)
       Note over BE,DB: 출처 확인(2.4절)과 관문(2.2절)을 거칩니다.
-      BE->>DB: 이 사용자의 연결을 조회
+      BE->>DB: 이 사용자의 연결을 잠그고 조회 (SELECT ... FOR UPDATE)
       alt 연결이 없음
         BE-->>FE: 404 SPOTIFY_NOT_CONNECTED
       else 연결이 있음
         BE->>BE: 저장된 refresh token을 복호화
         BE->>SP: refresh token으로 access token을 요청 (Client ID와 secret)
         alt Spotify가 그 refresh token을 받지 않음 (invalid_grant), 또는 복호화할 수 없음
-          BE->>DB: 저장된 연결이 방금 읽은 것과 같으면 지움
+          BE->>DB: 연결을 지움
           BE-->>FE: 404 SPOTIFY_NOT_CONNECTED
         else Spotify에 닿지 못했거나 다른 오류
           BE-->>FE: 502 BAD_GATEWAY
         else 성공
           SP-->>BE: access token, 유효 시간 (새 refresh token이 함께 올 수 있음)
           opt 새 refresh token이 왔음
-            BE->>DB: 저장된 연결이 방금 읽은 것과 같으면 새 값으로 바꿈
+            BE->>DB: 연결의 refresh token을 새 값으로 바꿈
           end
           BE-->>FE: 200 (access_token, expires_at)
         end
       end
+      Note over BE,DB: 잠금은 응답하면서 트랜잭션이 끝날 때 풀립니다.
     ```
 
 - **`DELETE /api/spotify/connection`**: Spotify 연결을 끊습니다.
