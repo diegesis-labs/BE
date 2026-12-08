@@ -538,7 +538,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - 응답은 언제나 최신 버전의 내용입니다. `version_no`는 그 버전의 번호이며, 같은 책이 다시 적재되면 커집니다. 프론트엔드는 챕터 본문(4.6절) 응답의 `version_no`가 이 값과 다르면 책이 다시 적재된 것으로 보고 책 정보를 다시 받습니다.
     - `author`는 묶음에 저자를 적지 않았으면 `null`입니다([AI_CONTRACT.md 4.1절](AI_CONTRACT.md#41-manifestjson)).
     - `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 위치 알림(4.7절)을 받을 때마다 그 요청의 `chapter_no`와 `first_sentence_idx`를 저장한 값이며, 처음 읽는 책이라면 `null`입니다. 프론트엔드는 이 챕터를 열고 이 문장이 보이는 페이지부터 보여 줍니다.
-    - 읽은 위치를 저장한 뒤에 책이 다시 적재되어 그 위치가 최신 버전에 없으면 `last_position`은 `null`입니다. 그 번호의 챕터가 없거나, `first_sentence_idx`가 그 챕터의 문장 범위 밖인 경우가 여기에 해당합니다.
+    - 읽은 위치는 책의 버전과 함께 저장하지 않습니다. 그래서 읽은 위치를 저장한 뒤에 책이 다시 적재되어도, 최신 버전에 그 번호의 챕터가 있고 `first_sentence_idx`가 그 챕터의 문장 범위 안에 있으면 저장된 값을 그대로 응답합니다. 다시 적재하면서 문장을 나눈 방식이 달라졌다면, 같은 인덱스가 가리키는 문장은 전과 다를 수 있습니다.
+    - 최신 버전에 그 번호의 챕터가 없거나 `first_sentence_idx`가 그 챕터의 문장 범위 밖이면 `last_position`은 `null`입니다.
     - `book_id`의 형식은 따로 검사하지 않습니다. 책 ID의 형식에 맞지 않는 값도 그런 책이 없는 것이므로 `404`입니다.
     - 이렇게 정한 이유는 [ADR-054](ADR.md#adr-054-책-조회-api의-세부)에 있습니다.
   - **동작 순서**
@@ -755,7 +756,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. `designated`인 후보가 여럿이면 목록의 순서가 우선순위입니다. 맨 앞의 것을 재생하고, 그 곡을 재생할 수 없을 때에만 다음 `designated`인 후보로 넘어갑니다. `designated`인 후보가 없거나 모두 재생할 수 없으면 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
     2. `designated`인 후보는 `track.spotify_track_id`의 곡을 Spotify로 재생합니다. 곡의 처음부터 한 번 재생하고, 끝나면 멈춥니다. 곡이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다. 이 후보는 Spotify를 연결한 사용자에게만 재생할 수 있습니다. Spotify를 연결하지 않은 사용자와 곡 전체를 재생할 수 없는 계정에서는 재생할 수 없는 후보로 보고 1번에 따라 다음 후보로 넘어갑니다([DECISIONS.md](DECISIONS.md)의 D-70, D-72). 재생하는 방법은 4.13절의 "프론트엔드가 지정 곡을 재생하는 방법"에 있습니다.
     3. `embedding`인 후보는 구간이 시작하는 위치(`segment.start_ms`)에서 재생을 시작하고, 구간이 끝나는 위치(`segment.end_ms`)에서 멈춥니다. 구간이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다.
-    4. Spotify의 곡과 우리 음원을 동시에 틀지 않으며, 한쪽에서 다른 쪽으로 넘어갈 때 크로스페이드로 잇지 않습니다. 앞의 곡을 멈춘 뒤에 다음 곡을 시작합니다. 그리고 `designated`인 후보를 재생하는 동안에는 Spotify가 출처임을 표시하고, 그 곡의 Spotify 주소(`https://open.spotify.com/track/{spotify_track_id}`)로 가는 링크를 보여 줍니다([DECISIONS.md](DECISIONS.md)의 D-69).
+    4. Spotify의 곡과 우리 음원을 동시에 틀지 않으며, 한쪽에서 다른 쪽으로 넘어갈 때 크로스페이드로 잇지 않습니다. 앞의 곡을 멈춘 뒤에 다음 곡을 시작합니다. 그리고 `designated`인 후보를 재생하는 동안에는 Spotify가 출처임을 표시하고, 그 곡의 Spotify 주소(`https://open.spotify.com/track/{spotify_track_id}`)로 가는 링크를 보여 줍니다([DECISIONS.md](DECISIONS.md)의 D-69). 이는 모두 [Spotify의 개발 정책](https://developer.spotify.com/policy)에 의한 것입니다. 
     5. 사용자가 `embedding`인 후보에 싫어요를 누르면 그 후보의 반응 기록으로 `disliked`를 보내고(4.8절), 아직 틀지 않은 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
     6. 후보를 모두 싫어요로 넘겼다면, 다음 위치 알림을 보낼 때까지 곡을 틀지 않습니다.
     7. `candidates`가 빈 목록이면 6번과 같이 다룹니다.
@@ -763,10 +764,10 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **설명**
     - 백엔드는 요청이 위의 검증을 통과하면 `chapter_no`와 `first_sentence_idx`를 그 사용자가 이 책에서 읽은 위치로 저장합니다. 이 값이 4.5절의 `last_position`입니다. 응답이 `play`이든 `keep`이든 저장하며, 그 뒤의 선곡이 실패해서 `500`을 응답하더라도 읽은 위치는 저장되어 있습니다. 검증을 통과하지 못한 요청(`400`, `404`)은 읽은 위치를 바꾸지 않습니다.
     - 백엔드는 화면에 보이는 범위와 겹치는 장면 가운데 하나를 고릅니다. 고르는 우선순위는 [ARCHITECTURE.md 3절](ARCHITECTURE.md#3-책을-읽는-동안의-흐름)에 있습니다. 장면은 모든 문장을 덮지 않으므로 겹치는 장면이 하나도 없을 수 있으며, 그때에는 `keep`을 응답합니다.
-    - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 그래서 구간이 끝나서 멈췄거나 후보를 모두 넘겼다면, 다음 페이지에서 다시 곡이 나옵니다. `current_recommendation_id`가 백엔드에 없는 선곡 기록이거나 다른 사용자의 기록이면 `null`을 보낸 것과 같이 다룹니다.
+    - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 프론트엔드는 재생 중인 곡이 없을 때 `null`을 보내며, 구간이나 지정 곡이 끝나서 멈춘 뒤와 후보를 모두 싫어요로 넘긴 뒤가 그런 때입니다. 그래서 독자가 같은 장면을 계속 읽고 있어도, 곡이 멈춘 뒤에 페이지를 넘기면 새 후보 목록을 받아 다시 곡이 나옵니다. `current_recommendation_id`가 백엔드에 없는 선곡 기록이거나 다른 사용자의 기록이면 `null`을 보낸 것과 같이 다룹니다.
     - `selection_reason`은 그 후보가 뽑힌 이유이며 `designated`와 `embedding` 두 값이 있습니다.
       - `designated`는 고른 장면의 본문에 직접 언급된 바로 그 곡, 곧 지정 곡입니다. 책 묶음에서 그 장면의 언급된 곡 가운데 Spotify 트랙 ID가 적힌 곡마다 후보가 하나이며, 묶음에 적힌 순서대로 목록의 맨 앞에 둡니다. Spotify 트랙 ID가 적히지 않은 곡은 후보가 되지 않습니다([AI_CONTRACT.md 4.3절](AI_CONTRACT.md#43-scenesjsonl)).
-      - `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, `designated`인 후보의 뒤에 장면과 가까운 순서로 둡니다. 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `designated`인 후보는 이 수에 세지 않으므로, 후보는 모두 합쳐 k개보다 많을 수 있습니다.
+      - `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, `designated`인 후보의 뒤에 장면의 임베딩 벡터와 유사도가 높은 순서로 둡니다. 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `designated`인 후보는 이 수에 세지 않으므로, 후보는 `designated`, `embedding`을 모두 합쳐 k개보다 많을 수 있습니다.
       - 두 가지 후보가 모두 없으면 `candidates`는 빈 목록입니다.
     - 백엔드는 사용자가 Spotify를 연결했는지와 관계없이 `designated`인 후보를 똑같이 내줍니다. 그 곡을 어떤 방법으로 재생할지는 프론트엔드가 정합니다.
     - `embedding`인 후보는 그 사용자의 선곡 설정(4.4절)에 있는 임베딩 모델로 고릅니다. 선곡 설정이 구현되기 전에는 모든 사용자에게 설정값 `DEFAULT_EMBEDDING_MODEL`의 모델을 씁니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). 고른 장면에 그 모델의 벡터가 없으면 `embedding`인 후보는 없습니다.
