@@ -165,6 +165,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 | [`GET /api/books/{book_id}`](#45-책-목록과-책-정보) | 책 한 권의 정보와 챕터 목록을 조회합니다. | 로그인한 사용자 |
 | [`GET /api/books/{book_id}/chapters/{chapter_no}`](#46-챕터-본문) | 챕터의 본문을 조회합니다. | 로그인한 사용자 |
 | [`POST /api/books/{book_id}/position`](#47-위치-알림) | 화면에 보이는 문장의 범위를 알리고, 곡을 어떻게 할지 응답받습니다. | 로그인한 사용자 |
+| [`PUT /api/books/{book_id}/last-position`](#47-위치-알림) | 이 책에서 읽은 위치를 저장합니다. | 로그인한 사용자 |
 | [`POST /api/recommendations/{id}/events`](#48-반응-기록) | 재생, 좋아요, 싫어요 같은 반응을 기록합니다. | 로그인한 사용자 |
 | [`POST /api/admin/bundles`](#49-관리자-산출물-묶음-적재) | 산출물 묶음을 올립니다. | 관리자 |
 | [`GET /api/admin/exports/recommendations`](#410-관리자-평가-자료-내보내기) | 선곡 기록을 CSV로 내려받습니다. | 관리자 |
@@ -536,7 +537,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **설명**
     - 응답은 언제나 최신 버전의 내용입니다. `version_no`는 그 버전의 번호이며, 같은 책이 다시 적재되면 커집니다. 프론트엔드는 챕터 본문(4.6절) 응답의 `version_no`가 이 값과 다르면 책이 다시 적재된 것으로 보고 책 정보를 다시 받습니다.
     - `author`는 묶음에 저자를 적지 않았으면 `null`입니다([AI_CONTRACT.md 4.1절](AI_CONTRACT.md#41-manifestjson)).
-    - `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 위치 알림(4.7절)을 받을 때마다 그 요청의 `chapter_no`와 `first_sentence_idx`를 저장한 값이며, 처음 읽는 책이라면 `null`입니다. 프론트엔드는 이 챕터를 열고 이 문장이 보이는 페이지부터 보여 줍니다.
+    - `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 프론트엔드가 `PUT /api/books/{book_id}/last-position`(4.7절)으로 저장한 `chapter_no`와 `first_sentence_idx`이며, 저장한 적이 없는 책이라면 `null`입니다. 프론트엔드는 이 챕터를 열고 이 문장이 보이는 페이지부터 보여 줍니다.
     - 읽은 위치는 책의 버전과 함께 저장하지 않습니다. 그래서 읽은 위치를 저장한 뒤에 책이 다시 적재되어도, 최신 버전에 그 번호의 챕터가 있고 `first_sentence_idx`가 그 챕터의 문장 범위 안에 있으면 저장된 값을 그대로 응답합니다. 다시 적재하면서 문장을 나눈 방식이 달라졌다면, 같은 인덱스가 가리키는 문장은 전과 다를 수 있습니다.
     - 최신 버전에 그 번호의 챕터가 없거나 `first_sentence_idx`가 그 챕터의 문장 범위 밖이면 `last_position`은 `null`입니다.
     - `book_id`의 형식은 따로 검사하지 않습니다. 책 ID의 형식에 맞지 않는 값도 그런 책이 없는 것이므로 `404`입니다.
@@ -628,7 +629,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
 ### 4.7 위치 알림
 
-- **`POST /api/books/{book_id}/position`**: 화면에 보이는 문장의 범위를 알리고, 곡을 어떻게 할지 응답받습니다. 책을 처음 열었을 때와 화면에 보이는 범위가 바뀔 때마다 호출합니다.
+이 절의 두 경로는 리더에서 화면이 바뀔 때 프론트엔드가 호출합니다. 위치 알림은 곡을 어떻게 할지를 응답하고, 읽은 위치의 저장은 책을 다시 열 때 이어서 읽을 자리를 남깁니다. 두 경로는 서로 영향을 주지 않습니다.
+
+- **`POST /api/books/{book_id}/position`**: 화면에 보이는 문장의 범위를 알리고, 곡을 어떻게 할지 응답받습니다. 곡이 필요한 화면의 범위로 호출하며, 지금 화면뿐 아니라 다음 화면의 범위로 미리 호출해도 됩니다. 이 경로는 읽은 위치를 저장하지 않습니다.
   - **Request Header**
 
     ```http
@@ -649,9 +652,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
     | 요청 필드 | 설명 |
     | --- | --- |
-    | `chapter_no` | 지금 보고 있는 챕터의 번호입니다. |
-    | `first_sentence_idx` | 화면에 보이는 첫 문장의 문장 인덱스입니다. |
-    | `last_sentence_idx` | 화면에 보이는 마지막 문장의 문장 인덱스입니다. |
+    | `chapter_no` | 알리는 화면이 속한 챕터의 번호입니다. |
+    | `first_sentence_idx` | 그 화면에 보이는 첫 문장의 문장 인덱스입니다. |
+    | `last_sentence_idx` | 그 화면에 보이는 마지막 문장의 문장 인덱스입니다. |
     | `current_recommendation_id` | 지금 재생 중인 후보의 `recommendation_id`입니다. 재생 중인 곡이 없다면 `null`을 보냅니다. 구간이나 지정 곡이 끝나서 멈췄거나, 후보를 모두 싫어요로 넘겨서 틀 곡이 없는 경우도 여기에 해당합니다. |
 
   - **Response Body** (`200 OK`): 응답의 `action`은 아래 두 가지 가운데 하나이며, 프론트엔드는 이 값에 따라 동작합니다.
@@ -761,9 +764,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     7. `candidates`가 빈 목록이면 6번과 같이 다룹니다.
 
   - **설명**
-    - 백엔드는 요청이 위의 검증을 통과하면 `chapter_no`와 `first_sentence_idx`를 그 사용자가 이 책에서 읽은 위치로 저장합니다. 이 값이 4.5절의 `last_position`입니다. 응답이 `play`이든 `keep`이든 저장하며, 그 뒤의 선곡이 실패해서 `500`을 응답하더라도 읽은 위치는 저장되어 있습니다. 검증을 통과하지 못한 요청(`400`, `404`)은 읽은 위치를 바꾸지 않습니다.
     - 백엔드는 화면에 보이는 범위와 겹치는 장면 가운데 하나를 고릅니다. 고르는 우선순위는 [ARCHITECTURE.md 3절](ARCHITECTURE.md#3-책을-읽는-동안의-흐름)에 있습니다. 장면은 모든 문장을 덮지 않으므로 겹치는 장면이 하나도 없을 수 있으며, 그때에는 `keep`을 응답합니다.
     - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 프론트엔드는 재생 중인 곡이 없을 때 `null`을 보내며, 구간이나 지정 곡이 끝나서 멈춘 뒤와 후보를 모두 싫어요로 넘긴 뒤가 그런 때입니다. 그래서 독자가 같은 장면을 계속 읽고 있어도, 곡이 멈춘 뒤에 페이지를 넘기면 새 후보 목록을 받아 다시 곡이 나옵니다. `current_recommendation_id`가 백엔드에 없는 선곡 기록이거나 다른 사용자의 기록이면 `null`을 보낸 것과 같이 다룹니다.
+    - 프론트엔드는 쪽을 넘기자마자 곡을 틀 수 있도록, 다음 화면의 범위로 미리 호출해 응답을 받아 둘 수 있습니다. 다만 응답은 요청한 순간에 재생 중인 곡이 있었는지에 따라 달라지므로, 곡이 재생되는 동안 받아 둔 `keep`은 그 곡이 끝난 뒤에는 맞지 않습니다. 그래서 구간이 끝나거나 후보를 모두 싫어요로 넘겨서 재생 중인 곡이 없어지면, 받아 둔 응답을 버리고 `current_recommendation_id`를 `null`로 두어 다음 화면의 범위로 다시 호출합니다. 미리 받고서 넘어가지 않은 화면의 후보도 선곡 기록에 남으며, 후보 가운데 실제로 재생된 것은 4.10절의 방법으로 압니다.
     - `selection_reason`은 그 후보가 뽑힌 이유이며 `designated`와 `embedding` 두 값이 있습니다.
       - `designated`는 고른 장면의 본문에 직접 언급된 바로 그 곡, 곧 지정 곡입니다. 책 묶음에서 그 장면의 언급된 곡 가운데 Spotify 트랙 ID가 적힌 곡마다 후보가 하나이며, 묶음에 적힌 순서대로 목록의 맨 앞에 둡니다. Spotify 트랙 ID가 적히지 않은 곡은 후보가 되지 않습니다([AI_CONTRACT.md 4.3절](AI_CONTRACT.md#43-scenesjsonl)).
       - `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, `designated`인 후보의 뒤에 장면의 임베딩 벡터와 유사도가 높은 순서로 둡니다. 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `designated`인 후보는 이 수에 세지 않으므로, 후보는 `designated`, `embedding`을 모두 합쳐 k개보다 많을 수 있습니다.
@@ -800,8 +803,6 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
         else 문장 인덱스가 챕터의 범위 밖이거나 순서가 뒤바뀜
           BE-->>FE: 400 VALIDATION_ERROR
         else 통과
-          BE->>DB: 읽은 위치를 저장하고 커밋
-          Note over BE,DB: 여기까지가 첫 번째 트랜잭션입니다.<br/>아래에서 실패해 500을 응답해도 읽은 위치는 남습니다.
           BE->>DB: 보이는 범위와 겹치는 최신 버전의 장면을 조회
           alt 겹치는 장면이 없음
             BE-->>FE: 200 (keep)
@@ -817,10 +818,64 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
               BE->>DB: 장면의 벡터와 가까운 구간 k개와 곡의 정보를 조회
               BE->>BE: 지정 곡 후보를 맨 앞에 두고, 구간마다 서명된 음원 주소를 발급
               BE->>DB: 후보마다 선곡 기록을 저장하고 커밋
-              Note over BE,DB: 한 후보 목록의 선곡 기록은 두 번째 트랜잭션 하나로 저장합니다.<br/>저장하지 못하면 한 줄도 남지 않습니다.
+              Note over BE,DB: 한 후보 목록의 선곡 기록은 트랜잭션 하나로 저장합니다.<br/>저장하지 못하면 한 줄도 남지 않습니다.
               BE-->>FE: 200 (play, candidates)
             end
           end
+        end
+      end
+    ```
+
+- **`PUT /api/books/{book_id}/last-position`**: 이 책에서 읽은 위치를 저장합니다. 화면에 보이는 범위가 바뀔 때마다 지금 화면의 값으로 호출합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    Content-Type: application/json
+    ```
+
+  - **Request Body**
+
+    ```json
+    { "chapter_no": 1, "first_sentence_idx": 412 }
+    ```
+
+    | 요청 필드 | 설명 |
+    | --- | --- |
+    | `chapter_no` | 지금 보고 있는 챕터의 번호입니다. |
+    | `first_sentence_idx` | 지금 화면에 보이는 첫 문장의 문장 인덱스입니다. |
+
+  - **Response Body**: `204 No Content`이며 본문이 없습니다.
+  - **Response Body** (`404 Not Found`): `book_id`의 책이 없거나, 그 책의 최신 버전에 `chapter_no`의 챕터가 없으면 2.3절의 `NOT_FOUND`를 응답합니다. 챕터를 찾는 규칙은 4.6절과 같습니다.
+  - **Response Body** (`400 Bad Request`): 아래의 경우에 2.3절의 `VALIDATION_ERROR`를 응답합니다.
+    - 본문이 JSON이 아니거나, 필드가 빠졌거나, 두 값이 정수가 아닌 경우입니다.
+    - `first_sentence_idx`가 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지를 벗어난 경우입니다.
+  - **설명**
+    - 저장한 값이 4.5절의 `last_position`입니다. 사용자와 책의 쌍마다 하나이며, 호출할 때마다 새 값으로 바뀝니다. 검증을 통과하지 못한 요청(`400`, `404`)은 저장된 값을 바꾸지 않습니다.
+    - 위치 알림과는 서로 영향을 주지 않습니다. 위치 알림이 실패해도 읽은 위치는 저장되고, 다음 화면의 범위로 위치 알림을 미리 보내도 읽은 위치는 바뀌지 않습니다. 그래서 프론트엔드는 두 요청의 순서를 맞추지 않아도 됩니다.
+    - 저장된 위치가 책 정보의 응답에 어떻게 나오는지, 책이 다시 적재되면 어떻게 되는지는 4.5절에 있습니다.
+    - 이렇게 정한 이유는 [ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)에 있습니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      FE->>BE: PUT /api/books/{book_id}/last-position (Cookie: diegesis_session)
+      Note over BE,DB: 출처 확인(2.4절)과 관문(2.2절)을 거칩니다. 통과하지 못하면 403이나 401을 응답합니다.
+      alt 본문의 형식이 틀림
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 형식이 맞음
+        BE->>DB: 책의 최신 버전과 그 챕터의 문장 범위를 조회
+        alt 책이나 챕터가 없음
+          BE-->>FE: 404 NOT_FOUND
+        else 문장 인덱스가 챕터의 범위 밖
+          BE-->>FE: 400 VALIDATION_ERROR
+        else 통과
+          BE->>DB: 이 사용자와 책의 읽은 위치를 넣거나 바꿈
+          BE-->>FE: 204
         end
       end
     ```

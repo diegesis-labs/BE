@@ -81,8 +81,9 @@ sequenceDiagram
   FE->>BE: GET /books/{id}/chapters/{no}
   BE-->>FE: 본문 (해당 챕터의 문단별 문장, 문장 인덱스)
   U->>FE: 페이지를 넘긴다
-  FE->>BE: POST /books/{id}/position (해당 페이지에서 보이는 문장 범위, 재생 중인 후보의 선곡 ID)
+  FE->>BE: PUT /books/{id}/last-position (지금 페이지의 챕터 번호와 첫 문장 인덱스)
   BE->>DB: 읽은 위치 저장
+  FE->>BE: POST /books/{id}/position (곡을 받을 페이지에서 보이는 문장 범위, 재생 중인 후보의 선곡 ID)
   BE->>DB: 범위와 겹치는 장면 조회
   BE->>BE: 우선순위에 따라 장면 하나 선택
   alt 겹치는 장면이 없거나, 재생 중인 곡이 방금 고른 장면의 후보
@@ -110,7 +111,7 @@ sequenceDiagram
 위 그림의 각 단계를 순서대로 설명하면 다음과 같습니다. 요청과 응답의 정확한 형식과 프론트엔드의 재생 규칙은 [API.md](API.md#47-위치-알림)에 있습니다.
 
 1. **본문을 받습니다.** 독자가 책을 열면 프론트엔드는 챕터의 본문을 문단과 문장으로 나뉜 형태로 받습니다. 그리고 문장마다 책 전체에서 통하는 문장 인덱스가 붙어 있습니다.
-2. **보이는 범위를 알립니다.** 페이지를 나누는 일은 화면 크기와 글꼴을 아는 프론트엔드가 맡습니다. 그래서 페이지가 바뀔 때마다 프론트엔드는 지금 화면에 보이는 첫 문장과 마지막 문장의 문장 인덱스를 백엔드에 보냅니다. 이때 지금 재생 중인 곡이 있다면, 그 후보를 받을 때 함께 받았던 **선곡 ID**도 같이 보냅니다. 백엔드는 이 위치를 그 사용자가 이 책에서 **읽은 위치**로 저장해서, 책을 다시 열 때 이어서 읽을 수 있게 합니다. 읽은 위치는 선곡과 다른 트랜잭션으로 먼저 저장하므로, 뒤의 선곡이 실패해도 남습니다.
+2. **보이는 범위를 알립니다.** 페이지를 나누는 일은 화면 크기와 글꼴을 아는 프론트엔드가 맡습니다. 그래서 페이지가 바뀔 때마다 프론트엔드는 두 가지를 백엔드에 보냅니다. 하나는 지금 화면의 챕터 번호와 첫 문장 인덱스이며, 백엔드는 이 값을 그 사용자가 이 책에서 **읽은 위치**로 저장해서 책을 다시 열 때 이어서 읽을 수 있게 합니다. 다른 하나는 위치 알림으로, 곡을 받을 화면에 보이는 첫 문장과 마지막 문장의 문장 인덱스를 보냅니다. 이때 지금 재생 중인 곡이 있다면, 그 후보를 받을 때 함께 받았던 **선곡 ID**도 같이 보냅니다. 프론트엔드는 쪽을 넘기자마자 곡을 틀 수 있도록 다음 화면의 범위로 위치 알림을 미리 보낼 수 있습니다. 두 요청은 경로가 다르고 서로 영향을 주지 않으므로, 위치 알림을 미리 보내거나 선곡이 실패해도 읽은 위치는 틀어지지 않습니다([ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)).
 3. **장면을 하나 고릅니다.** 백엔드는 그 범위와 겹치는 장면들을 찾습니다. 만약 한 페이지에 장면이 여러 개 걸쳐 있다면 아래의 우선순위로 하나를 고릅니다.
    1. 직접 언급 장면, 곧 본문에 언급된 곡이 하나라도 있는 장면을 가장 먼저 고릅니다. 언급된 곡에 Spotify 트랙 ID가 적혀 있는지는 보지 않습니다.
    2. 직접 언급 장면이 여럿이면 그 가운데에서, 하나도 없으면 겹치는 장면 전체에서, 페이지에서 가장 많은 문장을 차지하는 장면을 고릅니다.
@@ -487,7 +488,7 @@ erDiagram
 
 - **읽기 상태**
   - `reading_progress`가 사용자와 책의 쌍마다 한 줄씩 담습니다.
-  - 여기에는 마지막으로 읽은 위치가 들어가며, 위치 알림을 받을 때마다 그 요청의 챕터 번호와 첫 문장 인덱스로 갱신합니다.
+  - 여기에는 마지막으로 읽은 위치가 들어가며, 읽은 위치를 저장하는 요청([API.md 4.7절](API.md#47-위치-알림))을 받을 때마다 그 요청의 챕터 번호와 첫 문장 인덱스로 갱신합니다.
   - 책의 버전을 가리키지 않습니다. 그래서 책이 다시 적재되어 저장된 위치가 최신 버전의 챕터 범위 밖이 되면, 책 정보의 응답은 읽은 위치가 없는 것으로 내줍니다([API.md 4.5절](API.md#45-책-목록과-책-정보)).
   - 사용자나 책의 행을 지우면 함께 지워집니다. 컬럼은 모두 `NOT NULL`입니다.
 
@@ -561,7 +562,7 @@ flowchart TD
 | `MusicStore` (묶음 적재 `service`가 등록된 임베딩 모델과 이미 적재된 곡의 음원 키를 읽고, 검증을 마친 곡들을 새 버전으로 저장합니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL) | |
 | `TrackInspector` (관리자용 조회 `service`가 적재된 곡의 목록, 버전, 구간을 읽습니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL) | |
 | `SceneReader` (위치 알림의 `service`가 책의 최신 버전에서 챕터의 문장 범위, 문장 범위와 겹치는 장면, 장면의 벡터를 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
-| `ReadingProgressStore` (위치 알림의 `service`가 읽은 위치를 저장하고, 독자용 조회 `service`가 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
+| `ReadingProgressStore` (독자용 `service`가 읽은 위치를 저장하고 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `SpotifyConnectionStore` (Spotify 연결의 `service`가 사용자의 연결을 잠그고 읽고, 넣거나 바꾸고, 지웁니다) | `app/spotify/repository.py`의 `SpotifyRepository` (PostgreSQL) | |
 | `RecommendationStore` (위치 알림의 `service`가 이름으로 임베딩 모델을 찾고, 후보들의 선곡 기록을 저장하며, 선곡 ID로 그 후보의 장면을 찾습니다) | `app/recommendation/repository.py`의 `RecommendationRepository` (PostgreSQL) | |
 
@@ -585,7 +586,7 @@ flowchart TD
 
 관리자가 적재된 음악을 조회하는 경로와 `service`는 `app/admin/`의 `tracks_router.py`, `tracks_service.py`, `tracks_schemas.py`에 둡니다. 이 `service`는 `TrackInspector`와, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다(ADR-066).
 
-위치 알림은 세 영역에 닿습니다. 경로와 `service`, 선곡 기록의 모델과 저장소는 `app/recommendation/`에 두고, 화면에 걸친 장면 가운데 하나를 고르는 규칙은 순수 함수로 `app/recommendation/scene_choice.py`에 둡니다. `service`는 장면을 읽는 `SceneReader`, 읽은 위치를 저장하는 `ReadingProgressStore`, 가까운 구간을 찾는 `VectorSearch`, 선곡 기록을 다루는 `RecommendationStore`, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다. 앞의 두 포트는 `app/books/repository.py`가, 벡터 검색은 `app/music/repository.py`가 구현하며, `app/recommendation/router.py`가 세 폴더의 의존성 함수로 구현체를 넣습니다. 벡터 검색을 위한 어댑터는 따로 두지 않습니다([ADR-070](ADR.md#adr-070-위치-알림의-코드-배치)).
+위치 알림은 세 영역에 닿습니다. 경로와 `service`, 선곡 기록의 모델과 저장소는 `app/recommendation/`에 두고, 화면에 걸친 장면 가운데 하나를 고르는 규칙은 순수 함수로 `app/recommendation/scene_choice.py`에 둡니다. `service`는 장면을 읽는 `SceneReader`, 가까운 구간을 찾는 `VectorSearch`, 선곡 기록을 다루는 `RecommendationStore`, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다. `SceneReader`는 `app/books/repository.py`가, 벡터 검색은 `app/music/repository.py`가 구현하며, `app/recommendation/router.py`가 세 폴더의 의존성 함수로 구현체를 넣습니다. 벡터 검색을 위한 어댑터는 따로 두지 않습니다. 읽은 위치를 저장하는 경로는 위치 알림과 따로 `app/books/`의 독자용 경로와 `service`에 두며, 이 `service`가 `ReadingProgressStore`로 읽은 위치를 저장하고 읽습니다([ADR-070](ADR.md#adr-070-위치-알림의-코드-배치)).
 
 Spotify 연결의 경로, `service`, 모델, 저장소는 `app/spotify/`에 둡니다. `service`는 Spotify와 통신하는 `SpotifyProvider`, refresh token을 암호화하는 `TokenCipher`, 연결을 저장하는 `SpotifyConnectionStore`에만 기댑니다. Spotify와 통신하는 코드는 `app/adapters/spotify.py`에만 두고, `cryptography`를 import하는 곳은 `app/adapters/token_cipher.py`뿐입니다. 저장소는 `TokenCipher`가 만든 암호문만 받으므로, 평문의 토큰이 데이터베이스로 가는 길이 없습니다. Spotify의 설정값이 비어 있으면 부를 때마다 실패하는 구현체를 넣습니다([ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)).
 
