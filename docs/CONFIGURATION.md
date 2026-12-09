@@ -46,9 +46,9 @@ cp .env.example .env.local
 
 docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `docker compose --env-file .env.local up ...`처럼 `--env-file .env.local`을 붙입니다. compose는 이름이 `.env`인 파일만 저절로 읽기 때문입니다. 띄우는 명령은 [README](../README.md#로컬에서-서버-띄우기)에 있습니다.
 
-이때 `.env.local`의 값 가운데 서버에 들어가는 것은 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`과 3.5절의 다섯 값(`R2_`로 시작하는 네 값과 `AUDIO_URL_TTL_SECONDS`)뿐입니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 값들만 그렇게 받기 때문입니다. 마이그레이션 컨테이너는 이 가운데 앞의 세 값만 받습니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
+이때 `.env.local`의 값 가운데 서버에 들어가는 것은 `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, 3.4절의 두 값(`RECOMMENDATION_TOP_K`, `DEFAULT_EMBEDDING_MODEL`), 3.5절의 다섯 값(`R2_`로 시작하는 네 값과 `AUDIO_URL_TTL_SECONDS`), 3.7절의 세 값(`SPOTIFY_`로 시작하는 값)뿐입니다. compose는 `--env-file`로 받은 파일을 `compose.yaml`에 적힌 `${...}`를 채우는 데에만 읽고, `compose.yaml`은 서버의 설정값 가운데 이 값들만 그렇게 받기 때문입니다. 마이그레이션 컨테이너는 이 가운데 앞의 세 값만 받습니다. `DATABASE_URL` 같은 나머지 값은 `.env.local`에 있더라도 서버에 들어가지 않습니다. 개발자의 `.env.local`에 든 `DATABASE_URL`은 compose 밖에서 실행하는 서버를 위해 `localhost`를 가리키는데, 컨테이너 안에서 `localhost`는 그 컨테이너 자신입니다. 그래서 이 주소가 `compose.yaml`이 넣어 주는 컨테이너 안의 주소(`db` 서비스)를 덮어쓰면 서버가 데이터베이스에 닿지 못합니다.
 
-`.env.local`이 없거나 이 값들이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `R2_`로 시작하는 네 값도 비어 있으므로 음원을 쓰는 기능만 실패하고(3.5절), `AUDIO_URL_TTL_SECONDS`는 `3600`이 됩니다. `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
+`.env.local`이 없거나 이 값들이 비어 있어도 서버는 뜹니다. 다만 `.env.local`이 없으면 `--env-file .env.local`을 빼고 띄웁니다. compose가 그 파일을 찾지 못해 실패하기 때문입니다. 이때 `FRONTEND_URL`은 `http://localhost:5173`이 되고, Google의 두 값은 비어 있으므로 Google 로그인만 되지 않습니다. `R2_`로 시작하는 네 값도 비어 있으므로 음원을 쓰는 기능만 실패하고(3.5절), `AUDIO_URL_TTL_SECONDS`는 `3600`이 됩니다. 3.4절의 두 값은 기본값이 됩니다. `SPOTIFY_`로 시작하는 세 값도 비어 있으므로 Spotify 연결만 실패합니다(3.7절). `.env.local`의 나머지 값은 서버를 compose 밖에서 직접 실행할 때 쓰입니다.
 
 ## 3. 설정값 목록
 
@@ -59,7 +59,7 @@ docker compose로 서버와 데이터베이스를 함께 띄울 때에는 `docke
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
 | `PORT` | 서버가 요청을 받는 포트입니다. 프론트엔드의 개발 서버가 `8080`으로 요청을 넘기도록 설정되어 있습니다. 운영에서는 Cloud Run이 이 값을 정해서 넣으므로 `.env.prod`에 넣지 않습니다(4.2절). | `8080` | `8080` |
-| `FRONTEND_URL` | 프론트엔드의 주소입니다. 로그인을 마친 사용자를 이 주소로 돌려보냅니다. 그리고 이 값 뒤에 `/api/auth/google/callback`을 붙여 Google이 로그인 결과를 돌려보낼 주소를 만듭니다. 그래서 Google 콘솔에 등록하는 돌아올 주소도 이 값을 따릅니다([INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)). 이 값은 쿠키와 요청의 확인에도 쓰입니다. 이 값이 `https`로 시작하면 쿠키에 `Secure`를 붙이고, 상태를 바꾸는 요청은 `Origin`이 이 값과 같아야 받아들입니다([API.md 2.4절](API.md#24-상태를-바꾸는-요청의-출처-확인)). 스킴, 호스트, 포트만 적고 끝에 `/`를 붙이지 않으며, `http`는 호스트가 `localhost`나 `127.0.0.1`일 때만 쓸 수 있습니다. 출처 확인이 브라우저가 보낸 `Origin`과 이 값을 글자 그대로 비교하므로, 브라우저가 `Origin`을 적는 모양대로 스킴과 호스트를 소문자로 적고 기본 포트(`http`의 80, `https`의 443)는 적지 않습니다. 이 조건에 맞지 않으면 서버가 시작되지 않습니다([ADR-027](ADR.md#adr-027-로그인-흐름과-로그인-상태의-보안-보강)). 프론트엔드와 백엔드가 같은 주소를 쓰므로 CORS는 설정하지 않습니다. | 필수 | `http://localhost:5173` |
+| `FRONTEND_URL` | 프론트엔드의 주소입니다. 로그인을 마친 사용자를 이 주소로 돌려보냅니다. 그리고 이 값 뒤에 `/api/auth/google/callback`을 붙여 Google이 로그인 결과를 돌려보낼 주소를 만듭니다. 그래서 Google 콘솔에 등록하는 돌아올 주소도 이 값을 따릅니다([INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)). Spotify가 연결의 결과를 돌려보낼 주소도 이 값 뒤에 `/api/spotify/callback`을 붙여 만듭니다(3.7절). 이 값은 쿠키와 요청의 확인에도 쓰입니다. 이 값이 `https`로 시작하면 쿠키에 `Secure`를 붙이고, 상태를 바꾸는 요청은 `Origin`이 이 값과 같아야 받아들입니다([API.md 2.4절](API.md#24-상태를-바꾸는-요청의-출처-확인)). 스킴, 호스트, 포트만 적고 끝에 `/`를 붙이지 않으며, `http`는 호스트가 `localhost`나 `127.0.0.1`일 때만 쓸 수 있습니다. 출처 확인이 브라우저가 보낸 `Origin`과 이 값을 글자 그대로 비교하므로, 브라우저가 `Origin`을 적는 모양대로 스킴과 호스트를 소문자로 적고 기본 포트(`http`의 80, `https`의 443)는 적지 않습니다. 이 조건에 맞지 않으면 서버가 시작되지 않습니다([ADR-027](ADR.md#adr-027-로그인-흐름과-로그인-상태의-보안-보강)). 프론트엔드와 백엔드가 같은 주소를 쓰므로 CORS는 설정하지 않습니다. | 필수 | `http://localhost:5173` |
 | `LOG_LEVEL` | 로그를 얼마나 자세히 남길지 정합니다. `DEBUG`, `INFO`, `WARNING`, `ERROR` 가운데 하나입니다. | `INFO` | `DEBUG` |
 
 ### 3.2 데이터베이스
@@ -99,8 +99,10 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
-| `RECOMMENDATION_TOP_K` | 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대 수입니다. 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있습니다. 값이 클수록 다양한 곡이 나오지만 장면과 덜 어울리는 곡이 재생될 가능성도 커지고, 사용자가 이 수만큼 싫어요를 눌러야 그 페이지의 음악이 멈춥니다. | `10` | `5` |
-| `DEFAULT_EMBEDDING_MODEL` | 사용자가 설정을 바꾸기 전에 적용되는 임베딩 모델의 이름입니다. 백엔드에 등록된 모델이어야 합니다. | `muq-mulan` | `laion-clap-music` |
+| `RECOMMENDATION_TOP_K` | 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대 수입니다. 1 이상의 정수입니다. 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있습니다. 지정 곡 후보는 이 수에 세지 않습니다([API.md 4.7절](API.md#47-위치-알림)). 값이 클수록 다양한 곡이 나오지만 장면과 덜 어울리는 곡이 재생될 가능성도 커지고, 사용자가 이 수만큼 싫어요를 눌러야 그 페이지의 음악이 멈춥니다. | `10` | `5` |
+| `DEFAULT_EMBEDDING_MODEL` | 사용자가 설정을 바꾸기 전에 적용되는 임베딩 모델의 이름입니다. 사용자의 선곡 설정을 만들기 전에는 모든 사용자의 위치 알림이 이 모델로 후보를 고릅니다. 빈 값은 받지 않습니다. | `muq-mulan` | `laion-clap-music` |
+
+`DEFAULT_EMBEDDING_MODEL`은 `embedding_models` 테이블에 등록된 모델의 이름이어야 합니다([ARCHITECTURE.md 7절](ARCHITECTURE.md#7-임베딩-모델을-쉽게-추가하는-구조)). 서버는 시작할 때 이를 확인하지 않으므로 등록되지 않은 이름으로도 뜨지만, 위치 알림이 `500 INTERNAL_ERROR`로 실패합니다([ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)). 또한 후보는 이 모델의 벡터끼리만 비교해서 고릅니다. 그래서 적재된 책과 음악에 이 모델의 벡터가 없으면 벡터 검색으로 찾는 후보가 나오지 않습니다. 예시 묶음은 벡터를 `test-random` 모델로 담고 있으므로([DECISIONS.md](DECISIONS.md)의 D-58, D-65), 예시 묶음만 적재한 환경에서는 이 값을 `test-random`으로 둡니다.
 
 ### 3.5 음원 저장소
 
@@ -131,6 +133,28 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 
 크기를 정하는 두 값의 1MB는 1024×1024바이트입니다. 이 절의 값은 모두 1 이상의 정수여야 하며, 0이나 음수를 넣으면 서버가 시작하지 않습니다. 규격 버전 번호는 묶음을 읽는 코드가 이해하는 규격의 번호이므로, 규격이 바뀌면 코드를 그 규격에 맞게 고친 뒤에 이 값을 올립니다.
 
+### 3.7 Spotify 연결
+
+사용자가 자기 Spotify 계정을 앱에 연결하는 데 쓰는 값입니다([API.md 4.13절](API.md#413-spotify-연결)). Spotify 개발자 대시보드의 앱에서 받는 값과 등록할 것은 [INFRA.md 3.10절](INFRA.md#310-spotify-연결-설정)에 있습니다.
+
+| 이름 | 뜻 | 기본값 | 예시 |
+| --- | --- | --- | --- |
+| `SPOTIFY_CLIENT_ID` | Spotify 개발자 대시보드의 앱에서 받은 Client ID입니다. 16진수 32자입니다. | (빈 값) | `0123456789abcdef0123456789abcdef` |
+| `SPOTIFY_CLIENT_SECRET` | 위 Client ID와 짝을 이루는 비밀값입니다. 백엔드가 인가 코드를 토큰으로 바꿀 때와 access token을 새로 받을 때 씁니다. | (빈 값) | (비밀값이므로 예시를 적지 않습니다) |
+| `SPOTIFY_TOKEN_ENCRYPTION_KEY` | 데이터베이스에 저장하는 Spotify의 refresh token을 암호화하는 키입니다. Fernet의 키이며, 32바이트를 base64url로 적은 44자입니다. | (빈 값) | (비밀값이므로 예시를 적지 않습니다) |
+
+세 값은 Spotify 연결에 모두 필요합니다. 다만 하나라도 비어 있어도 서버는 시작하며, Spotify 연결의 경로(`/api/spotify/`로 시작하는 경로)만 `500 INTERNAL_ERROR`로 실패하고 어느 값이 비어 있는지를 로그에 남깁니다. 위치 알림은 이 값들을 쓰지 않으므로 지정 곡 후보는 그대로 나옵니다. `SPOTIFY_TOKEN_ENCRYPTION_KEY`가 Fernet의 키가 아닐 때에도 비어 있을 때와 같이 동작하며, 로그에는 값이 아니라 그 이름을 남깁니다. 운영에서는 세 값이 모두 있어야 하며, `scripts/prod_env.py`가 이를 검사합니다(4.2절). 음원 저장소의 값(3.5절)과 같은 방식입니다.
+
+암호화 키는 아래 명령으로 만듭니다. 환경마다 다른 키를 쓰며, 운영의 키는 `.env.prod`에만 둡니다.
+
+```bash
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+암호화 키를 바꾸면 그 전에 저장한 연결은 복호화할 수 없습니다. 백엔드는 그런 연결을 토큰을 요청받았을 때 지우고 `404 SPOTIFY_NOT_CONNECTED`를 응답하므로, 사용자는 Spotify를 다시 연결합니다.
+
+Spotify는 돌아올 주소의 호스트로 `localhost`를 받지 않고 `127.0.0.1`은 받습니다. 그래서 **로컬에서 Spotify 연결을 쓸 때에만** `FRONTEND_URL`을 `http://127.0.0.1:5173`으로 두고, 브라우저에서도 프론트엔드를 그 주소로 엽니다. 그 밖의 로컬 개발에서는 `http://localhost:5173`을 그대로 씁니다. `FRONTEND_URL`을 바꾸면 Google 로그인의 돌아올 주소와 출처 확인도 그 값을 따르고, 쿠키는 호스트마다 따로이므로 `127.0.0.1`에서 다시 로그인해야 합니다. 함께 등록해 둘 것은 INFRA.md 3.10절에 있으며, 이렇게 정한 이유는 [ADR-074](ADR.md#adr-074-로컬에서-spotify-연결을-쓸-때의-프론트엔드-주소)에 있습니다.
+
 ## 4. 환경변수 파일의 예시
 
 ### 4.1 `.env.local` 파일의 예시
@@ -151,7 +175,7 @@ GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=여기에_비밀값을_넣습니다
 LOGIN_SESSION_TTL_HOURS=336
 
-# 선곡
+# 선곡 (3.4절. 예시 묶음만 적재했으면 DEFAULT_EMBEDDING_MODEL은 test-random)
 RECOMMENDATION_TOP_K=10
 DEFAULT_EMBEDDING_MODEL=muq-mulan
 
@@ -161,6 +185,11 @@ R2_BUCKET=diegesis-music
 R2_ACCESS_KEY_ID=여기에_액세스_키_ID를_넣습니다
 R2_SECRET_ACCESS_KEY=여기에_비밀값을_넣습니다
 AUDIO_URL_TTL_SECONDS=3600
+
+# Spotify 연결 (3.7절. 비워 두면 Spotify 연결만 실패합니다. 쓸 때에는 FRONTEND_URL을 http://127.0.0.1:5173 으로 둡니다)
+SPOTIFY_CLIENT_ID=0123456789abcdef0123456789abcdef
+SPOTIFY_CLIENT_SECRET=여기에_비밀값을_넣습니다
+SPOTIFY_TOKEN_ENCRYPTION_KEY=여기에_암호화_키를_넣습니다
 ```
 
 ### 4.2 `.env.prod` 파일의 예시
@@ -180,18 +209,26 @@ GOOGLE_CLIENT_ID=<Google OAuth 클라이언트 ID>
 GOOGLE_CLIENT_SECRET=<Google OAuth 클라이언트의 비밀값>
 LOGIN_SESSION_TTL_HOURS=336
 
+# 선곡 (3.4절. 실제 묶음을 적재하기 전에는 test-random)
+DEFAULT_EMBEDDING_MODEL=muq-mulan
+
 # 음원 저장소 (3.5절)
 R2_ACCOUNT_ID=<Cloudflare 계정의 ID>
 R2_BUCKET=diegesis-music
 R2_ACCESS_KEY_ID=<백엔드용 R2 API 토큰의 액세스 키 ID>
 R2_SECRET_ACCESS_KEY=<백엔드용 R2 API 토큰의 비밀값>
+
+# Spotify 연결 (3.7절)
+SPOTIFY_CLIENT_ID=<Spotify 앱의 Client ID>
+SPOTIFY_CLIENT_SECRET=<Spotify 앱의 비밀값>
+SPOTIFY_TOKEN_ENCRYPTION_KEY=<운영용으로 만든 Fernet 키>
 ```
 
 `.env.prod`는 `.env.local`과 다음이 다릅니다. `scripts/prod_env.py`는 이 가운데 하나라도 어긋나면 운영의 리소스를 하나도 바꾸지 않고 틀린 키와 이유만 보여 준 뒤 멈춥니다.
 
-- 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름(예: 아직 읽는 코드가 없는 3.4절의 값)이 있으면 오타로 봅니다.
+- 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름이 있으면 오타로 봅니다.
 - `PORT`처럼 Cloud Run이 정하는 이름과, `K_`나 `CLOUD_RUN_`으로 시작하는 이름은 두지 않습니다.
-- 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
+- 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_TOKEN_ENCRYPTION_KEY`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
 - `FRONTEND_URL`은 `https`로 시작해야 합니다. 지금의 값은 [INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)에 있습니다.
 - `DATABASE_URL`은 3.2절의 꼴이어야 합니다.
 

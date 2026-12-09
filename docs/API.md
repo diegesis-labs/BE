@@ -117,6 +117,7 @@ sequenceDiagram
 | 403 | `ADMIN_ONLY` | 관리자만 쓸 수 있는 경로를 일반 사용자가 호출했을 때 (2.2절) |
 | 403 | `ORIGIN_MISMATCH` | 상태를 바꾸는 요청이 프론트엔드가 아닌 출처에서 왔을 때 (2.4절) |
 | 404 | `NOT_FOUND` | 요청한 책, 챕터, 선곡 기록 등이 없을 때 |
+| 404 | `SPOTIFY_NOT_CONNECTED` | Spotify를 연결하지 않은 사용자가 Spotify의 토큰을 요청했을 때 (4.13절) |
 | 405 | `METHOD_NOT_ALLOWED` | 경로는 있지만 그 메서드로는 호출할 수 없을 때 |
 | 422 | `BUNDLE_INVALID` | 올린 산출물 묶음이 규격에 어긋날 때 (4.9절) |
 | 500 | `INTERNAL_ERROR` | 서버 내부에서 예상하지 못한 문제가 생겼을 때 |
@@ -147,7 +148,7 @@ Origin: http://localhost:5173
 Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 ```
 
-이 확인이 상태를 바꾸는 요청을 지키므로, 상태를 바꾸는 경로는 `GET`으로 만들지 않습니다. 예외는 Google 로그인의 두 경로(4.2절)이며, 이 둘은 `state`, `nonce`, PKCE로 보호합니다.
+이 확인이 상태를 바꾸는 요청을 지키므로, 상태를 바꾸는 경로는 `GET`으로 만들지 않습니다. 예외는 Google 로그인의 두 경로(4.2절)와 Spotify가 연결의 결과를 돌려주는 경로(4.13절)입니다. Google 로그인의 두 경로는 `state`, `nonce`, PKCE로, Spotify의 경로는 `state`로 보호합니다.
 
 ## 3. 엔드포인트 목록
 
@@ -164,6 +165,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 | [`GET /api/books/{book_id}`](#45-책-목록과-책-정보) | 책 한 권의 정보와 챕터 목록을 조회합니다. | 로그인한 사용자 |
 | [`GET /api/books/{book_id}/chapters/{chapter_no}`](#46-챕터-본문) | 챕터의 본문을 조회합니다. | 로그인한 사용자 |
 | [`POST /api/books/{book_id}/position`](#47-위치-알림) | 화면에 보이는 문장의 범위를 알리고, 곡을 어떻게 할지 응답받습니다. | 로그인한 사용자 |
+| [`PUT /api/books/{book_id}/last-position`](#47-위치-알림) | 이 책에서 읽은 위치를 저장합니다. | 로그인한 사용자 |
 | [`POST /api/recommendations/{id}/events`](#48-반응-기록) | 재생, 좋아요, 싫어요 같은 반응을 기록합니다. | 로그인한 사용자 |
 | [`POST /api/admin/bundles`](#49-관리자-산출물-묶음-적재) | 산출물 묶음을 올립니다. | 관리자 |
 | [`GET /api/admin/exports/recommendations`](#410-관리자-평가-자료-내보내기) | 선곡 기록을 CSV로 내려받습니다. | 관리자 |
@@ -175,6 +177,10 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 | [`GET /api/admin/tracks`](#412-관리자-적재된-음악-조회) | 적재된 곡의 목록을 조회합니다. | 관리자 |
 | [`GET /api/admin/tracks/{track_id}`](#412-관리자-적재된-음악-조회) | 곡 하나의 정보, 버전 목록, 서명된 음원 주소를 조회합니다. | 관리자 |
 | [`GET /api/admin/tracks/{track_id}/versions/{version_no}`](#412-관리자-적재된-음악-조회) | 버전 하나에 저장된 구간을 조회합니다. | 관리자 |
+| [`POST /api/spotify/connect`](#413-spotify-연결) | Spotify 연결을 시작하고, 브라우저를 보낼 Spotify의 동의 화면 주소를 받습니다. | 로그인한 사용자 |
+| [`GET /api/spotify/callback`](#413-spotify-연결) | Spotify가 연결의 결과를 돌려주는 주소입니다. | Spotify가 돌려보낸 로그인한 사용자 |
+| [`POST /api/spotify/token`](#413-spotify-연결) | Spotify로 곡을 재생할 때 쓰는 access token을 받습니다. | 로그인한 사용자 |
+| [`DELETE /api/spotify/connection`](#413-spotify-연결) | Spotify 연결을 끊습니다. | 로그인한 사용자 |
 
 권한이 "관리자"인 경로는 프론트엔드의 관리자 화면이 호출합니다. 관리자 화면도 다른 화면과 같은 쿠키로 로그인 상태를 보내며, 백엔드는 허용 목록에서 역할이 `admin`인 사람의 요청만 처리합니다. 허용 목록을 조회하거나 바꾸는 API는 없습니다([ADR-024](ADR.md#adr-024-허용-목록의-관리와-확인)).
 
@@ -531,7 +537,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **설명**
     - 응답은 언제나 최신 버전의 내용입니다. `version_no`는 그 버전의 번호이며, 같은 책이 다시 적재되면 커집니다. 프론트엔드는 챕터 본문(4.6절) 응답의 `version_no`가 이 값과 다르면 책이 다시 적재된 것으로 보고 책 정보를 다시 받습니다.
     - `author`는 묶음에 저자를 적지 않았으면 `null`입니다([AI_CONTRACT.md 4.1절](AI_CONTRACT.md#41-manifestjson)).
-    - `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 처음 읽는 책이라면 `null`입니다. 읽은 위치는 위치 알림(4.7절)이 저장하므로, 위치 알림이 구현되기 전에는 언제나 `null`입니다.
+    - `last_position`은 사용자가 이 책을 마지막으로 읽은 위치입니다. 프론트엔드가 `PUT /api/books/{book_id}/last-position`(4.7절)으로 저장한 `chapter_no`와 `first_sentence_idx`이며, 저장한 적이 없는 책이라면 `null`입니다. 프론트엔드는 이 챕터를 열고 이 문장이 보이는 페이지부터 보여 줍니다.
+    - 읽은 위치는 책의 버전과 함께 저장하지 않습니다. 그래서 읽은 위치를 저장한 뒤에 책이 다시 적재되어도, 최신 버전에 그 번호의 챕터가 있고 `first_sentence_idx`가 그 챕터의 문장 범위 안에 있으면 저장된 값을 그대로 응답합니다. 다시 적재하면서 문장을 나눈 방식이 달라졌다면, 같은 인덱스가 가리키는 문장은 전과 다를 수 있습니다.
+    - 최신 버전에 그 번호의 챕터가 없거나 `first_sentence_idx`가 그 챕터의 문장 범위 밖이면 `last_position`은 `null`입니다.
     - `book_id`의 형식은 따로 검사하지 않습니다. 책 ID의 형식에 맞지 않는 값도 그런 책이 없는 것이므로 `404`입니다.
     - 이렇게 정한 이유는 [ADR-054](ADR.md#adr-054-책-조회-api의-세부)에 있습니다.
   - **동작 순서**
@@ -548,6 +556,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       alt 책이 없음
         BE-->>FE: 404 NOT_FOUND
       else 책이 있음
+        BE->>DB: 이 사용자가 이 책에서 읽은 위치를 조회
+        BE->>BE: 읽은 위치가 최신 버전의 챕터 범위 안에 있는지 확인
         BE-->>FE: 200 (책 정보, version_no, chapters, last_position)
       end
     ```
@@ -619,7 +629,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
 ### 4.7 위치 알림
 
-- **`POST /api/books/{book_id}/position`**: 화면에 보이는 문장의 범위를 알리고, 곡을 어떻게 할지 응답받습니다. 책을 처음 열었을 때와 화면에 보이는 범위가 바뀔 때마다 호출합니다.
+이 절의 두 경로는 리더에서 화면이 바뀔 때 프론트엔드가 호출합니다. 위치 알림은 곡을 어떻게 할지를 응답하고, 읽은 위치의 저장은 책을 다시 열 때 이어서 읽을 자리를 남깁니다. 두 경로는 서로 영향을 주지 않습니다.
+
+- **`POST /api/books/{book_id}/position`**: 화면에 보이는 문장의 범위를 알리고, 곡을 어떻게 할지 응답받습니다. 곡이 필요한 화면의 범위로 호출하며, 지금 화면뿐 아니라 다음 화면의 범위로 미리 호출해도 됩니다. 이 경로는 읽은 위치를 저장하지 않습니다.
   - **Request Header**
 
     ```http
@@ -640,24 +652,41 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
     | 요청 필드 | 설명 |
     | --- | --- |
-    | `chapter_no` | 지금 보고 있는 챕터의 번호입니다. |
-    | `first_sentence_idx` | 화면에 보이는 첫 문장의 문장 인덱스입니다. |
-    | `last_sentence_idx` | 화면에 보이는 마지막 문장의 문장 인덱스입니다. |
-    | `current_recommendation_id` | 지금 재생 중인 후보의 `recommendation_id`입니다. 재생 중인 곡이 없다면 `null`을 보냅니다. 구간이 끝나서 멈췄거나, 후보를 모두 싫어요로 넘겨서 틀 곡이 없는 경우도 여기에 해당합니다. |
+    | `chapter_no` | 알리는 화면이 속한 챕터의 번호입니다. |
+    | `first_sentence_idx` | 그 화면에 보이는 첫 문장의 문장 인덱스입니다. |
+    | `last_sentence_idx` | 그 화면에 보이는 마지막 문장의 문장 인덱스입니다. |
+    | `current_recommendation_id` | 지금 재생 중인 후보의 `recommendation_id`입니다. 재생 중인 곡이 없다면 `null`을 보냅니다. 구간이 끝나서 멈췄거나, 후보를 모두 싫어요로 넘겨서 틀 곡이 없는 경우도 여기에 해당합니다. 다만 끝까지 재생한 지정 곡은 재생 중인 것으로 보고 그 후보의 값을 계속 보냅니다(재생 규칙 2번). |
 
   - **Response Body** (`200 OK`): 응답의 `action`은 아래 두 가지 가운데 하나이며, 프론트엔드는 이 값에 따라 동작합니다.
 
     | `action` | 뜻 | 프론트엔드가 할 일 |
     | --- | --- | --- |
-    | `play` | 이 장면의 후보 목록입니다. | 지금 재생 중인 곡을 멈추고, 아래의 재생 규칙에 따라 후보 가운데 하나를 재생합니다. |
-    | `keep` | 지금 재생 중인 곡이 이 장면의 곡입니다. | 지금 재생 중인 곡을 그대로 둡니다. |
+    | `play` | 이 장면의 후보 목록입니다. | 지금 재생 중인 곡을 멈추고, 아래의 재생 규칙에 따라 후보 가운데 하나를 재생합니다. 멈추지 않는 경우가 재생 규칙 2번에 하나 있습니다. |
+    | `keep` | 지금 재생 중인 곡이 이 장면의 곡이거나, 화면에 보이는 범위에 장면이 없습니다. | 지금 재생 중인 곡을 그대로 둡니다. 재생 중인 곡이 없으면 아무것도 틀지 않습니다. |
 
-    새 후보 목록을 받을 때(`play`)의 응답은 다음과 같습니다.
+    새 후보 목록을 받을 때(`play`)의 응답은 다음과 같습니다. 첫 후보는 지정 곡이고, 뒤의 두 후보는 장면의 벡터로 고른 구간입니다.
 
     ```json
     {
       "action": "play",
       "candidates": [
+        {
+          "recommendation_id": "2f6c1d7e-9a4b-4c3d-8e5f-6a7b8c9d0e1f",
+          "selection_reason": "designated",
+          "track": {
+            "id": null,
+            "title": "Norwegian Wood (This Bird Has Flown)",
+            "artist": "The Beatles",
+            "spotify_track_id": "0aB1cD2eF3gH4iJ5kL6mN7",
+            "audio_url": null,
+            "audio_url_expires_at": null,
+            "duration_ms": null,
+            "segment": null,
+            "license": null,
+            "attribution": null,
+            "liked": false
+          }
+        },
         {
           "recommendation_id": "c41e7a90-6b2d-4f0a-b1c3-9e8d7f6a5b40",
           "selection_reason": "embedding",
@@ -665,6 +694,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
             "id": "track_0001100",
             "title": "Quiet Streets",
             "artist": "Example Artist",
+            "spotify_track_id": null,
             "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001100.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261201T120000Z&X-Amz-Expires=3600&X-Amz-Signature=3f9a1c",
             "audio_url_expires_at": "2026-12-01T13:00:00Z",
             "duration_ms": 184000,
@@ -681,6 +711,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
             "id": "track_0001734",
             "title": "Grey Afternoon",
             "artist": "Another Artist",
+            "spotify_track_id": null,
             "audio_url": "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/diegesis-music/audio/track_0001734.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261201T120000Z&X-Amz-Expires=3600&X-Amz-Signature=8c2e4d",
             "audio_url_expires_at": "2026-12-01T13:00:00Z",
             "duration_ms": 212000,
@@ -694,33 +725,162 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     }
     ```
 
-    장면이 그대로일 때(`keep`)의 응답은 다음과 같습니다.
+    후보는 뽑힌 이유(`selection_reason`)와 관계없이 같은 모양이며, `track`의 필드 가운데 그 후보에 해당하지 않는 것은 `null`입니다([ADR-069](ADR.md#adr-069-지정-곡-후보의-형식과-순서)).
+
+    | `track`의 필드 | `embedding`인 후보 | `designated`인 후보 |
+    | --- | --- | --- |
+    | `id` | 우리 음악 목록의 곡 ID입니다. | `null` |
+    | `title` | 곡의 제목입니다. | 책 묶음에 적힌 곡의 제목입니다. |
+    | `artist` | 곡의 아티스트입니다. | 책 묶음에 적힌 아티스트입니다. 묶음에 없으면 `null`입니다. |
+    | `spotify_track_id` | `null` | 그 곡의 Spotify 트랙 ID입니다. 영문 대소문자와 숫자로 된 22자입니다. |
+    | `audio_url`, `audio_url_expires_at` | 서명된 음원 주소와 그 주소가 만료되는 시각입니다. | `null` |
+    | `duration_ms` | 곡의 길이입니다. | `null` |
+    | `segment` | 구간이 시작하는 위치와 끝나는 위치입니다. | `null` |
+    | `license`, `attribution` | 라이선스의 SPDX 식별자와 저작자 표기입니다. | `null` |
+    | `liked` | 사용자가 그 곡에 좋아요를 누른 상태인지입니다. | `false` |
+
+    위 예시의 `spotify_track_id`는 형태를 보여 주기 위한 값이며 실제 곡의 ID가 아닙니다.
+
+    장면이 그대로이거나 화면에 장면이 없을 때(`keep`)의 응답은 다음과 같습니다.
 
     ```json
     { "action": "keep" }
     ```
 
-  - **프론트엔드의 재생 규칙**: 후보 가운데 무엇을 틀지는 프론트엔드가 아래 규칙으로 정합니다([ADR-020](ADR.md#adr-020-위치-알림은-후보-k개를-돌려주고-프론트엔드가-재생할-곡을-고른다)).
-    1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. 그런 후보가 없으면 후보 가운데 하나를 무작위로 골라 재생합니다. `designated`인 후보를 재생하는 방법은 위치 알림을 만드는 Epic에서 정합니다(5절).
-    2. 재생은 구간이 시작하는 위치(`segment.start_ms`)에서 시작하고, 구간이 끝나는 위치(`segment.end_ms`)에서 멈춥니다. 구간이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다.
-    3. 사용자가 싫어요를 누르면 그 후보의 반응 기록으로 `disliked`를 보내고(4.8절), 아직 틀지 않은 후보 가운데 하나를 무작위로 골라 재생합니다.
-    4. 후보를 모두 싫어요로 넘겼다면, 다음 위치 알림을 보낼 때까지 곡을 틀지 않습니다.
-    5. `candidates`가 빈 목록이면 4번과 같이 다룹니다.
+  - **Response Body** (`404 Not Found`): `book_id`의 책이 없거나, 그 책의 최신 버전에 `chapter_no`의 챕터가 없으면 2.3절의 `NOT_FOUND`를 응답합니다. 챕터를 찾는 규칙은 4.6절과 같습니다.
+  - **Response Body** (`400 Bad Request`): 아래의 경우에 2.3절의 `VALIDATION_ERROR`를 응답합니다.
+    - 본문이 JSON이 아니거나, 필드가 빠졌거나, `chapter_no`와 두 문장 인덱스가 정수가 아닌 경우입니다.
+    - `current_recommendation_id`가 `null`도 아니고 UUID의 형식도 아닌 경우입니다.
+    - `first_sentence_idx`나 `last_sentence_idx`가 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지를 벗어난 경우입니다.
+    - `first_sentence_idx`가 `last_sentence_idx`보다 큰 경우입니다.
+
+  - **프론트엔드의 재생 규칙**: 후보 가운데 무엇을 틀지는 프론트엔드가 아래 규칙으로 정합니다([ADR-020](ADR.md#adr-020-위치-알림은-후보-k개를-돌려주고-프론트엔드가-재생할-곡을-고른다), [ADR-069](ADR.md#adr-069-지정-곡-후보의-형식과-순서)).
+    1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. `designated`인 후보가 여럿이면 목록의 순서가 우선순위입니다. 맨 앞의 것을 재생하고, 그 곡을 재생할 수 없을 때에만 다음 `designated`인 후보로 넘어갑니다. `designated`인 후보가 없거나 모두 재생할 수 없으면 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
+    2. `designated`인 후보는 `track.spotify_track_id`의 곡을 Spotify로 재생합니다. 곡의 처음부터 한 번 재생하고, 끝나면 멈춥니다. 곡이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다. 이 후보는 Spotify를 연결한 사용자에게만 재생할 수 있습니다. Spotify를 연결하지 않은 사용자와 곡 전체를 재생할 수 없는 계정에서는 재생할 수 없는 후보로 보고 1번에 따라 다음 후보로 넘어갑니다([DECISIONS.md](DECISIONS.md)의 D-70, D-72). 재생하는 방법은 4.13절의 "프론트엔드가 지정 곡을 재생하는 방법"에 있습니다. 지정 곡에는 아래 두 가지가 더 적용됩니다([DECISIONS.md](DECISIONS.md)의 D-73).
+       - 끝까지 재생한 뒤에도, 다음 `play`를 받을 때까지 그 후보의 `recommendation_id`를 `current_recommendation_id`로 계속 보냅니다. 그래서 같은 장면을 읽는 동안에는 `keep`을 받아 그 곡이 다시 나오지 않고 다른 곡도 나오지 않습니다. 다른 장면에 이르면 `play`를 받습니다.
+       - 이 후보가 아직 재생되고 있을 때 `play`를 받았는데, 1번에 따라 재생할 후보가 같은 곡이면(`designated`이고 `track.spotify_track_id`가 같으면) 멈추지 않고 그대로 이어 재생합니다. 그 뒤의 위치 알림에는 새로 받은 후보의 `recommendation_id`를 보냅니다.
+    3. `embedding`인 후보는 구간이 시작하는 위치(`segment.start_ms`)에서 재생을 시작하고, 구간이 끝나는 위치(`segment.end_ms`)에서 멈춥니다. 구간이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다.
+    4. Spotify의 곡과 우리 음원을 동시에 틀지 않으며, 한쪽에서 다른 쪽으로 넘어갈 때 크로스페이드로 잇지 않습니다. 앞의 곡을 멈춘 뒤에 다음 곡을 시작합니다. 그리고 `designated`인 후보를 재생하는 동안에는 Spotify가 출처임을 표시하고, 그 곡의 Spotify 주소(`https://open.spotify.com/track/{spotify_track_id}`)로 가는 링크를 보여 줍니다([DECISIONS.md](DECISIONS.md)의 D-69). 이는 모두 [Spotify의 개발 정책](https://developer.spotify.com/policy)에 의한 것입니다. 
+    5. 사용자가 `embedding`인 후보에 싫어요를 누르면 그 후보의 반응 기록으로 `disliked`를 보내고(4.8절), 아직 틀지 않은 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
+    6. 후보를 모두 싫어요로 넘겼다면, 다음 위치 알림을 보낼 때까지 곡을 틀지 않습니다.
+    7. `candidates`가 빈 목록이면 6번과 같이 다룹니다.
 
   - **설명**
-    - 요청의 `first_sentence_idx`와 `last_sentence_idx`는 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지의 안에 있어야 합니다. 그리고 요청의 `first_sentence_idx`는 `last_sentence_idx`보다 클 수 없습니다. 이를 어기면 `400 VALIDATION_ERROR`를 응답합니다.
-    - `embedding`인 후보는 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `designated`인 후보는 이 수에 세지 않으므로, 후보는 모두 합쳐 k개보다 많을 수 있습니다. `selection_reason`은 그 후보가 뽑힌 이유이며 `embedding`과 `designated` 두 값이 있습니다. `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, 장면과 가까운 순서로 둡니다. `designated`는 장면의 본문에 직접 언급된 바로 그 곡이며, 맨 앞에 둡니다. `designated`인 후보는 우리 음악 목록의 구간이 아니라 Spotify에서 그 곡을 재생하기 위한 정보를 담으며, 그 형식은 위치 알림을 만드는 Epic에서 정합니다(5절, [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)). 위의 응답 예시는 `embedding`인 후보의 모양입니다. 그 사용자가 싫어요를 누른 적이 있는 구간은 후보에 들어 있지 않습니다. `embedding`인 후보와 `designated`인 후보가 모두 없으면 `candidates`는 빈 목록입니다.
+    - 백엔드는 화면에 보이는 범위와 겹치는 장면 가운데 하나를 고릅니다. 고르는 우선순위는 [ARCHITECTURE.md 3절](ARCHITECTURE.md#3-책을-읽는-동안의-흐름)에 있습니다. 장면은 모든 문장을 덮지 않으므로 겹치는 장면이 하나도 없을 수 있으며, 그때에는 `keep`을 응답합니다.
+    - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 프론트엔드는 재생 중인 곡이 없을 때 `null`을 보내며, 재생중인 음악 구간이 끝나서 멈춘 뒤와 후보를 모두 싫어요로 넘긴 뒤가 그런 때입니다. 그래서 독자가 같은 장면을 계속 읽고 있어도, 음악 구간이 끝난 뒤에 페이지를 넘기면 새 후보 목록을 받아 다시 곡이 나옵니다. 반면에 끝까지 재생한 지정 곡은 그 후보의 값을 계속 보내므로(재생 규칙 2번), 같은 장면에서는 `keep`을 받습니다. `current_recommendation_id`가 백엔드에 없는 선곡 기록이거나 다른 사용자의 기록이면 `null`을 보낸 것과 같이 다룹니다.
+    - 프론트엔드는 쪽을 넘기자마자 곡을 틀 수 있도록, 다음 화면의 범위로 미리 호출해 응답을 받아 둘 수 있습니다. 다만 응답은 요청한 순간에 재생 중인 곡이 있었는지(`current_recommendation_id`)에 따라 달라지므로, 곡이 재생되는 동안 받아 둔 `keep`은 그 곡이 끝난 뒤에는 맞지 않습니다. 그래서 구간이 끝나거나 후보를 모두 싫어요로 넘겨서 재생 중인 곡이 없어지면, 받아 둔 응답을 버리고 `current_recommendation_id`를 `null`로 두어 다음 화면의 범위로 다시 호출합니다. 미리 받고서 넘어가지 않은 화면의 후보도 선곡 기록에 남으며, 후보 가운데 실제로 재생된 것은 4.10절의 방법으로 압니다.
+    - `selection_reason`은 그 후보가 뽑힌 이유이며 `designated`와 `embedding` 두 값이 있습니다.
+      - `designated`는 고른 장면의 본문에 직접 언급된 바로 그 곡, 곧 지정 곡입니다. 책 묶음에서 그 장면의 언급된 곡 가운데 Spotify 트랙 ID가 적힌 곡마다 후보가 하나이며, 묶음에 적힌 순서대로 목록의 맨 앞에 둡니다. Spotify 트랙 ID가 적히지 않은 곡은 후보가 되지 않습니다([AI_CONTRACT.md 4.3절](AI_CONTRACT.md#43-scenesjsonl)).
+      - `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, `designated`인 후보의 뒤에 장면의 임베딩 벡터와 유사도가 높은 순서로 둡니다. 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `designated`인 후보는 이 수에 세지 않으므로, 후보는 `designated`, `embedding`을 모두 합쳐 k개보다 많을 수 있습니다.
+      - 두 가지 후보가 모두 없으면 `candidates`는 빈 목록입니다.
+    - 백엔드는 사용자가 Spotify를 연결했는지와 관계없이 `designated`인 후보를 똑같이 내줍니다. 그 곡을 어떤 방법으로 재생할지는 프론트엔드가 정합니다.
+    - `embedding`인 후보는 그 사용자의 선곡 설정(4.4절)에 있는 임베딩 모델로 고릅니다. 선곡 설정이 구현되기 전에는 모든 사용자에게 설정값 `DEFAULT_EMBEDDING_MODEL`의 모델을 씁니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). 고른 장면에 그 모델의 벡터가 없으면 `embedding`인 후보는 없습니다.
+    - 그 사용자가 싫어요를 누른 적이 있는 구간은 후보에 들어 있지 않습니다. `liked`는 사용자가 그 곡에 좋아요를 누른 상태인지를 나타냅니다. 반응 기록(4.8절)이 구현되기 전에는 싫어요로 빠지는 구간이 없고 `liked`는 언제나 `false`입니다.
     - `segment`는 그 후보의 구간 위치입니다. 프론트엔드는 곡의 맨 앞이 아니라 이 구간이 시작하는 위치(`start_ms`)부터 재생합니다.
-    - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 보이는 범위에서 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 그래서 구간이 끝나서 멈췄거나 후보를 모두 넘겼다면, 다음 페이지에서 다시 곡이 나옵니다.
     - 후보의 `recommendation_id`는 다음 위치 알림의 `current_recommendation_id`와 4.8절의 반응 기록에 씁니다.
-    - `liked`는 사용자가 그 곡에 좋아요를 누른 상태인지를 나타냅니다.
-    - `license`와 `attribution`은 모든 곡에 있으며 비어 있지 않습니다. `license`는 라이선스의 SPDX 식별자이며, 올 수 있는 값은 [AI_CONTRACT.md 3.2절](AI_CONTRACT.md#32-tracksjsonl)의 라이선스 목록입니다. 프론트엔드는 재생 중인 곡의 정보와 함께 `attribution`을 보여 줍니다.
+    - `embedding`인 후보의 `license`와 `attribution`은 비어 있지 않습니다. `license`는 라이선스의 SPDX 식별자이며, 올 수 있는 값은 [AI_CONTRACT.md 3.2절](AI_CONTRACT.md#32-tracksjsonl)의 라이선스 목록입니다. 프론트엔드는 재생 중인 곡의 정보와 함께 `attribution`을 보여 줍니다.
     - `audio_url`은 서명된 주소입니다. 서명된 주소는 정해진 시간 동안만 유효한 임시 주소이며, 음원 파일은 이 주소로만 받을 수 있습니다. 그러므로 프론트엔드는 다음 세 가지를 지켜야 합니다.
       - `audio_url`을 저장해 두었다가 나중에 다시 쓰지 않습니다. 이 주소는 `audio_url_expires_at`에 적힌 시각이 지나면 쓸 수 없게 됩니다.
       - 주소를 고치거나 조립하지 않고 받은 그대로 씁니다. 주소의 일부를 바꾸면 서명이 맞지 않아서 요청이 거부됩니다. 위 예시는 형태를 보여 주기 위해 쿼리의 일부와 서명을 줄여 적은 것입니다.
       - 사용자가 곡을 오래 일시정지해 두었다가 다시 재생하는 경우처럼 주소가 만료된 뒤에 음원을 다시 받아야 한다면, `current_recommendation_id`를 `null`로 두고 위치 알림을 다시 보내서 새 후보 목록을 받습니다.
     - 운영 환경의 `audio_url`은 `https://<계정 ID>.r2.cloudflarestorage.com/<버킷 이름>/audio/<음원 파일의 이름>?<서명 쿼리>`의 형태입니다. 호스트는 Cloudflare 계정마다 하나로 정해져 있고 버킷 이름은 경로에 들어갑니다([ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구)). 그래서 프론트엔드의 콘텐츠 보안 정책(CSP)은 `media-src`에 `https://*.r2.cloudflarestorage.com`을 허용해야 하며, 음원을 `fetch`로 직접 받아 다루면 `connect-src`에도 허용해야 합니다. 로컬에서 띄운 백엔드도 같은 버킷을 읽으므로, 로컬의 `audio_url`도 같은 형태입니다([ADR-064](ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)).
-    - 음원 저장소는 프론트엔드에서 보내는 음원 요청을 CORS로 허용합니다. 허용하는 출처, 메서드, 헤더는 [INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)의 CORS 규칙에 있습니다. 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다(예: 크로스페이드).
+    - 음원 저장소는 프론트엔드에서 보내는 음원 요청을 CORS로 허용합니다. 허용하는 출처, 메서드, 헤더는 [INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)의 CORS 규칙에 있습니다. 그래서 오디오 요소로 그대로 재생할 수 있고, 오디오 요소에 `crossOrigin="anonymous"`를 주어 Web Audio로 연결할 수도 있습니다. 우리 음원끼리는 크로스페이드로 이을 수 있지만, Spotify의 곡과는 잇지 않습니다(재생 규칙 4번).
+    - 이렇게 정한 이유는 [ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)에 있습니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      FE->>BE: POST /api/books/{book_id}/position (Cookie: diegesis_session)
+      Note over BE,DB: 출처 확인(2.4절)과 관문(2.2절)을 거칩니다. 통과하지 못하면 403이나 401을 응답합니다.
+      alt 본문의 형식이 틀림
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 형식이 맞음
+        BE->>DB: 책의 최신 버전과 그 챕터의 문장 범위를 조회
+        alt 책이나 챕터가 없음
+          BE-->>FE: 404 NOT_FOUND
+        else 문장 인덱스가 챕터의 범위 밖이거나 순서가 뒤바뀜
+          BE-->>FE: 400 VALIDATION_ERROR
+        else 통과
+          BE->>DB: 보이는 범위와 겹치는 최신 버전의 장면을 조회
+          alt 겹치는 장면이 없음
+            BE-->>FE: 200 (keep)
+          else 장면이 있음
+            BE->>BE: 우선순위에 따라 장면 하나를 선택
+            opt current_recommendation_id가 있음
+              BE->>DB: 이 사용자의 그 선곡 기록이 가리키는 장면을 조회
+            end
+            alt 그 장면이 방금 고른 장면과 같음
+              BE-->>FE: 200 (keep)
+            else 다른 장면이거나, 기록이 없거나, null임
+              BE->>DB: 임베딩 모델과 장면의 벡터를 조회
+              BE->>DB: 장면의 벡터와 가까운 구간 k개와 곡의 정보를 조회
+              BE->>BE: 지정 곡 후보를 맨 앞에 두고, 구간마다 서명된 음원 주소를 발급
+              BE->>DB: 후보마다 선곡 기록을 저장하고 커밋
+              Note over BE,DB: 한 후보 목록의 선곡 기록은 트랜잭션 하나로 저장합니다.<br/>저장하지 못하면 한 줄도 남지 않습니다.
+              BE-->>FE: 200 (play, candidates)
+            end
+          end
+        end
+      end
+    ```
+
+- **`PUT /api/books/{book_id}/last-position`**: 이 책에서 읽은 위치를 저장합니다. 화면에 보이는 범위가 바뀔 때마다 지금 화면의 값으로 호출합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    Content-Type: application/json
+    ```
+
+  - **Request Body**
+
+    ```json
+    { "chapter_no": 1, "first_sentence_idx": 412 }
+    ```
+
+    | 요청 필드 | 설명 |
+    | --- | --- |
+    | `chapter_no` | 지금 보고 있는 챕터의 번호입니다. |
+    | `first_sentence_idx` | 지금 화면에 보이는 첫 문장의 문장 인덱스입니다. |
+
+  - **Response Body**: `204 No Content`이며 본문이 없습니다.
+  - **Response Body** (`404 Not Found`): `book_id`의 책이 없거나, 그 책의 최신 버전에 `chapter_no`의 챕터가 없으면 2.3절의 `NOT_FOUND`를 응답합니다. 챕터를 찾는 규칙은 4.6절과 같습니다.
+  - **Response Body** (`400 Bad Request`): 아래의 경우에 2.3절의 `VALIDATION_ERROR`를 응답합니다.
+    - 본문이 JSON이 아니거나, 필드가 빠졌거나, 두 값이 정수가 아닌 경우입니다.
+    - `first_sentence_idx`가 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지를 벗어난 경우입니다.
+  - **설명**
+    - 저장한 값이 4.5절의 `last_position`입니다. 사용자와 책의 쌍마다 하나이며, 호출할 때마다 새 값으로 바뀝니다. 검증을 통과하지 못한 요청(`400`, `404`)은 저장된 값을 바꾸지 않습니다.
+    - 위치 알림과는 서로 영향을 주지 않습니다. 위치 알림이 실패해도 읽은 위치는 저장되고, 다음 화면의 범위로 위치 알림을 미리 보내도 읽은 위치는 바뀌지 않습니다. 그래서 프론트엔드는 두 요청의 순서를 맞추지 않아도 됩니다.
+    - 저장된 위치가 책 정보의 응답에 어떻게 나오는지, 책이 다시 적재되면 어떻게 되는지는 4.5절에 있습니다.
+    - 이렇게 정한 이유는 [ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)에 있습니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      FE->>BE: PUT /api/books/{book_id}/last-position (Cookie: diegesis_session)
+      Note over BE,DB: 출처 확인(2.4절)과 관문(2.2절)을 거칩니다. 통과하지 못하면 403이나 401을 응답합니다.
+      alt 본문의 형식이 틀림
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 형식이 맞음
+        BE->>DB: 책의 최신 버전과 그 챕터의 문장 범위를 조회
+        alt 책이나 챕터가 없음
+          BE-->>FE: 404 NOT_FOUND
+        else 문장 인덱스가 챕터의 범위 밖
+          BE-->>FE: 400 VALIDATION_ERROR
+        else 통과
+          BE->>DB: 이 사용자와 책의 읽은 위치를 넣거나 바꿈
+          BE-->>FE: 204
+        end
+      end
+    ```
 
 ### 4.8 반응 기록
 
@@ -1033,11 +1193,11 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **Response Body**
 
     ```csv
-    recommendation_id,candidate_list_id,rank_idx,created_at,user_email,book_id,book_version,scene_id,selection_reason,embedding_model,track_id,segment_id,segment_start_ms,similarity,scene_valence,scene_arousal,scene_tags,scene_gems,segment_valence,segment_arousal,segment_tags,segment_gems
-    c41e7a90-...,5d3f1a2b-...,0,2026-12-01T12:01:10Z,reader@example.com,sample-novel,1,scene_0007,embedding,muq-mulan,trk_0042,trk_0042_s00,0,0.412,-0.6,-0.35,sad|melancholic,sadness,-0.55,-0.4,sad|melancholic,sadness|nostalgia
+    recommendation_id,candidate_list_id,rank_idx,created_at,user_email,book_id,book_version,scene_id,selection_reason,embedding_model,track_id,segment_id,segment_start_ms,similarity,spotify_track_id,scene_valence,scene_arousal,scene_tags,scene_gems,segment_valence,segment_arousal,segment_tags,segment_gems
+    c41e7a90-...,5d3f1a2b-...,0,2026-12-01T12:01:10Z,reader@example.com,sample-novel,1,scene_0007,embedding,muq-mulan,trk_0042,trk_0042_s00,0,0.412,,-0.6,-0.35,sad|melancholic,sadness,-0.55,-0.4,sad|melancholic,sadness|nostalgia
     ```
 
-  - **설명**: 한 줄이 후보 하나입니다. 위치 알림 응답 하나에 담긴 후보들은 같은 `candidate_list_id`를 가지며, `rank_idx`는 그 목록 안에서의 순서입니다(0부터 셉니다). 후보 가운데 실제로 재생된 것은 반응 기록 CSV의 `started`를 `recommendation_id`로 이어서 알 수 있습니다. 뒤의 여덟 열은 그 장면과 후보 구간의 평가 라벨입니다([AI_CONTRACT.md 2절](AI_CONTRACT.md#라벨에-대한-규칙)). 평가 라벨은 선택이므로, 묶음에 담기지 않은 라벨의 칸은 비어 있습니다. `tags`와 `gems`처럼 값이 여러 개인 열은 한 칸 안에서 `|`로 잇습니다. 이 열들로 장면과 구간의 V-A 거리, 태그와 GEMS 차원의 일치 여부를 계산할 수 있습니다.
+  - **설명**: 한 줄이 후보 하나입니다. 위치 알림 응답 하나에 담긴 후보들은 같은 `candidate_list_id`를 가지며, `rank_idx`는 그 목록 안에서의 순서입니다(0부터 셉니다). 후보 가운데 실제로 재생된 것은 반응 기록 CSV의 `started`를 `recommendation_id`로 이어서 알 수 있습니다. `similarity`는 장면의 벡터와 구간의 벡터의 코사인 유사도입니다. `selection_reason`이 `designated`인 줄은 우리 음악 목록의 구간이 아니므로 `track_id`, `segment_id`, `segment_start_ms`, `similarity`와 구간의 평가 라벨 칸이 비어 있고, `spotify_track_id`에 그 곡의 Spotify 트랙 ID가 있습니다. `embedding`인 줄은 `spotify_track_id`가 비어 있습니다. 뒤의 여덟 열은 그 장면과 후보 구간의 평가 라벨입니다([AI_CONTRACT.md 2절](AI_CONTRACT.md#라벨에-대한-규칙)). 평가 라벨은 선택이므로, 묶음에 담기지 않은 라벨의 칸은 비어 있습니다. `tags`와 `gems`처럼 값이 여러 개인 열은 한 칸 안에서 `|`로 잇습니다. 이 열들로 장면과 구간의 V-A 거리, 태그와 GEMS 차원의 일치 여부를 계산할 수 있습니다.
 
 - **`GET /api/admin/exports/playback-events`**: 반응 기록을 CSV로 내려받습니다.
   - **Request Header**
@@ -1224,8 +1384,8 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
           "tags": null,
           "gems": null,
           "mentioned_tracks": [
-            { "title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles" },
-            { "title": "Michelle", "artist": null }
+            { "title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles", "spotify_track_id": "0aB1cD2eF3gH4iJ5kL6mN7" },
+            { "title": "Michelle", "artist": null, "spotify_track_id": null }
           ],
           "embedding_models": ["muq-mulan"]
         }
@@ -1237,7 +1397,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - `paragraphs`의 모양은 4.6절과 같습니다.
     - `scenes`에는 이 챕터의 문장 범위(`first_sentence_idx`부터 `last_sentence_idx`까지)와 한 문장이라도 겹치는 장면이 모두 담기며, 시작 문장의 순서대로 나옵니다. 장면의 `start_sentence_idx`와 `end_sentence_idx`는 챕터의 범위에 맞춰 자르지 않고 저장된 값 그대로입니다. 그래서 챕터의 경계를 넘는 장면은 두 챕터의 응답에 모두 나오고, 범위가 챕터의 범위 밖으로 나가 있습니다.
     - 장면은 모든 문장을 덮지 않아도 됩니다. 어느 장면에도 속하지 않는 문장은 따로 표시하지 않으며, 장면의 범위로 알 수 있습니다.
-    - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절). `valence`와 `arousal`은 32비트 실수로 저장하므로, 32비트 실수가 담는 자릿수보다 길게 적은 값은 그 32비트 실수가 되는 가장 짧은 십진 표기로 나옵니다(예: `0.123456789`는 `0.12345679`). `mentioned_tracks`의 `artist`도 묶음에 적지 않았거나 `null`로 적었으면 `null`입니다.
+    - 장면의 `id`는 묶음의 `scenes.jsonl`에 적은 `id`입니다. `caption`, 평가 라벨 네 필드, `mentioned_tracks`는 묶음에 적은 값이며, 묶음에 담지 않은 평가 라벨은 `null`입니다([AI_CONTRACT.md](AI_CONTRACT.md) 4.3절). `valence`와 `arousal`은 32비트 실수로 저장하므로, 32비트 실수가 담는 자릿수보다 길게 적은 값은 그 32비트 실수가 되는 가장 짧은 십진 표기로 나옵니다(예: `0.123456789`는 `0.12345679`). `mentioned_tracks`는 묶음에 적힌 순서 그대로 나오며, 항목의 `artist`와 `spotify_track_id`는 묶음에 적지 않았거나 `null`로 적었으면 `null`입니다. 위 예시의 `spotify_track_id`는 형태를 보여 주기 위한 값이며 실제 곡의 ID가 아닙니다.
     - 장면의 `embedding_models`는 그 장면의 벡터가 저장된 임베딩 모델의 이름이며, 이름의 오름차순으로 나옵니다.
   - **동작 순서**: 네 경로의 순서는 같으며, 조회하는 대상만 다릅니다.
 
@@ -1464,7 +1624,241 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
       end
     ```
 
+### 4.13 Spotify 연결
+
+지정 곡(4.7절)을 들으려는 사용자는 자기 Spotify 계정을 앱에 연결합니다. 연결은 선택이며, 앱의 로그인(4.2절)과는 별개입니다. 연결하지 않은 사용자도 그 밖의 기능을 모두 쓰며, 지정 곡이 있는 장면에서는 지정 곡 대신 장면의 벡터로 고른 후보를 듣습니다([DECISIONS.md](DECISIONS.md)의 D-67, D-72). 이렇게 설계한 이유는 [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)에 있습니다.
+
+연결은 다음 순서로 이루어집니다.
+
+1. 프론트엔드가 `POST /api/spotify/connect`를 호출해 Spotify의 동의 화면 주소(`authorization_url`)를 받고, 브라우저를 그 주소로 이동시킵니다.
+2. 사용자가 Spotify에 로그인하고 동의하면 Spotify가 브라우저를 `{FRONTEND_URL}/api/spotify/callback`으로 돌려보냅니다. 프론트엔드의 개발 서버나 호스팅이 이 요청을 백엔드로 넘겨줍니다(4.2절의 3번과 같습니다).
+3. 백엔드는 결과를 확인해 연결을 저장하고, 브라우저를 아래 표의 프론트엔드 주소 가운데 하나로 보냅니다.
+
+| 프론트엔드의 주소 | 언제 보내지는가 | 프론트엔드가 보여 줄 것 |
+| --- | --- | --- |
+| `/?spotify=connected` | 연결을 저장했을 때 | 연결됐다는 안내 |
+| `/?spotify=denied` | 사용자가 Spotify의 동의 화면에서 취소했을 때 | 따로 안내하지 않아도 됩니다. |
+| `/?spotify=not_registered` | 연결하려는 Spotify 계정이 이 앱에 등록되어 있지 않을 때. 연결은 저장되지 않습니다. | 이 Spotify 계정은 앱에 등록되어 있지 않아서 지정 곡을 들을 수 없다는 안내 |
+| `/?spotify=failed` | 연결이 끝나지 못했을 때. 연결을 시작한 브라우저와 결과를 받은 브라우저가 다르거나, 그 사이에 다른 사용자로 로그인했거나, Spotify와 통신하다 실패한 경우입니다. | 다시 연결해 달라는 안내 |
+
+Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바꿀 수 없습니다.
+
+- 이 앱은 Spotify의 Personal 등급 앱이어서, 앱을 만든 계정과 Spotify 개발자 대시보드에 등록한 다섯 명의 Spotify 계정만 쓸 수 있습니다([INFRA.md 3.10절](INFRA.md#310-spotify-연결-설정)).
+- 곡 전체를 재생하려면 그 Spotify 계정이 Premium이어야 합니다.
+- 등록된 계정인지는 백엔드가 연결할 때 확인하며, 등록되지 않은 계정의 연결은 저장하지 않습니다. Premium인지는 Spotify가 백엔드에 알려 주지 않으므로, 프론트엔드가 연결 직후에 확인해서 안내합니다(아래의 "프론트엔드가 지정 곡을 재생하는 방법").
+- 연결한 뒤에도 Premium이 끝나거나 등록에서 빠질 수 있습니다. 그래서 연결한 사용자도 지정 곡을 재생하지 못할 수 있으며, 그때에는 그 후보를 건너뜁니다(4.7절의 재생 규칙 1번).
+
+각 엔드포인트의 형식은 다음과 같습니다.
+
+- **`POST /api/spotify/connect`**: Spotify 연결을 시작합니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Header** (`200 OK`): 연결을 시작한 브라우저와 결과를 받는 브라우저가 같은지 확인하는 값(`state`)과 연결을 시작한 사용자의 ID를 쿠키에 담아 둡니다.
+
+    ```http
+    Set-Cookie: diegesis_spotify_state={state}.{user_id}; HttpOnly; SameSite=Lax; Path=/api/spotify; Max-Age=600
+    Cache-Control: no-store
+    ```
+
+  - **Response Body**
+
+    ```json
+    {
+      "authorization_url": "https://accounts.spotify.com/authorize?client_id=0123456789abcdef0123456789abcdef&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A5173%2Fapi%2Fspotify%2Fcallback&scope=streaming%20user-read-email%20user-read-private%20user-modify-playback-state&state={state}&show_dialog=true"
+    }
+    ```
+
+  - **설명**
+    - 프론트엔드는 받은 `authorization_url`을 고치지 않고 브라우저의 주소로 넣습니다(`window.location.href`). `fetch`로 호출하지 않습니다.
+    - 이미 연결한 사용자가 다시 호출해도 됩니다. 연결을 끝내면 새 연결이 옛 연결을 바꿉니다. 다른 Spotify 계정으로 바꿀 때 씁니다.
+    - `state`는 `secrets.token_urlsafe(32)`로 만든 43자의 base64url 문자열입니다. `FRONTEND_URL`이 `https`로 시작하면 쿠키에 `Secure`가 더 붙습니다.
+    - 요청하는 권한(`scope`)은 `streaming`, `user-read-email`, `user-read-private`, `user-modify-playback-state`입니다. 앞의 셋은 Spotify의 Web Playback SDK가 요구하는 것이고, 마지막은 재생할 곡을 지정하는 데 필요합니다. 백엔드는 등록된 계정인지 확인하려고 Spotify의 프로필을 한 번 조회하지만, 응답의 내용은 쓰지도 저장하지도 않습니다.
+    - `show_dialog=true`를 붙이므로, 전에 동의한 사용자에게도 Spotify가 동의 화면을 다시 보여 줍니다. 어느 Spotify 계정을 연결하는지를 사용자가 확인하게 하려는 것입니다.
+    - Spotify는 돌아올 주소에 `localhost`를 받지 않습니다. 그래서 로컬에서 Spotify 연결을 쓸 때에는 프론트엔드를 `http://127.0.0.1:5173`으로 열고, 백엔드의 `FRONTEND_URL`도 그 값으로 둡니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)). 위 예시의 `redirect_uri`가 그 경우입니다.
+
+- **`GET /api/spotify/callback`**: Spotify가 연결의 결과를 돌려주는 주소입니다. 프론트엔드가 직접 호출하지 않습니다.
+  - **Request Header**: 연결을 시작할 때 심은 `diegesis_spotify_state` 쿠키와 로그인 상태의 쿠키를 브라우저가 붙입니다. 결과는 Spotify가 주소 뒤에 붙여 주는 `code`와 `state` 쿼리로 전달됩니다.
+
+    ```http
+    GET /api/spotify/callback?code=AQDx7...&state={state}
+    Cookie: diegesis_spotify_state={state}.{user_id}; diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+    사용자가 동의 화면에서 취소하면 `code` 대신 `error` 쿼리가 옵니다.
+
+    ```http
+    GET /api/spotify/callback?error=access_denied&state={state}
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Header** (`302 Found`): 어느 경우든 `diegesis_spotify_state` 쿠키를 지웁니다.
+
+    ```http
+    Location: http://127.0.0.1:5173/?spotify=connected
+    Set-Cookie: diegesis_spotify_state=; Max-Age=0; Path=/api/spotify
+    ```
+
+  - **Response Body**: 없습니다.
+  - **설명**
+    - 이 경로도 관문(2.2절)을 거칩니다. 로그인 상태의 쿠키는 `SameSite=Lax`이므로, Spotify에서 돌아오는 화면 이동에도 붙습니다. 로그인 상태가 없거나 만료됐으면 `401 NOT_AUTHENTICATED`를 응답합니다.
+    - 쿠키의 `state`와 쿼리의 `state`는 `hmac.compare_digest`로 비교하며, 어느 한쪽이 비어 있으면 맞지 않는 것으로 봅니다. 쿠키에 담긴 사용자 ID가 지금 로그인한 사용자와 다르면 연결하지 않습니다.
+    - 백엔드는 `code`를 Spotify의 토큰으로 바꾸고, 그 가운데 refresh token만 암호화해서 저장합니다. access token은 저장하지 않습니다([ARCHITECTURE.md 6절](ARCHITECTURE.md#6-데이터-모델)).
+    - 백엔드는 토큰을 받은 직후 그 access token으로 Spotify의 `GET https://api.spotify.com/v1/me`를 한 번 호출해, 연결하려는 계정이 이 앱에 등록되어 있는지 확인합니다. Spotify가 `403`을 응답하면 등록되지 않은 계정이므로 연결을 저장하지 않고 `/?spotify=not_registered`로 보냅니다. 그 사용자에게 전에 저장한 연결이 있다면 그대로 둡니다. Spotify가 등록되지 않은 계정에 `403`을 응답한다는 것은 Spotify의 문서에 적힌 것이며, 직접 확인하지는 않았습니다.
+    - 그 사용자의 연결이 이미 있으면 새 연결로 바꿉니다.
+    - 실패의 자세한 원인은 주소에 담지 않고 백엔드의 로그에만 남깁니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      actor U as 사용자
+      participant B as 브라우저 (프론트엔드)
+      participant BE as 백엔드
+      participant SP as Spotify
+      participant DB as PostgreSQL
+
+      U->>B: Spotify 연결 버튼을 누른다
+      B->>BE: POST /api/spotify/connect (Cookie: diegesis_session)
+      Note over BE,DB: 출처 확인(2.4절)과 관문(2.2절)을 거칩니다.
+      BE->>BE: 임의의 state를 만든다
+      BE-->>B: 200 (authorization_url)<br/>Set-Cookie: diegesis_spotify_state (state.user_id)
+      B->>SP: authorization_url로 이동
+      U->>SP: 로그인하고 동의한다
+      SP-->>B: 302 Location: {FRONTEND_URL}/api/spotify/callback?code&state
+      B->>BE: GET /api/spotify/callback?code&state<br/>(Cookie: diegesis_spotify_state, diegesis_session)
+      Note over BE,DB: 관문(2.2절)을 거칩니다. 통과하지 못하면 401이나 403을 응답합니다.
+      alt error 쿼리가 access_denied
+        BE-->>B: 302 /?spotify=denied
+      else 다른 error 쿼리가 있음, 쿠키가 두 부분이 아님, state가 비었거나 다름, 또는 쿠키의 사용자가 지금 사용자와 다름
+        BE-->>B: 302 /?spotify=failed
+      else state와 사용자가 맞음
+        BE->>SP: code를 토큰으로 교환 (Client ID와 secret)
+        alt 교환에 실패했거나 refresh token이 없음
+          BE-->>B: 302 /?spotify=failed
+        else 교환에 성공
+          SP-->>BE: access token, refresh token, scope
+          BE->>SP: GET /v1/me (방금 받은 access token)
+          alt 403 (이 앱에 등록되지 않은 계정)
+            BE-->>B: 302 /?spotify=not_registered
+          else Spotify에 닿지 못했거나 다른 오류
+            BE-->>B: 302 /?spotify=failed
+          else 200
+            BE->>BE: refresh token을 암호화
+            BE->>DB: spotify_connections에 이 사용자의 연결을 넣거나 바꿈
+            BE-->>B: 302 /?spotify=connected
+          end
+        end
+      end
+      Note over B,BE: 302 응답은 모두 diegesis_spotify_state 쿠키를 지웁니다.
+    ```
+
+- **`POST /api/spotify/token`**: Spotify로 곡을 재생할 때 쓰는 access token을 받습니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Header** (`200 OK`)
+
+    ```http
+    Cache-Control: no-store
+    ```
+
+  - **Response Body** (`200 OK`)
+
+    ```json
+    {
+      "access_token": "BQB6e2Xq...",
+      "expires_at": "2026-12-08T08:28:07Z"
+    }
+    ```
+
+  - **Response Body** (`404 Not Found`): 그 사용자가 Spotify를 연결하지 않았으면 2.3절의 형식으로 `SPOTIFY_NOT_CONNECTED`를 응답합니다. 연결은 저장되어 있지만 Spotify가 그 연결을 더는 받지 않는 경우에도 같은 응답이며, 이때 백엔드는 저장된 연결을 지웁니다. 사용자가 Spotify의 계정 화면에서 이 앱의 접근을 끊었거나, 연결한 지 여섯 달이 지나 Spotify가 그 연결을 만료시킨 경우가 여기에 해당합니다.
+  - **Response Body** (`502 Bad Gateway`): Spotify에 닿지 못했거나 Spotify가 그 밖의 오류를 응답하면 2.3절의 형식으로 `BAD_GATEWAY`를 응답합니다. 저장된 연결은 그대로 둡니다.
+  - **설명**
+    - 백엔드는 호출될 때마다 저장된 refresh token으로 Spotify에서 새 access token을 받아 응답합니다. access token은 백엔드에 저장하지 않습니다. 한 시간 뒤에 만료되는 값이어서 저장해도 그동안의 캐시일 뿐이며, 그 역할은 받은 값을 메모리에 두는 프론트엔드가 합니다.
+    - access token은 한 시간쯤 유효하며, `expires_at`이 그 만료 시각입니다. 프론트엔드는 받은 값을 메모리에만 두고, `expires_at`이 가까워지거나 Spotify가 토큰을 거절했을 때 다시 호출합니다. `localStorage` 같은 곳에 저장하지 않습니다.
+    - access token에는 연결할 때 사용자가 동의한 권한만 들어 있습니다.
+    - 프론트엔드는 이 경로의 응답으로 그 사용자가 Spotify를 연결했는지를 압니다. `200`이면 연결한 사용자이고, `404 SPOTIFY_NOT_CONNECTED`이면 연결하지 않은 사용자입니다. 연결했는지만 조회하는 경로는 따로 없습니다. 다시 연결하려면 `POST /api/spotify/connect`부터 시작합니다.
+    - 백엔드는 그 사용자의 연결을 잠그고 읽으며, 응답할 때까지 잠금을 쥡니다. 그래서 같은 사용자의 요청이 겹치면 뒤의 요청은 앞의 요청이 끝난 뒤에, 그때 저장되어 있는 연결로 access token을 받습니다. Spotify가 refresh token을 새 값으로 바꿔 주더라도 뒤의 요청이 옛 값을 보내 실패하지 않습니다. 프론트엔드가 따로 할 일은 없습니다.
+    - 상태를 바꾸지 않는 것처럼 보이는 이 경로가 `POST`인 것은, 토큰을 내주는 요청이 출처 확인(2.4절)을 거치게 하기 위해서입니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+      participant SP as Spotify
+
+      FE->>BE: POST /api/spotify/token (Cookie: diegesis_session)
+      Note over BE,DB: 출처 확인(2.4절)과 관문(2.2절)을 거칩니다.
+      BE->>DB: 이 사용자의 연결을 잠그고 조회 (SELECT ... FOR UPDATE)
+      alt 연결이 없음
+        BE-->>FE: 404 SPOTIFY_NOT_CONNECTED
+      else 연결이 있음
+        BE->>BE: 저장된 refresh token을 복호화
+        BE->>SP: refresh token으로 access token을 요청 (Client ID와 secret)
+        alt Spotify가 그 refresh token을 받지 않음 (invalid_grant), 또는 복호화할 수 없음
+          BE->>DB: 연결을 지움
+          BE-->>FE: 404 SPOTIFY_NOT_CONNECTED
+        else Spotify에 닿지 못했거나 다른 오류
+          BE-->>FE: 502 BAD_GATEWAY
+        else 성공
+          SP-->>BE: access token, 유효 시간 (새 refresh token이 함께 올 수 있음)
+          opt 새 refresh token이 왔음
+            BE->>DB: 연결의 refresh token을 새 값으로 바꿈
+          end
+          BE-->>FE: 200 (access_token, expires_at)
+        end
+      end
+      Note over BE,DB: 잠금은 응답하면서 트랜잭션이 끝날 때 풀립니다.
+    ```
+
+- **`DELETE /api/spotify/connection`**: Spotify 연결을 끊습니다.
+  - **Request Header**
+
+    ```http
+    Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
+    ```
+
+  - **Request Body**: 없습니다.
+  - **Response Body**: `204 No Content`이며 본문이 없습니다.
+  - **설명**
+    - 백엔드에 저장된 그 사용자의 연결을 지웁니다. 연결이 없는 사용자가 호출해도 `204`입니다.
+    - 연결을 끊으면 백엔드에는 그 사용자의 Spotify 정보가 남지 않습니다([DECISIONS.md](DECISIONS.md)의 D-69). 프론트엔드는 메모리에 둔 access token을 버리고 재생 중인 Spotify의 곡을 멈춥니다.
+    - Spotify 쪽에 남아 있는 이 앱의 접근 권한은 사용자가 Spotify의 계정 화면(앱 관리)에서 끊을 수 있습니다. 백엔드는 그것을 대신 끊지 못합니다.
+
+**프론트엔드가 지정 곡을 재생하는 방법.** 아래의 재생 방법은 백엔드 담당자가 자기 계정(Premium 베이직 요금제)으로 확인한 것입니다(2026-12-08). 곡 전체를 재생할 수 없는 계정의 동작은 Spotify의 문서에 적힌 것이며, 직접 확인하지는 않았습니다.
+
+- **연결한 사용자:** Spotify의 Web Playback SDK(`https://sdk.scdn.co/spotify-player.js`)로 브라우저 안에 재생 기기를 만듭니다.
+  1. `Spotify.Player`를 만들 때 `getOAuthToken` 콜백에서 `POST /api/spotify/token`으로 받은 `access_token`을 넘깁니다. SDK는 토큰이 필요할 때마다 이 콜백을 부릅니다.
+  2. `ready` 이벤트로 받은 `device_id`를 기억합니다.
+  3. 지정 곡을 재생할 때 Spotify의 Web API를 직접 호출합니다. 응답은 `204`입니다.
+
+     ```http
+     PUT https://api.spotify.com/v1/me/player/play?device_id={device_id}
+     Authorization: Bearer {access_token}
+     Content-Type: application/json
+
+     { "uris": ["spotify:track:{spotify_track_id}"], "position_ms": 0 }
+     ```
+
+  4. 곡이 끝났는지는 SDK의 `player_state_changed` 이벤트로 압니다.
+- **연결 직후의 확인:** `/?spotify=connected`로 돌아오면 곧바로 위의 1번과 2번을 해서 재생 기기를 만듭니다. `ready` 이벤트가 오면 연결됐다고 안내하고, `account_error` 이벤트가 오면 Premium 계정이 아니어서 지정 곡을 재생할 수 없다고 안내합니다. 그 연결은 그대로 두며, 끊을지는 사용자가 정합니다.
+- **곡 전체를 재생할 수 없는 계정:** SDK의 `account_error` 이벤트(Premium이 아닌 계정)나 재생 요청의 `403`(연결한 뒤에 앱의 등록에서 빠진 계정)으로 압니다. 이때에는 연결하지 않은 사용자와 같이 다룹니다.
+- **연결하지 않은 사용자:** 지정 곡을 재생하지 않습니다. `POST /api/spotify/token`의 `404 SPOTIFY_NOT_CONNECTED`로 연결하지 않았음을 알고, `designated`인 후보를 건너뛰어 `embedding`인 후보를 재생합니다(4.7절의 재생 규칙 1번). Spotify의 Embed(iframe)와 미리듣기는 쓰지 않습니다([DECISIONS.md](DECISIONS.md)의 D-72).
+- **콘텐츠 보안 정책(CSP):** 프론트엔드의 CSP는 SDK의 스크립트와 그것이 만드는 iframe(`https://sdk.scdn.co`), 그리고 `https://api.spotify.com`으로 가는 요청을 허용해야 합니다.
+- **자동 재생:** 브라우저는 사용자의 조작 없이 시작하는 재생을 막을 수 있습니다. 페이지를 넘기는 조작에 이어서 재생이 시작되는지는 프론트엔드가 브라우저마다 확인합니다(5절).
+
 ## 5. 프론트엔드와 더 합의할 것
 
 - 독자가 페이지를 빠르게 연달아 넘길 때 위치 알림 요청을 얼마나 묶어서 보낼지 정해야 합니다.
-- 위치 알림 응답에서 `selection_reason`이 `designated`인 후보가 담을 정보의 형식과, 프론트엔드가 그 곡을 Spotify로 재생하는 방법을 정해야 합니다. 위치 알림을 만드는 Epic에서 정합니다(4.7절).
+- 지정 곡의 재생(4.13절의 Web Playback SDK)이 사용자의 조작 없이 시작되는지를 브라우저마다 확인해야 합니다. 시작되지 않는 브라우저에서 지정 곡을 어떻게 다룰지도 함께 정합니다.
+- `designated`인 후보에 대한 좋아요와 싫어요를 어떻게 다룰지 정해야 합니다. 반응 기록(4.8절)을 만드는 Epic에서 정합니다.

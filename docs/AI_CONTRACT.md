@@ -1,13 +1,13 @@
 ---
 title: AI_CONTRACT(AI 산출물 묶음 규격)
-description: AI 레포가 분석 결과를 백엔드에 넘길 때 따르는 파일 규격을 예시와 함께 정의하는 문서다. 책 묶음의 규격은 텍스트팀과 합의해 확정했고, 음악 묶음의 규격은 백엔드가 정했으며 남은 항목을 음악팀과 합의한다.
+description: AI 레포가 분석 결과를 백엔드에 넘길 때 따르는 파일 규격을 예시와 함께 정의하는 문서다. 책 묶음의 규격은 텍스트팀과, 음악 묶음의 규격은 음악팀과 합의해 확정했으며, 음악팀이 정해서 알려 줄 값이 남아 있다.
 ---
 
 # AI 산출물 묶음 규격
 
 이 문서는 AI 레포와 백엔드 사이의 유일한 약속인 산출물 묶음의 형식을 정의합니다. 이 방식을 고른 이유는 [ADR-004](ADR.md#adr-004-ai-레포와-백엔드의-연동-방식)에, 묶음이 적재되는 과정은 [ARCHITECTURE.md](ARCHITECTURE.md#5-산출물-묶음을-적재하는-흐름)에, 낯선 용어의 뜻은 [GLOSSARY.md](GLOSSARY.md)에 있습니다.
 
-> **책 묶음의 규격(4절)은 텍스트팀과 합의해 확정했습니다. 음악 묶음의 규격(3절)은 음악 묶음을 적재하는 Epic(E5)의 계약으로 백엔드가 정했습니다.** 음악팀이 아직 정해야 하는 값(음원의 형식, 음악 목록의 규모 등)은 이 문서의 마지막 절에 모아 두었습니다. AI팀 가운데 책 묶음은 텍스트팀이, 음악 묶음은 음악팀이 만듭니다.
+> **책 묶음의 규격(4절)은 텍스트팀과, 음악 묶음의 규격(3절)은 음악팀과 합의해 확정했습니다.** 음악팀이 아직 정해야 하는 값(음원의 형식, 음악 목록의 규모 등)은 이 문서의 마지막 절에 모아 두었습니다. AI팀 가운데 책 묶음은 텍스트팀이, 음악 묶음은 음악팀이 만듭니다.
 
 ## 1. 전체 그림
 
@@ -43,7 +43,7 @@ flowchart LR
 - 규격의 버전 번호(`schema_version_no`)는 책 묶음과 음악 묶음이 따로 셉니다. 한쪽의 규격이 바뀌어도 다른 쪽의 번호는 그대로입니다. 백엔드는 묶음의 종류마다 번호 하나만 받으며, 그 번호는 백엔드의 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#36-묶음-적재)). 다른 번호의 묶음은 적재가 실패합니다.
 - 목록 형태의 데이터는 JSONL 형식으로 씁니다. JSONL은 한 줄에 JSON 객체 하나를 적는 형식입니다.
 - 벡터는 Parquet 형식으로 씁니다. Parquet는 표 형태의 데이터를 열 단위로 압축해 저장하는 파일 형식이며, Python에서는 pandas나 pyarrow로 쉽게 만들 수 있습니다.
-- 모든 글자는 UTF-8로 인코딩합니다. 그리고 백엔드가 저장하는 문자열 값에는 U+0000(NUL)과 짝이 없는 서로게이트를 넣지 않습니다. 짝이 없는 서로게이트는 U+D800부터 U+DFFF까지의 코드 포인트가 홀로 있는 것으로, JSON에 `"\ud800"`처럼 이스케이프로 적으면 들어올 수 있습니다([GLOSSARY.md](GLOSSARY.md#표기와-관련된-용어)). 데이터베이스가 이 글자를 저장하지 못하므로 적재가 실패합니다. 백엔드가 이 글자를 검사하는 값은 책의 제목·저자·언어, 챕터의 제목, 문장의 `text`, 장면의 `id`·`caption`·`tags`, `mentioned_tracks`의 `title`·`artist`, 곡의 `title`·`artist`·`license`·`attribution`, 구간의 `id`·`tags`입니다. 책의 ID(4.1절), 곡의 ID와 음원 파일의 이름(3.2절)은 형식이 이 글자를 받지 않습니다. 저장하지 않는 값(`created_at`, 규격에 없는 필드)은 검사하지 않습니다. PDF나 OCR에서 옮긴 본문에는 NUL이 섞여 들어오기 쉬우니 묶음을 만들 때 걸러 냅니다.
+- 모든 글자는 UTF-8로 인코딩합니다. 그리고 백엔드가 저장하는 문자열 값에는 U+0000(NUL)과 짝이 없는 서로게이트를 넣지 않습니다. 짝이 없는 서로게이트는 U+D800부터 U+DFFF까지의 코드 포인트가 홀로 있는 것으로, JSON에 `"\ud800"`처럼 이스케이프로 적으면 들어올 수 있습니다([GLOSSARY.md](GLOSSARY.md#표기와-관련된-용어)). 데이터베이스가 이 글자를 저장하지 못하므로 적재가 실패합니다. 백엔드가 이 글자를 검사하는 값은 책의 제목·저자·언어, 챕터의 제목, 문장의 `text`, 장면의 `id`·`caption`·`tags`, `mentioned_tracks`의 `title`·`artist`, 곡의 `title`·`artist`·`license`·`attribution`, 구간의 `id`·`tags`입니다. 책의 ID(4.1절), 곡의 ID와 음원 파일의 이름(3.2절), 언급된 곡의 Spotify 트랙 ID(4.3절)는 형식이 이 글자를 받지 않습니다. 저장하지 않는 값(`created_at`, 규격에 없는 필드)은 검사하지 않습니다. PDF나 OCR에서 옮긴 본문에는 NUL이 섞여 들어오기 쉬우니 묶음을 만들 때 걸러 냅니다.
 - 위의 세 규칙(파일 이름, 압축 방식, 저장할 수 없는 글자)을 정한 이유는 [ADR-050](ADR.md#adr-050-묶음-적재의-거부-조건-보강과-임베딩-모델-차원의-상한)에 있습니다.
 - 필드 이름을 짓는 규칙은 [API.md 2.1절](API.md#21-요청과-응답의-형식)과 같습니다.
 - ID는 AI 레포가 부여합니다. 책과 곡의 ID는 같은 대상에는 다시 만들어도 같은 ID가 붙어야 합니다. 예를 들어 같은 곡을 다시 처리하더라도 곡 ID는 바뀌지 않아야 합니다. 장면과 구간의 ID는 묶음 안에서만 구분되면 되므로, 다시 처리할 때 바뀌어도 됩니다(3.3절, 4.3절).
@@ -302,29 +302,103 @@ pd.DataFrame(rows).to_parquet("segment_embeddings.muq-mulan.parquet", index=Fals
 | `end_sentence_idx` | 필수 | 장면이 끝나는 문장의 문장 인덱스입니다. 이 문장도 장면에 포함됩니다. |
 | `caption` | 필수 | 이 장면에 어울리는 음악을 묘사한 캡션입니다. 영어로 씁니다. 벡터는 이 글로 만듭니다. |
 | `valence`, `arousal`, `tags`, `gems` | 선택 | 이 장면의 평가 라벨입니다. 규칙은 2절의 "라벨에 대한 규칙"에 있습니다. `tags`의 낱말은 영어로 씁니다. |
-| `mentioned_tracks` | 필수 | 이 장면의 본문에 직접 언급된 곡의 목록입니다. 본문에 나온 순서대로 적고, 언급된 곡이 없으면 빈 목록 `[]`입니다. |
+| `mentioned_tracks` | 필수 | 이 장면의 본문에 직접 언급된 곡의 목록입니다. 그 장면에서 먼저 재생되어야 하는 곡부터 적고(아래의 규칙), 언급된 곡이 없으면 빈 목록 `[]`입니다. |
 
 | `mentioned_tracks` 항목의 필드 | 필수 | 설명 |
 | --- | --- | --- |
 | `title` | 필수 | 곡의 제목입니다. 번역본의 표기가 아니라 곡의 원제로 적습니다. |
 | `artist` | 선택 | 아티스트의 공식 이름입니다. 클래식 곡은 연주자가 아니라 작곡가를 적습니다. 본문과 문맥으로 알 수 없으면 `null`입니다. |
+| `spotify_track_id` | 선택 | 그 곡의 Spotify 트랙 ID입니다. 영문 대소문자와 숫자로 된 22자이며, 곡의 주소 전체가 아니라 ID만 적습니다. Spotify에서 그 곡을 찾지 못했으면 적지 않거나 `null`로 적습니다. 얻는 방법은 아래의 "Spotify 트랙 ID를 얻는 방법"에 있습니다. |
 
 장면들은 서로 겹치지 않아야 합니다. 그러나 모든 문장이 반드시 어떤 장면에 속해야 하는 것은 아닙니다.
 
-직접 언급된 곡을 적는 규칙은 다음과 같습니다. 이렇게 정한 이유는 [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)에 있습니다.
+직접 언급된 곡을 적는 규칙은 다음과 같습니다. 이렇게 정한 이유는 [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)와 [ADR-068](ADR.md#adr-068-책-묶음의-언급된-곡에-spotify-트랙-id를-받는다)에 있습니다.
 
-- 텍스트팀은 본문에서 읽은 사실만 적습니다. 그 곡이 우리 음악 목록에 있는지, 어디에서 재생할 수 있는지는 텍스트팀이 알아보지 않으며, 곡의 ID도 적지 않습니다. 언급된 곡을 실제 음원에 잇는 일은 백엔드가 합니다.
 - 제목으로 곡을 특정할 수 있는 언급만 목록에 넣습니다. "비틀즈를 틀어 놓았다"처럼 아티스트만 나온 언급은 목록에 넣지 않고, 캡션에 그 분위기를 반영합니다.
 - 제목과 아티스트는 원제와 공식 이름으로 적습니다. 예를 들어 본문에 "비틀즈의 〈노르웨이의 숲〉"이라고 적혀 있으면 `"title": "Norwegian Wood (This Bird Has Flown)"`, `"artist": "The Beatles"`로 적습니다. 클래식 곡도 제목은 필수이며, 예를 들면 `"title": "Piano Sonata No. 14 \"Moonlight\""`, `"artist": "Ludwig van Beethoven"`입니다. 백엔드는 표기를 검사하지 않고 문자열 그대로 저장합니다.
+- 한 장면에 곡이 여럿 언급되면 아래의 순서로 적습니다([DECISIONS.md](DECISIONS.md)의 D-70).
+  - 주인공이 직접 듣고 있는 노래를 가장 먼저 적습니다.
+  - 언급되기만 한 노래는 그 뒤의 순위로 적습니다.
+  - 가장 먼저 적힌 노래가 그 장면에서 가장 우선해서 재생됩니다. 백엔드는 적힌 순서 그대로 저장하고, 독자에게도 그 순서대로 내줍니다.
+- Spotify에서 그 곡을 찾을 수 있으면 `spotify_track_id`를 적습니다. 본문이 가리키는 곡이 맞는지를 사람이 Spotify에서 직접 확인하고 고릅니다([DECISIONS.md](DECISIONS.md)의 D-68). 같은 제목의 곡에는 리마스터, 라이브, 다른 가수의 커버가 함께 있기 때문입니다.
+- `spotify_track_id`가 적힌 곡은 독자에게 Spotify로 바로 그 곡이 재생됩니다. 적히지 않은 곡은 재생되지 않으며, 그 장면에서는 장면의 벡터로 고른 분위기가 비슷한 곡이 재생됩니다.
+- 백엔드는 `spotify_track_id`의 형식만 검사합니다. 그 ID의 곡이 Spotify에 실제로 있는지, 제목과 맞는지는 확인하지 않으므로, 잘못 적은 ID는 적재된 뒤에 재생되지 않는 것으로만 드러납니다.
+- 우리 음악 목록의 곡 ID(3.2절)는 적지 않습니다. 언급된 곡이 우리 음악 목록에 있는지는 텍스트팀이 알아보지 않습니다.
 - 곡이 직접 언급된 장면에도 캡션과 벡터는 반드시 있어야 합니다. 언급된 곡을 재생할 수 없을 때에는 그 벡터로 분위기가 비슷한 곡을 고르기 때문입니다.
 
-아래 예시의 첫 줄은 평가 라벨을 모두 담은 일반 장면이고, 둘째 줄은 곡이 직접 언급되고 평가 라벨 가운데 `tags`만 담은 장면이며, 셋째 줄은 평가 라벨이 없는 장면입니다.
+아래 예시의 첫 줄은 평가 라벨을 모두 담은 일반 장면이고, 둘째 줄은 곡이 직접 언급되고 평가 라벨 가운데 `tags`만 담은 장면이며, 셋째 줄은 평가 라벨이 없는 장면입니다. 둘째 줄의 첫 곡은 주인공이 듣고 있는 노래이고 Spotify 트랙 ID가 있으며, 둘째 곡은 언급되기만 한 노래이고 Spotify 트랙 ID가 없습니다. 예시의 `spotify_track_id`는 형태를 보여 주기 위한 값이며 실제 곡의 ID가 아닙니다.
 
 ```json
 {"id": "scene_0007", "start_sentence_idx": 412, "end_sentence_idx": 455, "caption": "slow, melancholic solo piano, sparse and quiet, sense of loss", "valence": -0.6, "arousal": -0.35, "tags": ["sad", "melancholic"], "gems": ["sadness"], "mentioned_tracks": []}
-{"id": "scene_0001", "start_sentence_idx": 2, "end_sentence_idx": 18, "caption": "gentle 1960s acoustic folk rock, sitar, wistful and nostalgic", "tags": ["melancholic", "soft"], "mentioned_tracks": [{"title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles"}, {"title": "Michelle", "artist": null}]}
+{"id": "scene_0001", "start_sentence_idx": 2, "end_sentence_idx": 18, "caption": "gentle 1960s acoustic folk rock, sitar, wistful and nostalgic", "tags": ["melancholic", "soft"], "mentioned_tracks": [{"title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles", "spotify_track_id": "0aB1cD2eF3gH4iJ5kL6mN7"}, {"title": "Michelle", "artist": null}]}
 {"id": "scene_0012", "start_sentence_idx": 470, "end_sentence_idx": 498, "caption": "tense, dark ambient strings, slow build, uneasy", "mentioned_tracks": []}
 ```
+
+#### Spotify 트랙 ID를 얻는 방법
+
+Spotify 트랙 ID는 Spotify가 곡(녹음) 하나마다 붙인 22자의 값이며, 그 곡의 주소에 들어 있습니다.
+
+```
+https://open.spotify.com/track/0aB1cD2eF3gH4iJ5kL6mN7?si=1a2b3c4d5e6f7a8b
+                               └──── 이 22자가 ID ────┘
+```
+
+**화면에서 얻는 방법.** 텍스트팀의 기본 방법이며, Spotify의 무료 계정으로도 할 수 있습니다.
+
+1. Spotify 앱이나 웹 플레이어(`https://open.spotify.com`)에서 곡의 제목과 아티스트로 검색합니다.
+2. 결과 가운데 본문이 가리키는 곡을 고릅니다. 라이브나 다른 가수의 커버가 아닌지 아티스트와 음반 이름으로 확인합니다.
+3. 그 곡의 `⋯` 메뉴에서 "공유"를 누르고 "곡 링크 복사"를 고릅니다.
+4. 복사한 주소에서 `/track/` 바로 뒤부터 `?` 앞까지의 22자를 `spotify_track_id`에 적습니다. `?si=`로 시작하는 뒷부분과 주소의 앞부분은 적지 않습니다.
+
+**코드로 얻는 방법.** 곡이 많을 때 후보를 한꺼번에 뽑는 방법입니다. Spotify의 검색 API를 부르며, Spotify 개발자 앱의 Client ID와 secret이 필요합니다. 이 값은 백엔드 담당자가 가지고 있으므로 필요하면 요청하고, 묶음이나 코드 저장소에는 적지 않습니다. 아래 코드는 Python의 표준 라이브러리만 씁니다.
+
+```python
+import base64
+import json
+import urllib.parse
+import urllib.request
+
+
+def get_app_token(client_id: str, client_secret: str) -> str:
+    """Client ID와 secret으로 검색에 쓸 토큰을 받는다. 토큰은 한 시간 동안 쓸 수 있다."""
+    basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    request = urllib.request.Request(
+        "https://accounts.spotify.com/api/token",
+        data=b"grant_type=client_credentials",
+        headers={
+            "Authorization": f"Basic {basic}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+    )
+    with urllib.request.urlopen(request) as response:
+        return json.load(response)["access_token"]
+
+
+def search_tracks(token: str, title: str, artist: str | None = None) -> list[dict[str, str]]:
+    """제목과 아티스트로 곡을 찾아, 사람이 고를 수 있도록 후보를 돌려준다."""
+    query = f'track:"{title}"'
+    if artist:
+        query += f' artist:"{artist}"'
+    params = urllib.parse.urlencode({"q": query, "type": "track", "limit": 10})
+    request = urllib.request.Request(
+        f"https://api.spotify.com/v1/search?{params}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    with urllib.request.urlopen(request) as response:
+        items = json.load(response)["tracks"]["items"]
+    return [
+        {
+            "spotify_track_id": item["id"],
+            "title": item["name"],
+            "artist": ", ".join(a["name"] for a in item["artists"]),
+            "album": item["album"]["name"],
+            "url": item["external_urls"]["spotify"],
+        }
+        for item in items
+    ]
+```
+
+이 코드는 후보를 뽑아 줄 뿐이며, 첫 결과를 그대로 적지 않습니다. 결과의 `album`과 `url`로 본문이 가리키는 곡이 맞는지를 사람이 확인한 뒤에 `spotify_track_id`를 적습니다.
 
 ### 4.4 `scene_embeddings.<모델 이름>.parquet`
 
@@ -366,6 +440,7 @@ pd.DataFrame(rows).to_parquet("segment_embeddings.muq-mulan.parquet", index=Fals
 - 모든 구간과 모든 장면에 대해 벡터가 모델마다 하나씩 있는지 검사합니다.
 - 구간과 장면에 평가 라벨의 값이 있으면, 그 값이 2절의 "라벨에 대한 규칙"을 지키는지 검사합니다.
 - 모든 장면에 `mentioned_tracks`가 목록으로 있고, 그 항목마다 비어 있지 않은 `title`이 있는지 검사합니다.
+- `mentioned_tracks`의 항목에 `spotify_track_id`가 있으면, 그 값이 영문 대소문자와 숫자로 된 22자인지 검사합니다. 곡의 주소나 `spotify:track:`으로 시작하는 값을 통째로 적으면 적재가 실패합니다. 적지 않았거나 `null`이면 검사하지 않습니다(4.3절).
 - 이미 적재된 곡이 다시 들어오면, 그 곡의 `audio_file`이 기존 값과 같은지 검사합니다(3.5절).
 - 두 곡이 같은 `audio_file`을 가리키지 않는지 검사합니다. 한 묶음 안의 두 곡도, 묶음의 곡과 이미 적재된 다른 곡도 같은 음원 파일을 가리킬 수 없습니다(3.2절).
 - 곡의 `audio_file`이 오브젝트 저장소에 실제로 있는지 검사합니다(3.5절). 이 항목은 위의 항목에서 오류가 하나도 없을 때에만 검사합니다. 그래서 다른 오류와 함께 나오지 않으며, 다른 오류를 고쳐 다시 올렸을 때 나올 수 있습니다.
@@ -386,7 +461,7 @@ zip 파일로 읽을 수 없는 파일을 올렸을 때에도 같은 오류 목�
 
 ## 7. AI팀과 합의할 것
 
-책 묶음의 규격은 텍스트팀과 합의해 확정했으므로, 남은 항목은 음악 묶음과 평가 라벨에 관한 것입니다. 음악 묶음에 관한 항목은 2026년 12월 14일까지 합의해서 닫고, 같은 날까지 실제 책 묶음과 음악 묶음을 받습니다([DECISIONS.md](DECISIONS.md)의 D-52).
+책 묶음의 규격(4절)과 음악 묶음의 규격(3절)은 합의를 마쳤습니다. 남은 항목은 음악팀이 정해서 알려 줄 값과 평가 라벨에 관한 것입니다. 실제 책 묶음과 음악 묶음은 2026년 12월 14일까지 받습니다([DECISIONS.md](DECISIONS.md)의 D-52).
 
 ### 두 팀 모두와 합의할 것
 
@@ -394,8 +469,6 @@ zip 파일로 읽을 수 없는 파일을 올렸을 때에도 같은 오류 목�
 
 ### 음악팀과 합의할 것
 
-- 음악 묶음의 규격(3절)을 그대로 받아들일 수 있는지, 바꾸고 싶은 부분이 있는지 확인해야 합니다.
-- 곡의 제목, 아티스트, 라이선스, 저작자 표기를 곡마다 채울 수 있는지 확인해야 합니다. 네 값이 모두 필수이므로(3.2절), 쓰는 데이터셋의 메타데이터에서 곡마다 이 값을 얻을 수 있어야 합니다.
 - 음원 파일의 형식과 음질을 정해야 합니다. 브라우저에서 바로 재생할 수 있어야 하고, 곡의 중간부터 재생하므로 재생 위치를 정확히 찾을 수 있는 형식이어야 합니다. 백엔드는 비트레이트가 고정된 MP3를 제안합니다. 음원 전체의 용량은 10GB 안으로 준비하므로([INFRA.md 3.3절](INFRA.md#33-음원-저장소cloudflare-r2)), 음질이 곡의 수를 정합니다.
 - 음악 목록의 규모(곡의 수와 구간의 수)를 알려 주어야 합니다. 수천 곡까지는 현재 구성으로 충분하지만, 5만 곡 이상이라면 [ADR-002](ADR.md#adr-002-데이터베이스와-벡터-검색)를 다시 검토해야 합니다.
 - 묶음 하나에 담을 구간의 수를 정해야 합니다. 백엔드는 묶음을 메모리에서 읽으므로, zip 파일의 크기 상한 안에 들더라도 구간이 너무 많으면 적재가 실패할 수 있습니다. 실제 묶음을 올려 보고 권장하는 수를 이 문서에 적습니다.

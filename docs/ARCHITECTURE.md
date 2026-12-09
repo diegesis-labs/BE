@@ -46,21 +46,26 @@ flowchart LR
     T --> B
   end
   G["Google 로그인"]
+  SP["Spotify<br/>지정 곡의 재생"]
   FE -- "/api 요청, 쿠키" --> API
   API -- "서명된 주소 발급" --> FE
   FE -- "서명된 주소로 음원 요청" --> OS
   API -- "로그인 확인" --> G
+  API -- "연결한 사용자의 토큰 발급" --> SP
+  FE -- "지정 곡 재생" --> SP
   ADM -- "AI팀이 산출물 묶음을 BE에 업로드" --- B
   OS -- "음원 파일은 AI팀이 직접 업로드" --- M
 ```
 
-그림은 왼쪽부터 프론트엔드, 가운데에 백엔드와 오브젝트 저장소, 오른쪽에 AI 레포와 Google 로그인의 순서로 놓았습니다. 화살표의 머리는 요청이나 파일이 **향하는 쪽**을 가리킵니다. 다만 AI 레포와 이어진 두 선은 이 배치를 유지하기 위해 화살표 머리 없이 그렸으며, 파일이 움직이는 방향은 선에 붙은 설명에 적었습니다.
+그림은 왼쪽부터 프론트엔드, 가운데에 백엔드와 오브젝트 저장소, 오른쪽에 AI 레포와 Google 로그인, Spotify의 순서로 놓았습니다. 화살표의 머리는 요청이나 파일이 **향하는 쪽**을 가리킵니다. 다만 AI 레포와 이어진 두 선은 이 배치를 유지하기 위해 화살표 머리 없이 그렸으며, 파일이 움직이는 방향은 선에 붙은 설명에 적었습니다.
 
 이 그림에서 가장 중요한 점은 **백엔드가 AI 모델을 실행하지 않는다**는 것입니다. 장면을 나누고, 캡션을 쓰고, 임베딩을 만드는 일은 모두 AI 레포가 GPU가 있는 환경에서 미리 해 둡니다. 그리고 그 결과를 **산출물 묶음**이라는 파일로 내놓으면, 팀원이 관리자 API로 올리고 백엔드는 내용을 검사한 뒤 데이터베이스에 넣습니다. 따라서 AI 레포와 백엔드 사이의 약속은 **산출물 묶음의 파일 규격** 하나뿐이며, 그 규격은 [AI_CONTRACT.md](AI_CONTRACT.md)에 정의되어 있습니다.
 
 한편 사용자가 책을 읽는 동안에는 **백엔드**가 데이터베이스 안에서 **벡터 검색만 수행**합니다. 장면의 벡터와 음악 구간의 벡터가 같은 임베딩 모델로 만들어져 있어서, 둘을 바로 비교할 수 있기 때문입니다. 그래서 일반 데이터와 벡터를 PostgreSQL 한곳에 함께 저장하며, 벡터를 다루는 기능은 **pgvector**라는 PostgreSQL 확장 기능이 제공합니다.
 
 음원 파일은 용량이 크므로 데이터베이스가 아니라 **오브젝트 저장소**에 둡니다. 이때 오브젝트 저장소는 비공개로 두며, **음원 파일은 백엔드가 발급한 서명된 주소로만 받을 수 있습니다.** 서명된 주소(presigned URL)는 정해진 시간 동안만 유효한 임시 주소입니다. 백엔드는 로그인한 사용자에게 후보 곡을 줄 때마다 후보마다 서명된 주소를 새로 발급해서 응답에 담고, **브라우저는 그 주소로 저장소에서 음원을 직접 받아 재생**합니다. 따라서 음원 파일 자체는 백엔드를 거치지 않지만, 로그인하지 않은 사람이나 주소가 만료된 사람은 음원을 받을 수 없습니다. 이 규칙은 음원의 라이선스와 관계없이 항상 적용합니다.
+
+본문에 직접 언급된 곡, 곧 지정 곡은 우리 저장소에 두지 않고 **Spotify로 재생**합니다. 재생은 브라우저가 Spotify에서 직접 하며, 음원은 백엔드를 거치지 않습니다. 백엔드는 지정 곡의 Spotify 트랙 ID를 후보에 담아 내주고, 자기 Spotify 계정을 연결한 사용자에게 재생에 쓸 토큰을 발급합니다. 연결하지 않은 사용자에게는 지정 곡을 재생하지 않으며, 그 장면에서는 장면의 벡터로 고른 곡이 나옵니다([DECISIONS.md](DECISIONS.md)의 D-57, D-67, D-72).
 
 ## 3. 책을 읽는 동안의 흐름
 
@@ -76,20 +81,26 @@ sequenceDiagram
   FE->>BE: GET /books/{id}/chapters/{no}
   BE-->>FE: 본문 (해당 챕터의 문단별 문장, 문장 인덱스)
   U->>FE: 페이지를 넘긴다
-  FE->>BE: POST /books/{id}/position (해당 페이지에서 보이는 문장 범위, 재생 중인 후보의 선곡 ID)
+  FE->>BE: PUT /books/{id}/last-position (지금 페이지의 챕터 번호와 첫 문장 인덱스)
+  BE->>DB: 읽은 위치 저장
+  FE->>BE: POST /books/{id}/position (곡을 받을 페이지에서 보이는 문장 범위, 재생 중인 후보의 선곡 ID)
   BE->>DB: 범위와 겹치는 장면 조회
   BE->>BE: 우선순위에 따라 장면 하나 선택
-  alt 재생 중인 곡이 방금 고른 장면의 후보
+  alt 겹치는 장면이 없거나, 재생 중인 곡이 방금 고른 장면의 후보
     BE-->>FE: keep (지금 곡 유지)
   else 새 장면이거나 재생 중인 곡이 없음
     BE->>DB: 장면 벡터와 가까운 음악 구간 검색 (싫어요한 구간은 검색에서 제외)
     DB-->>BE: 가장 가까운 구간 k개
+    BE->>BE: 지정 곡 후보를 맨 앞에 두고, 구간마다 서명된 주소 발급
     BE->>DB: 후보마다 선곡 기록 저장
-    BE->>BE: 후보마다 서명된 주소 발급
-    BE-->>FE: play (후보 목록: 곡 정보, 서명된 음원 주소, 구간의 시작과 끝. 지정 곡이 있으면 맨 앞에)
-    FE->>FE: 지정 곡이 있으면 그것을, 없으면 무작위로 후보 하나 선택
-    FE->>OS: 서명된 주소로 음원 요청
-    OS-->>FE: 음원
+    BE-->>FE: play (후보 목록: 곡 정보, 서명된 음원 주소, 구간의 시작과 끝. 지정 곡은 Spotify 트랙 ID)
+    alt 지정 곡 후보가 있음
+      FE->>FE: 맨 앞의 지정 곡을 Spotify로 재생
+    else 없음
+      FE->>FE: 무작위로 후보 하나 선택
+      FE->>OS: 서명된 주소로 음원 요청
+      OS-->>FE: 음원
+    end
   end
   U->>FE: 싫어요 또는 좋아요
   FE->>BE: POST /recommendations/{id}/events
@@ -100,23 +111,25 @@ sequenceDiagram
 위 그림의 각 단계를 순서대로 설명하면 다음과 같습니다. 요청과 응답의 정확한 형식과 프론트엔드의 재생 규칙은 [API.md](API.md#47-위치-알림)에 있습니다.
 
 1. **본문을 받습니다.** 독자가 책을 열면 프론트엔드는 챕터의 본문을 문단과 문장으로 나뉜 형태로 받습니다. 그리고 문장마다 책 전체에서 통하는 문장 인덱스가 붙어 있습니다.
-2. **보이는 범위를 알립니다.** 페이지를 나누는 일은 화면 크기와 글꼴을 아는 프론트엔드가 맡습니다. 그래서 페이지가 바뀔 때마다 프론트엔드는 지금 화면에 보이는 첫 문장과 마지막 문장의 문장 인덱스를 백엔드에 보냅니다. 이때 지금 재생 중인 곡이 있다면, 그 후보를 받을 때 함께 받았던 **선곡 ID**도 같이 보냅니다.
+2. **보이는 범위를 알립니다.** 페이지를 나누는 일은 화면 크기와 글꼴을 아는 프론트엔드가 맡습니다. 그래서 페이지가 바뀔 때마다 프론트엔드는 두 가지를 백엔드에 보냅니다. 하나는 지금 화면의 챕터 번호와 첫 문장 인덱스이며, 백엔드는 이 값을 그 사용자가 이 책에서 **읽은 위치**로 저장해서 책을 다시 열 때 이어서 읽을 수 있게 합니다. 다른 하나는 위치 알림으로, 곡을 받을 화면에 보이는 첫 문장과 마지막 문장의 문장 인덱스를 보냅니다. 이때 지금 재생 중인 곡이 있다면, 그 후보를 받을 때 함께 받았던 **선곡 ID**도 같이 보냅니다. 프론트엔드는 쪽을 넘기자마자 곡을 틀 수 있도록 다음 화면의 범위로 위치 알림을 미리 보낼 수 있습니다. 두 요청은 경로가 다르고 서로 영향을 주지 않으므로, 위치 알림을 미리 보내거나 선곡이 실패해도 읽은 위치는 틀어지지 않습니다([ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)).
 3. **장면을 하나 고릅니다.** 백엔드는 그 범위와 겹치는 장면들을 찾습니다. 만약 한 페이지에 장면이 여러 개 걸쳐 있다면 아래의 우선순위로 하나를 고릅니다.
-   1. 직접 언급 장면, 곧 본문에 언급된 곡이 하나라도 있는 장면을 가장 먼저 고릅니다.
-   2. 그런 장면이 없다면 페이지에서 가장 많은 문장을 차지하는 장면을 고릅니다.
+   1. 직접 언급 장면, 곧 본문에 언급된 곡이 하나라도 있는 장면을 가장 먼저 고릅니다. 언급된 곡에 Spotify 트랙 ID가 적혀 있는지는 보지 않습니다.
+   2. 직접 언급 장면이 여럿이면 그 가운데에서, 하나도 없으면 겹치는 장면 전체에서, 페이지에서 가장 많은 문장을 차지하는 장면을 고릅니다.
    3. 분량이 같다면 먼저 나오는 장면을 고릅니다.
-4. **곡을 바꿀지 판단합니다.** 백엔드는 프론트엔드가 보낸 선곡 ID로 선곡 기록을 찾아서, 지금 재생 중인 곡이 **어느 장면의 후보였는지**를 확인합니다. '선곡'이란 아래 ERD에서 `recommendations` 테이블의 한 행, 곧 후보 하나를 의미합니다. 그 장면이 방금 고른 장면과 같다면 장면이 바뀌지 않은 것이므로, 백엔드는 후보를 새로 고르지 않고 지금 곡을 유지하라는 뜻으로 `keep`을 응답합니다. 이 비교가 없으면 장면 하나가 여러 페이지에 걸쳐 있을 때 페이지를 넘길 때마다 곡이 바뀌게 됩니다. 반면에 선곡 ID가 없다면, 곧 재생 중인 곡이 없다면 장면이 같더라도 새 후보를 고릅니다. 그리고 판단에 필요한 정보가 요청과 선곡 기록에 모두 들어 있으므로, 백엔드는 "직전에 어떤 장면의 곡을 틀었는지"를 따로 기억해 두지 않습니다.
-5. **후보를 고릅니다.** 새 장면이라면 사용자가 설정한 임베딩 모델로 후보 구간 k개를 고릅니다. 자세한 방법은 바로 아래 4절에서 설명합니다.
-6. **기록하고 응답합니다.** 백엔드는 후보마다 선곡 기록을 저장한 다음, 후보의 목록을 응답합니다. 후보마다 곡의 제목과 아티스트, 서명된 음원 주소와 그 만료 시각, 장면과 맞아떨어진 구간의 시작과 끝, 라이선스 표기가 들어 있습니다.
-7. **프론트엔드가 재생합니다.** 프론트엔드는 지정 곡인 후보가 있으면 그것을, 없으면 후보 가운데 하나를 무작위로 골라 재생합니다. 재생은 곡의 맨 앞이 아니라 **그 구간이 시작하는 위치부터** 시작해서 구간이 끝나는 위치에서 멈춥니다. 음악을 구간으로 나누어 임베딩하므로, 장면과 맞는다고 판단한 대상이 곡 전체가 아니라 그 구간이기 때문입니다.
+
+   장면은 모든 문장을 덮지 않으므로, 페이지와 겹치는 장면이 하나도 없을 수 있습니다. 그때에는 곡을 바꿀 근거가 없으므로 지금 곡을 유지하라는 뜻으로 `keep`을 응답하고, 선곡 기록을 남기지 않습니다.
+4. **곡을 바꿀지 판단합니다.** 백엔드는 프론트엔드가 보낸 선곡 ID로 선곡 기록을 찾아서, 지금 재생 중인 곡이 **어느 장면의 후보였는지**를 확인합니다. '선곡'이란 아래 ERD에서 `recommendations` 테이블의 한 행, 곧 후보 하나를 의미합니다. 그 장면이 방금 고른 장면과 같다면 장면이 바뀌지 않은 것이므로, 백엔드는 후보를 새로 고르지 않고 지금 곡을 유지하라는 뜻으로 `keep`을 응답합니다. 이 비교가 없으면 장면 하나가 여러 페이지에 걸쳐 있을 때 페이지를 넘길 때마다 곡이 바뀌게 됩니다. 반면에 선곡 ID가 없다면, 곧 재생 중인 곡이 없다면 장면이 같더라도 새 후보를 고릅니다. 백엔드에 없는 선곡 ID나 다른 사용자의 선곡 ID도 없는 것으로 봅니다. 그리고 판단에 필요한 정보가 요청과 선곡 기록에 모두 들어 있으므로, 백엔드는 "직전에 어떤 장면의 곡을 틀었는지"를 따로 기억해 두지 않습니다.
+5. **후보를 고릅니다.** 새 장면이라면 사용자가 설정한 임베딩 모델로 후보 구간 k개를 고르고, 그 장면에 지정 곡이 있으면 맨 앞에 둡니다. 자세한 방법은 바로 아래 4절에서 설명합니다.
+6. **기록하고 응답합니다.** 백엔드는 구간마다 서명된 음원 주소를 발급하고, 후보마다 선곡 기록을 저장한 다음, 후보의 목록을 응답합니다. 우리 음악 목록의 구간인 후보에는 곡의 제목과 아티스트, 서명된 음원 주소와 그 만료 시각, 장면과 맞아떨어진 구간의 시작과 끝, 라이선스 표기가 들어 있습니다. 지정 곡인 후보에는 곡의 제목과 아티스트, Spotify 트랙 ID가 들어 있습니다. 서명을 기록보다 먼저 하는 것은 응답하지 못한 후보가 기록에 남지 않게 하기 위해서입니다. 이 단계들의 세부를 이렇게 정한 이유는 [ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)에 있습니다.
+7. **프론트엔드가 재생합니다.** 프론트엔드는 지정 곡인 후보가 있으면 맨 앞의 것을, 없으면 후보 가운데 하나를 무작위로 골라 재생합니다. 우리 음악 목록의 구간은 곡의 맨 앞이 아니라 **그 구간이 시작하는 위치부터** 시작해서 구간이 끝나는 위치에서 멈춥니다. 음악을 구간으로 나누어 임베딩하므로, 장면과 맞는다고 판단한 대상이 곡 전체가 아니라 그 구간이기 때문입니다. 지정 곡은 Spotify로 곡의 처음부터 한 번 재생하고, 그 곡을 재생할 수 없을 때에만 다음 후보로 넘어갑니다([DECISIONS.md](DECISIONS.md)의 D-70). 지정 곡이 끝난 뒤에도 같은 장면이 이어지는 동안에는 그 곡을 다시 틀지 않고 다른 곡도 틀지 않습니다(D-73).
 8. **반응을 기록합니다.** 프론트엔드는 구간의 재생이 시작됐을 때, 구간이 끝까지 재생됐을 때, 좋아요나 싫어요를 눌렀을 때 각각 이벤트를 보냅니다. 여러 후보 가운데 실제로 재생된 것은 재생 시작 이벤트로 알 수 있습니다. 특히 싫어요 이벤트를 받으면 백엔드는 그 구간을 해당 사용자에게 다시 내주지 않도록 제외 목록에 넣습니다. 한편 프론트엔드는 음악을 멈추지 않고 남은 후보 가운데 하나를 무작위로 틀며, 후보를 모두 싫어요로 넘기면 다음 위치 알림 때까지 곡을 틀지 않습니다. 일시정지는 반응으로 보지 않으므로 기록하지 않습니다.
 
 ## 4. 후보를 고르는 방법
 
 ```mermaid
 flowchart TD
-  S["새 후보가 필요함"] --> D{"장면에 직접 언급된 곡이 있는가"}
-  D -- "예" --> DES["지정 곡을 맨 앞의 후보로 둠<br/>(Spotify로 재생, 방법은 위치 알림 Epic에서 정함)"]
+  S["새 후보가 필요함"] --> D{"장면에 Spotify 트랙 ID가 적힌<br/>언급된 곡이 있는가"}
+  D -- "예" --> DES["그 곡마다 지정 곡 후보를 만들어<br/>묶음에 적힌 순서대로 맨 앞에 둠"]
   D -- "아니오" --> Q
   DES --> Q["벡터 검색<br/>싫어요한 구간을 빼고, 가장 가까운 구간을 채움"]
   Q --> LOG["후보마다 선곡 기록 저장<br/>(모델, 뽑힌 이유, 목록 안의 순서, 유사도)"]
@@ -126,7 +139,7 @@ flowchart TD
 
 후보를 고르는 방식은 하나이며, 사용자가 설정 화면에서 바꿀 수 있는 것은 임베딩 모델뿐입니다. 평가에서 임베딩 모델끼리 비교하기 위해서입니다([DECISIONS.md](DECISIONS.md)의 D-49).
 
-먼저 사용자가 고른 임베딩 모델로 만든 장면의 벡터와 가장 가까운 음악 구간을 데이터베이스에서 찾습니다. 이때 그 사용자가 싫어요를 누른 적이 있는 구간은 **검색하는 쿼리 안에서 처음부터 빼기** 때문에, 돌려받는 후보에는 싫어요한 구간이 들어 있지 않습니다. 그리고 후보의 단위는 곡이 아니라 구간입니다. 그래서 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있으며, 이를 따로 걸러 내지 않습니다. 장면의 분위기와 맞는 구간이라면 어느 곡에서 나왔든 재생하는 것이 맞기 때문입니다.
+먼저 사용자가 고른 임베딩 모델로 만든 장면의 벡터와 가장 가까운 음악 구간을 데이터베이스에서 찾습니다. 사용자의 선곡 설정을 만들기 전에는 모든 사용자에게 설정값 `DEFAULT_EMBEDDING_MODEL`의 모델을 씁니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). 이때 그 사용자가 싫어요를 누른 적이 있는 구간은 **검색하는 쿼리 안에서 처음부터 빼기** 때문에, 돌려받는 후보에는 싫어요한 구간이 들어 있지 않습니다. 그리고 후보의 단위는 곡이 아니라 구간입니다. 그래서 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있으며, 이를 따로 걸러 내지 않습니다. 장면의 분위기와 맞는 구간이라면 어느 곡에서 나왔든 재생하는 것이 맞기 때문입니다.
 
 백엔드는 후보를 장면과 가까운 순서로 모두 응답하고, 그 가운데 무엇을 틀지는 프론트엔드가 무작위로 정합니다. 그래서 같은 장면을 다시 읽을 때마다 다른 곡이 나올 수 있고, 사용자가 싫어요를 누르면 서버에 다시 묻지 않고 곧바로 다른 후보를 틀 수 있습니다. 이렇게 정한 이유는 [ADR-020](ADR.md#adr-020-위치-알림은-후보-k개를-돌려주고-프론트엔드가-재생할-곡을-고른다)에 있습니다.
 
@@ -155,7 +168,7 @@ LIMIT :k;
 
 그리고 이전에 이미 나온 곡을 따로 빼지는 않습니다. 사용자마다 제외하는 것은 그 사용자가 싫어요를 누른 구간뿐입니다.
 
-**지정 곡**은 직접 언급 장면의 본문에 언급된 바로 그 곡입니다. 책 묶음은 언급된 곡의 제목과 아티스트만 담고 있으며(`scenes.mentioned_tracks`), 그 곡을 실제 음원에 잇는 일은 백엔드가 합니다. 지정 곡은 우리 음악 목록이 아니라 Spotify로 재생하고, 후보 목록의 맨 앞에 두어 프론트엔드가 먼저 틀게 합니다. 지정 곡을 재생할 수 없을 때에도 장면의 벡터로 찾은 후보가 뒤에 있으므로, 분위기가 비슷한 곡을 틀 수 있습니다. 그리고 선곡 기록에는 "이 후보가 뽑힌 이유"를 지정 곡과 임베딩 가운데 하나로 남깁니다. Spotify와 연동하는 방법과 지정 곡인 후보가 담을 정보는 위치 알림을 만드는 Epic에서 정합니다. 이렇게 정한 이유는 [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식)에 있습니다.
+**지정 곡**은 직접 언급 장면의 본문에 언급된 바로 그 곡입니다. 책 묶음은 장면마다 언급된 곡의 제목과 아티스트를 담고, 사람이 Spotify에서 그 곡을 확인했다면 Spotify 트랙 ID도 함께 담습니다(`scenes.mentioned_tracks`). 백엔드는 고른 장면의 언급된 곡 가운데 Spotify 트랙 ID가 있는 곡마다 지정 곡 후보를 하나씩 만들어, 묶음에 적힌 순서대로 후보 목록의 맨 앞에 둡니다. 묶음에 적힌 순서가 곧 재생의 우선순위이며, 지정 곡 후보는 k에 세지 않습니다. 지정 곡은 우리 음악 목록이 아니라 Spotify로 재생하므로, 지정 곡 후보에는 구간과 음원 주소가 없습니다. 백엔드는 곡을 찾으려고 Spotify를 검색하지 않으며, Spotify 트랙 ID가 없는 곡은 후보로 만들지 않습니다. 지정 곡이 없거나 재생할 수 없을 때에도 장면의 벡터로 찾은 후보가 뒤에 있으므로, 분위기가 비슷한 곡을 틀 수 있습니다. 그리고 선곡 기록에는 "이 후보가 뽑힌 이유"를 지정 곡과 임베딩 가운데 하나로 남깁니다. 이렇게 정한 이유는 [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식), [ADR-068](ADR.md#adr-068-책-묶음의-언급된-곡에-spotify-트랙-id를-받는다), [ADR-069](ADR.md#adr-069-지정-곡-후보의-형식과-순서)에 있습니다.
 
 후보의 수 k는 설정값이며 [CONFIGURATION.md](CONFIGURATION.md#34-선곡)에서 바꿀 수 있습니다.
 
@@ -206,6 +219,7 @@ erDiagram
 
   users ||--o{ login_sessions : "로그인한다"
   users ||--|| user_settings : "설정을 가진다"
+  users ||--o| spotify_connections : "Spotify를 연결한다"
   users ||--o{ reading_progress : "읽는다"
   users ||--o{ recommendations : "선곡을 받는다"
   users ||--o{ segment_blocks : "싫어요한다"
@@ -226,6 +240,13 @@ erDiagram
   user_settings {
     uuid user_id PK
     int embedding_model_id FK
+  }
+  spotify_connections {
+    uuid user_id PK "FK. users 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text refresh_token_encrypted "암호화한 Spotify의 refresh token"
+    text scope "사용자가 동의한 권한"
+    timestamptz created_at "기본값 now()"
+    timestamptz updated_at "마지막으로 연결하거나 토큰을 바꾼 시각"
   }
 
   books ||--o{ book_versions : "버전을 가진다"
@@ -268,14 +289,15 @@ erDiagram
     real arousal "평가 라벨. 없을 수 있음 (NULL)"
     jsonb tags "평가 라벨. 없을 수 있음 (NULL)"
     jsonb gems "평가 라벨. 없을 수 있음 (NULL)"
-    jsonb mentioned_tracks "본문에 언급된 곡의 목록 (제목, 아티스트). 없으면 빈 목록"
+    jsonb mentioned_tracks "본문에 언급된 곡의 목록 (제목, 아티스트, Spotify 트랙 ID). 없으면 빈 목록"
   }
 
   tracks ||--o{ track_versions : "버전을 가진다"
-  tracks ||--o{ recommendations : "선곡된다"
+  tracks |o--o{ recommendations : "선곡된다"
   tracks ||--o{ track_likes : "좋아요를 받는다"
   track_versions ||--o{ track_segments : "포함한다"
   track_segments ||--o{ segment_embeddings : "벡터를 가진다"
+  track_segments |o--o{ recommendations : "후보가 된다"
   track_segments ||--o{ segment_blocks : "싫어요를 받는다"
   tracks {
     text id PK "AI 레포가 붙인 ID. 영소문자, 숫자, 밑줄, 하이픈만 (CHECK)"
@@ -310,6 +332,7 @@ erDiagram
 
   embedding_models ||--o{ scene_embeddings : "만든다"
   embedding_models ||--o{ segment_embeddings : "만든다"
+  embedding_models ||--o{ recommendations : "선곡에 쓰인다"
   embedding_models {
     int id PK "데이터베이스가 붙이는 번호 (IDENTITY)"
     text name UK "예: muq-mulan"
@@ -328,25 +351,26 @@ erDiagram
   }
 
   reading_progress {
-    uuid user_id PK
-    string book_id PK
-    int chapter_no "마지막으로 읽은 챕터"
-    int first_sentence_idx "마지막으로 본 페이지의 첫 문장 인덱스"
-    timestamp updated_at
+    uuid user_id PK "FK. users 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text book_id PK "FK. books 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    int chapter_no "마지막으로 읽은 챕터. 1 이상 (CHECK)"
+    int first_sentence_idx "마지막으로 본 페이지의 첫 문장 인덱스. 0 이상 (CHECK)"
+    timestamptz updated_at "마지막으로 저장한 시각"
   }
   recommendations ||--o{ playback_events : "반응을 받는다"
   recommendations {
-    uuid id PK
-    uuid user_id FK
-    uuid scene_id FK
-    uuid candidate_list_id "위치 알림 응답 하나에 담긴 후보들이 같이 가지는 값"
-    int rank_idx "후보 목록 안에서의 순서"
-    string selection_reason "designated 또는 embedding"
-    int embedding_model_id FK
-    string track_id FK
-    uuid segment_id FK
-    float similarity "장면과 구간의 유사도"
-    timestamp created_at
+    uuid id PK "선곡 ID. 서버가 만듦"
+    uuid user_id FK "기록이 있는 사용자는 지울 수 없음"
+    uuid scene_id FK "기록이 있는 장면은 지울 수 없음"
+    uuid candidate_list_id "위치 알림 응답 하나에 담긴 후보들이 같이 가지는 값. 서버가 만듦"
+    int rank_idx "후보 목록 안에서의 순서. 0 이상 (CHECK). 목록 안에서 겹치지 않음 (UNIQUE)"
+    text selection_reason "designated 또는 embedding (CHECK)"
+    int embedding_model_id FK "후보 목록을 만들 때 쓴 모델"
+    text track_id FK "embedding인 행에만 있음 (NULL). 기록이 있는 곡은 지울 수 없음"
+    uuid segment_id FK "embedding인 행에만 있음 (NULL). 기록이 있는 구간은 지울 수 없음"
+    float8 similarity "double precision. 장면과 구간의 코사인 유사도. embedding인 행에만 있음 (NULL)"
+    text spotify_track_id "지정 곡의 Spotify 트랙 ID. designated인 행에만 있음 (NULL)"
+    timestamptz created_at "기본값 now()"
   }
   playback_events {
     uuid id PK
@@ -397,6 +421,12 @@ erDiagram
     | 허용 목록에서 사람을 뺄 때 | README의 SQL이 같은 트랜잭션에서 그 사람의 행을 모두 지웁니다. 지우지 않았더라도, 그 사람을 다시 넣으면 `allowed_emails.created_at`이 새로 정해지므로 옛 행은 받아들여지지 않습니다. |
 
   - **비어 있을 수 있는 컬럼:** 이 세 테이블에서 `users.display_name`을 뺀 컬럼은 모두 `NOT NULL`입니다.
+  - **Spotify 연결:** `spotify_connections`는 Spotify를 연결한 사용자마다 한 줄을 담습니다. 연결했는지는 이 줄이 있는지로 정하며, 앱에 등록되지 않은 Spotify 계정의 연결은 저장하지 않습니다.
+    - 저장하는 것은 Spotify의 refresh token과 사용자가 동의한 권한뿐입니다. access token, Spotify의 프로필과 이메일은 저장하지 않습니다.
+    - refresh token은 설정값 `SPOTIFY_TOKEN_ENCRYPTION_KEY`의 키로 암호화한 값만 저장합니다([CONFIGURATION.md 3.7절](CONFIGURATION.md#37-spotify-연결)). 그래서 데이터베이스의 내용만으로는 사용자의 Spotify 계정에 접근할 수 없습니다.
+    - 사용자가 다시 연결하면 그 줄을 새 값으로 바꾸고, 연결을 끊으면 지웁니다. Spotify가 더는 받지 않는 연결도 토큰을 요청받았을 때 지웁니다([API.md 4.13절](API.md#413-spotify-연결)).
+    - `users`의 행을 지우면 함께 지워집니다. 컬럼은 모두 `NOT NULL`입니다.
+    - 이렇게 정한 이유는 [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)에 있습니다.
 
 - **책 영역**
   - **책과 버전:** 책 한 권이 여러 버전을 가질 수 있고, 챕터와 장면은 특정 버전에 속합니다.
@@ -416,9 +446,11 @@ erDiagram
     - 값의 규칙은 [AI_CONTRACT.md 2절](AI_CONTRACT.md#라벨에-대한-규칙)에, 이렇게 정한 이유는 [ADR-041](ADR.md#adr-041-평가-라벨을-선택으로-받는다)에 있습니다.
   - **직접 언급된 곡:** 장면의 `mentioned_tracks`에 제목과 아티스트의 목록으로 담습니다.
     - 언급된 곡이 없는 장면은 빈 목록입니다.
+    - 항목은 `title`, `artist`, `spotify_track_id`를 키로 가지는 객체이며, 목록의 순서는 묶음에 적힌 순서 그대로입니다. `spotify_track_id` 키가 없는 항목은 Spotify 트랙 ID가 없는 곡으로 읽습니다([ADR-068](ADR.md#adr-068-책-묶음의-언급된-곡에-spotify-트랙-id를-받는다)).
     - 장면은 음악 영역의 곡을 가리키지 않으므로, 책 묶음과 음악 묶음은 어느 쪽을 먼저 올려도 됩니다.
   - **지우기:** 책 영역 안의 외래 키는 모두 `ON DELETE CASCADE`입니다.
-    - 그래서 `books`의 행 하나를 지우면 그 책의 버전, 챕터, 장면, 장면 벡터가 함께 지워집니다.
+    - 그래서 `books`의 행 하나를 지우면 그 책의 버전, 챕터, 장면, 장면 벡터가 함께 지워집니다. 그 책의 읽은 위치(`reading_progress`)도 함께 지워집니다.
+    - 다만 그 책의 장면을 가리키는 선곡 기록이 있으면 지워지지 않으므로, 선곡 기록을 먼저 지웁니다(기록 영역의 "지우기").
     - 운영 중에 책을 지우는 기능은 없으며, 이 규칙은 예시 묶음의 책을 SQL 한 줄로 지우기 위한 것입니다([DECISIONS.md](DECISIONS.md)의 D-58).
   - **비어 있을 수 있는 컬럼:** 이 영역의 컬럼은 `books.author`와 평가 라벨 네 컬럼을 빼면 모두 `NOT NULL`입니다.
   - 제약을 이렇게 정한 이유는 [ADR-047](ADR.md#adr-047-책-영역-테이블의-제약과-동시-적재)에 있습니다.
@@ -441,7 +473,7 @@ erDiagram
     - 싫어요(`segment_blocks`)는 사용자마다 구간을 빼는 것이고, 이 값은 모든 사용자에게서 곡을 빼는 것입니다.
   - **지우기:** 음악 영역 안의 외래 키는 모두 `ON DELETE CASCADE`입니다.
     - 그래서 `tracks`의 행 하나를 지우면 그 곡의 버전, 구간, 구간 벡터가 함께 지워집니다. 운영 중에 곡을 지우는 기능은 없으며, 지울 때에는 SQL을 씁니다.
-    - 기록 영역의 테이블이 곡과 구간을 가리키는 외래 키의 동작은 그 테이블을 만드는 Epic에서 정합니다.
+    - 다만 선곡 기록이 가리키는 곡과 구간은 지워지지 않습니다(기록 영역의 "지우기"). 그런 곡은 지우지 않고 검색에서 뺍니다.
   - **비어 있을 수 있는 컬럼:** 이 영역의 컬럼은 평가 라벨 네 컬럼을 빼면 모두 `NOT NULL`입니다.
   - 음악을 이렇게 쌓는 이유는 [ADR-060](ADR.md#adr-060-음악은-곡마다-버전으로-쌓는다)에 있습니다.
 
@@ -456,13 +488,19 @@ erDiagram
 
 - **읽기 상태**
   - `reading_progress`가 사용자와 책의 쌍마다 한 줄씩 담습니다.
-  - 여기에는 마지막으로 읽은 위치가 들어가며, 위치 알림을 받을 때마다 갱신합니다.
+  - 여기에는 마지막으로 읽은 위치가 들어가며, 읽은 위치를 저장하는 요청([API.md 4.7절](API.md#47-위치-알림))을 받을 때마다 그 요청의 챕터 번호와 첫 문장 인덱스로 갱신합니다.
+  - 책의 버전을 가리키지 않습니다. 그래서 책이 다시 적재되어 저장된 위치가 최신 버전의 챕터 범위 밖이 되면, 책 정보의 응답은 읽은 위치가 없는 것으로 내줍니다([API.md 4.5절](API.md#45-책-목록과-책-정보)).
+  - 사용자나 책의 행을 지우면 함께 지워집니다. 컬럼은 모두 `NOT NULL`입니다.
 
 - **기록 영역**
   - **선곡 기록:** `recommendations`가 평가의 중심입니다.
     - 한 행이 후보 하나이며, 누구에게, 어느 장면 때문에, 어떤 모델로, 어떤 이유로, 목록의 몇 번째 후보로 이 구간이 올랐는지를 남깁니다.
-    - 위치 알림 응답 하나에 담긴 후보들은 같은 `candidate_list_id`로 묶이므로, 나중에 "그때 어떤 후보들이 함께 나왔는지"를 되짚어 볼 수 있습니다.
+    - 위치 알림 응답 하나에 담긴 후보들은 같은 `candidate_list_id`로 묶이므로, 나중에 "그때 어떤 후보들이 함께 나왔는지"를 되짚어 볼 수 있습니다. `rank_idx`는 그 목록 안에서의 순서이며 0부터 셉니다. 프론트엔드가 후보 가운데 하나를 무작위로 틀기 때문에, 응답한 순서는 이 값으로만 남습니다.
     - 3절에서 설명한 `keep` 판단도 이 기록의 `scene_id`를 읽어서 합니다.
+    - **뽑힌 이유에 따라 채우는 열:** `embedding`인 행은 곡(`track_id`), 구간(`segment_id`), 유사도(`similarity`)가 있고 `spotify_track_id`가 없습니다. `designated`인 행은 `spotify_track_id`만 있고 앞의 세 값이 없습니다. 이 조건을 `CHECK` 제약이 지킵니다. 나머지 열은 모두 `NOT NULL`입니다.
+    - **유사도:** `similarity`는 장면의 벡터와 구간의 벡터의 코사인 유사도, 곧 `1 − 코사인 거리`입니다. 1에 가까울수록 가깝습니다.
+    - **지우기:** 선곡 기록이 가리키는 외래 키에는 `ON DELETE CASCADE`를 걸지 않습니다. 그래서 선곡 기록이 남아 있는 사용자, 장면, 임베딩 모델, 곡, 구간은 지워지지 않습니다. 예시 묶음의 책과 곡을 지울 때에는 그것을 가리키는 선곡 기록을 먼저 지우며, 그 SQL은 [README](../README.md)에 있습니다.
+    - 제약을 이렇게 정한 이유는 [ADR-071](ADR.md#adr-071-읽기-상태와-선곡-기록-테이블의-제약)에 있습니다.
   - **재생 기록:** 후보 가운데 실제로 재생된 것은 `playback_events`의 `started`로 압니다.
   - **좋아요와 싫어요:** `segment_blocks`는 사용자가 싫어요를 누른 구간을, `track_likes`는 사용자가 좋아요를 누른 곡을 담습니다. 싫어요는 구간에, 좋아요는 곡에 답니다([ADR-022](ADR.md#adr-022-싫어요는-구간-단위로-기록한다)).
 
@@ -490,9 +528,10 @@ flowchart TD
   end
   subgraph OUT["나가는 쪽 (어댑터)"]
     RP["repository<br/>PostgreSQL 읽기와 쓰기"]
-    VS["pgvector 벡터 검색"]
+    VS["pgvector 벡터 검색<br/>(음악 저장소)"]
     ST["오브젝트 저장소"]
     GI["Google 로그인"]
+    SPA["Spotify 계정 서비스"]
     BR["산출물 묶음 읽기"]
   end
   R --> SV
@@ -500,6 +539,7 @@ flowchart TD
   P -.-> VS
   P -.-> ST
   P -.-> GI
+  P -.-> SPA
   P -.-> BR
 ```
 
@@ -508,10 +548,12 @@ flowchart TD
 
 | 포트                                     | MVP에서 쓰는 어댑터                     | 나중에 바꿀 수 있는 것          |
 | -------------------------------------- | -------------------------------- | ---------------------- |
-| `VectorSearch`                         | pgvector                         | Qdrant 같은 전용 벡터 데이터베이스 |
+| `VectorSearch` (위치 알림의 `service`가 장면의 벡터와 가까운 구간을 곡의 정보와 함께 찾습니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL의 pgvector) | Qdrant 같은 전용 벡터 데이터베이스 |
 | `ObjectStorage` (음원 파일의 서명된 주소를 발급하고, 음원 파일이 있는지 확인합니다) | `app/adapters/storage.py`의 Cloudflare R2 어댑터([ADR-064](ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)) | S3, GCS            |
 | `IdentityProvider`                     | Google                           | 다른 소셜 로그인              |
 | `BundleReader`                         | zip 묶음                           | AI 모델 서비스 호출 (2차 마일스톤) |
+| `SpotifyProvider` (Spotify의 동의 화면 주소를 만들고, 인가 코드를 토큰으로 바꾸고, 그 계정이 앱에 등록되어 있는지 확인하며, refresh token으로 access token을 받습니다) | `app/adapters/spotify.py`의 Spotify 어댑터 (httpx) | |
+| `TokenCipher` (Spotify의 refresh token을 암호화하고 복호화합니다) | `app/adapters/token_cipher.py`의 Fernet 어댑터 (`cryptography`) | 키 관리 서비스(KMS) |
 | `LoginLookup` (관문이 로그인 상태를 찾습니다)     | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `AuthStore` (로그인 `service`가 허용 목록, 사용자, 로그인 상태를 읽고 씁니다) | `app/auth/repository.py`의 `AuthRepository` (PostgreSQL) | 로그인 상태 전용 저장소 |
 | `BookStore` (묶음 적재 `service`가 등록된 임베딩 모델을 읽고, 검증을 마친 책을 새 버전으로 저장합니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
@@ -519,6 +561,10 @@ flowchart TD
 | `BookInspector` (관리자용 조회 `service`가 적재된 책의 버전, 챕터, 장면을 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `MusicStore` (묶음 적재 `service`가 등록된 임베딩 모델과 이미 적재된 곡의 음원 키를 읽고, 검증을 마친 곡들을 새 버전으로 저장합니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL) | |
 | `TrackInspector` (관리자용 조회 `service`가 적재된 곡의 목록, 버전, 구간을 읽습니다) | `app/music/repository.py`의 `MusicRepository` (PostgreSQL) | |
+| `SceneReader` (위치 알림의 `service`가 책의 최신 버전에서 챕터의 문장 범위, 문장 범위와 겹치는 장면, 장면의 벡터를 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
+| `ReadingProgressStore` (독자용 `service`가 읽은 위치를 저장하고 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
+| `SpotifyConnectionStore` (Spotify 연결의 `service`가 사용자의 연결을 잠그고 읽고, 넣거나 바꾸고, 지웁니다) | `app/spotify/repository.py`의 `SpotifyRepository` (PostgreSQL) | |
+| `RecommendationStore` (위치 알림의 `service`가 이름으로 임베딩 모델을 찾고, 후보들의 선곡 기록을 저장하며, 선곡 ID로 그 후보의 장면을 찾습니다) | `app/recommendation/repository.py`의 `RecommendationRepository` (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).
 
@@ -540,6 +586,10 @@ flowchart TD
 
 관리자가 적재된 음악을 조회하는 경로와 `service`는 `app/admin/`의 `tracks_router.py`, `tracks_service.py`, `tracks_schemas.py`에 둡니다. 이 `service`는 `TrackInspector`와, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다(ADR-066).
 
+위치 알림은 세 영역에 닿습니다. 경로와 `service`, 선곡 기록의 모델과 저장소는 `app/recommendation/`에 두고, 화면에 걸친 장면 가운데 하나를 고르는 규칙은 순수 함수로 `app/recommendation/scene_choice.py`에 둡니다. `service`는 장면을 읽는 `SceneReader`, 가까운 구간을 찾는 `VectorSearch`, 선곡 기록을 다루는 `RecommendationStore`, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다. `SceneReader`는 `app/books/repository.py`가, 벡터 검색은 `app/music/repository.py`가 구현하며, `app/recommendation/router.py`가 세 폴더의 의존성 함수로 구현체를 넣습니다. 벡터 검색을 위한 어댑터는 따로 두지 않습니다. 읽은 위치를 저장하는 경로는 위치 알림과 따로 `app/books/`의 독자용 경로와 `service`에 두며, 이 `service`가 `ReadingProgressStore`로 읽은 위치를 저장하고 읽습니다([ADR-070](ADR.md#adr-070-위치-알림의-코드-배치)).
+
+Spotify 연결의 경로, `service`, 모델, 저장소는 `app/spotify/`에 둡니다. `service`는 Spotify와 통신하는 `SpotifyProvider`, refresh token을 암호화하는 `TokenCipher`, 연결을 저장하는 `SpotifyConnectionStore`에만 기댑니다. Spotify와 통신하는 코드는 `app/adapters/spotify.py`에만 두고, `cryptography`를 import하는 곳은 `app/adapters/token_cipher.py`뿐입니다. 저장소는 `TokenCipher`가 만든 암호문만 받으므로, 평문의 토큰이 데이터베이스로 가는 길이 없습니다. Spotify의 설정값이 비어 있으면 부를 때마다 실패하는 구현체를 넣습니다([ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)).
+
 
 폴더 구조는 다음과 같습니다.
 
@@ -552,11 +602,12 @@ BE/
 │   ├── health/            # 헬스체크
 │   ├── auth/              # Google 로그인, 로그인 상태, 허용 목록
 │   ├── books/             # 책, 챕터 본문, 장면 조회, 읽은 위치
-│   ├── music/             # 곡, 구간, 음원 주소
-│   ├── recommendation/    # 장면 선택, 후보 검색, 선곡 기록
+│   ├── music/             # 곡, 구간, 음원 주소, 벡터 검색
+│   ├── recommendation/    # 위치 알림, 장면 선택, 선곡 기록
 │   ├── playback/          # 재생 이벤트, 좋아요, 싫어요한 구간 제외
+│   ├── spotify/           # Spotify 연결, 재생용 토큰 발급
 │   ├── admin/             # 묶음 적재, 적재된 책과 음악 조회, 평가 자료 내보내기
-│   └── adapters/          # 포트의 구현체 (pgvector, storage, google, bundle)
+│   └── adapters/          # 포트의 구현체 (storage, google, spotify, token_cipher, bundle)
 ├── migrations/            # 데이터베이스 구조 변경 이력 (Alembic)
 ├── tests/                 # app/ 과 같은 구조로 둔다.
 ├── scripts/               # 운영 반영(prod_env.py, cloud-run-deploy.sh), 로그인 점검(login_check.py), 검사와 harness
@@ -605,6 +656,7 @@ OpenAPI 문서는 경로마다 그 경로가 거치는 함수에 적힌 오류�
 | 묶음의 벡터 파일(Parquet) 읽기 | pyarrow                               | [ADR-046](ADR.md#adr-046-parquet를-읽는-도구)                       |
 | 음원 저장소(R2)와의 통신 | boto3                                 | [ADR-062](ADR.md#adr-062-음원-저장소의-키와-올리는-방법-서명하는-도구) |
 | 로그인                 | Google OAuth 2.0(httpx로 직접 통신), 서버에 저장하는 로그인 상태와 쿠키 | [ADR-006](ADR.md#adr-006-로그인과-접근-제한), [ADR-028](ADR.md#adr-028-google과-통신하는-방법) |
+| Spotify 연결            | Spotify의 인가 코드 흐름(httpx로 직접 통신), `cryptography`의 Fernet으로 암호화한 refresh token | [ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장) |
 | 패키지 관리와 코드 품질       | uv, ruff, pyright, pytest, actionlint | [ADR-009](ADR.md#adr-009-데이터베이스-접근-도구와-개발-도구)                  |
 | 배포                  | Docker 컨테이너                           | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md)          |
 | 자동 배포와 이미지 보관       | GitHub Actions, Docker Hub            | [ADR-010](ADR.md#adr-010-배포-방식), [INFRA.md](INFRA.md#37-자동-배포) |
