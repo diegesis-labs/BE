@@ -1,9 +1,10 @@
-"""검증을 마친 책을 저장하고, 등록된 임베딩 모델과 저장된 책을 읽고, 읽은 위치를 저장하고 읽는
-repository.
+"""검증을 마친 책을 저장하고, 등록된 임베딩 모델과 저장된 책을 읽고, 읽은 위치를 저장하고 읽고,
+위치 알림이 쓸 장면과 장면의 벡터를 읽는 repository.
 
 스키마는 docs/ARCHITECTURE.md 6절에, 저장의 순서는 docs/API.md 4.9절의 동작 순서에, 독자용 읽기의
 대상과 순서는 docs/API.md 4.5절과 4.6절에, 관리자용 읽기의 대상과 순서는 docs/API.md 4.11절에, 읽은
-위치를 저장하는 요청은 docs/API.md 4.7절에 있다. 이 모듈이 지키는 것은 다음과 같다.
+위치를 저장하는 요청과 위치 알림이 장면을 읽는 자리는 docs/API.md 4.7절에 있다. 이 모듈이 지키는
+것은 다음과 같다.
 
 - 커밋하지 않는다. 트랜잭션의 경계는 get_db_session(app/core/database.py)이 정한다. 책의 정보, 새
   버전, 챕터, 장면, 벡터가 한 트랜잭션이어야 저장 중에 문제가 생겼을 때 전부 되돌려진다(ADR-019).
@@ -13,11 +14,14 @@ repository.
 - 등록된 모델을 담아 두지 않는다. SQL로 넣거나 뺀 모델이 다음 적재부터 반영되어야 한다(ADR-043).
 - 묶음의 규격을 검사하지 않는다. 그것은 검증 로직(app/admin/)의 일이고, 데이터베이스의 제약이
   마지막 방어선이다. 그 제약의 위반은 삼키지 않고 그대로 올린다.
-- 읽기는 SELECT만 보내고 행을 잠그지 않는다. 독자용 읽기는 is_current인 버전만 읽고, 관리자용
-  읽기는 요청한 version_no의 버전을 읽는다. 한 기능이 보내는 질의의 수는 책의 크기와 상관없이
-  같다. 읽은 결과를 담아 두지 않는다. 다시 적재한 책이 다음 요청부터 보여야 하기 때문이다.
-- 벡터의 값(scene_embeddings.embedding)은 읽지 않는다. 벡터에 관해 읽는 것은 어느 장면에 어느
-  모델의 행이 있는지뿐이다. 그래서 ORM 객체를 통째로 읽지 않고 필요한 컬럼만 고른다(ADR-053).
+- 읽기는 SELECT만 보내고 행을 잠그지 않는다. 독자용 읽기와 위치 알림용 읽기는 is_current인
+  버전만 읽고, 관리자용 읽기는 요청한 version_no의 버전을 읽는다(ADR-072). 한 기능이 보내는 질의의
+  수는 책의 크기와 상관없이 같다. 읽은 결과를 담아 두지 않는다. 다시 적재한 책이 다음 요청부터
+  보여야 하기 때문이다.
+- 독자용 읽기와 관리자용 읽기는 벡터의 값(scene_embeddings.embedding)을 읽지 않는다. 그 읽기가
+  벡터에 관해 읽는 것은 어느 장면에 어느 모델의 행이 있는지뿐이다(ADR-053). 벡터의 값을 읽는 것은
+  위치 알림용 get_scene_vector 하나이며, 고른 장면 하나의 한 모델의 벡터만 읽는다(ADR-070). 그래서
+  ORM 객체를 통째로 읽지 않고 필요한 컬럼만 고른다.
 - 데이터베이스가 담을 수 없는 값(32비트를 넘는 번호, U+0000이나 짝이 없는 서로게이트가 든
   문자열)은 질의를 보내기 전에 가려 "없음"으로 돌려준다. 질의의 예외를 잡아 바꾸지 않는다. 실패한
   문장은 그 트랜잭션의 뒤 문장을 모두 실패시키고, 예외를 넓게 잡으면 다른 오류까지 숨기기
@@ -62,6 +66,7 @@ from app.core.ports import (
     BookToStore,
     ChapterBody,
     ChapterOutline,
+    ChapterScenes,
     EmbeddingModelInfo,
     InspectedBook,
     InspectedBookEntry,
@@ -73,6 +78,7 @@ from app.core.ports import (
     InspectedVersionEntry,
     MentionedTrack,
     ReadingPosition,
+    SceneSpan,
     SceneToStore,
 )
 from app.core.streaming import fields_from_refs, read_refs
@@ -148,12 +154,13 @@ _MODEL_NAME_ORDER = EmbeddingModelModel.name.collate("C")
 
 
 class BooksRepository:
-    """BookStore, BookReader, BookInspector, ReadingProgressStore(app/core/ports.py)를 구조적으로
-    만족한다.
+    """BookStore, BookReader, BookInspector, ReadingProgressStore, SceneReader(app/core/ports.py)를
+    구조적으로 만족한다.
 
     책이나 버전을 지우고 임베딩 모델을 넣고 빼는 메서드는 두지 않는다. 그 일은 SQL로만 한다
-    (ADR-043, D-58). 장면과 옛 버전을 읽는 기능은 독자용 포트에 없고 관리자용 포트에만 있다
-    (ADR-056).
+    (ADR-043, D-58). 독자용 포트(BookReader)에는 장면과 옛 버전을 읽는 기능이 없다(ADR-056). 장면은
+    관리자용 포트(BookInspector)와 위치 알림용 포트(SceneReader)가 읽으며, 위치 알림용 포트는 최신
+    버전의 장면만 읽는다(ADR-070, ADR-072).
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -364,6 +371,92 @@ class BooksRepository:
         if row is None:
             return None
         return ReadingPosition(chapter_no=row.chapter_no, first_sentence_idx=row.first_sentence_idx)
+
+    async def find_scenes(
+        self, book_id: str, chapter_no: int, first_sentence_idx: int, last_sentence_idx: int
+    ) -> ChapterScenes | None:
+        """최신 버전의 챕터 하나의 문장 범위와, 받은 범위에 겹치는 장면을 문장 하나로 읽는다.
+
+        챕터의 행에 겹치는 장면을 바깥 조인한다. 그래서 겹치는 장면이 없는 챕터도 행 하나로 나오고,
+        그때 scenes는 빈 튜플이다. 행이 없으면 그런 책이나 챕터가 없으므로 None이다. 챕터를 찾는
+        조건은 get_chapter와 같다(is_current인 버전, 그 번호의 챕터).
+
+        - 겹침은 장면의 start_sentence_idx가 받은 last_sentence_idx 이하이고 장면의
+          end_sentence_idx가 받은 first_sentence_idx 이상인 것이다. 양 끝의 문장도 범위에 든다.
+        - 받은 범위가 챕터 안인지, 순서가 뒤바뀌었는지는 보지 않고, 장면을 챕터의 범위로 자르지
+          않는다. 그것은 돌려받은 챕터의 범위로 service가 가린다(ADR-072).
+        - 장면은 start_sentence_idx의 오름차순이고, 같으면 장면 ID(scenes.id)의 순서다.
+        - 장면 선택에 쓰는 값(ID, 범위, 언급된 곡)만 고른다. 캡션, 평가 라벨, 벡터는 읽지 않는다.
+          언급된 곡은 관리자용 읽기와 같은 함수(_mentioned_tracks_from_json)로 되돌린다.
+        - 담을 수 없는 책 ID와 32비트를 넘는 챕터 번호는 문장을 보내지 않고 None이다. 문장 인덱스는
+          32비트 정수의 범위로 좁혀서 견준다(_integer_bound). integer 열과 견줄 값이 32비트를 넘으면
+          보내지 못하기 때문이다. 그래서 큰 문장 인덱스에도 챕터의 범위를 돌려준다(ADR-054).
+        """
+        if not _storable_text(book_id) or not _storable_integer(chapter_no):
+            return None
+        rows = (
+            await self._session.execute(
+                select(
+                    ChapterModel.first_sentence_idx.label("chapter_first_sentence_idx"),
+                    ChapterModel.last_sentence_idx.label("chapter_last_sentence_idx"),
+                    SceneModel.id.label("scene_id"),
+                    SceneModel.start_sentence_idx,
+                    SceneModel.end_sentence_idx,
+                    SceneModel.mentioned_tracks,
+                )
+                .select_from(BookVersionModel)
+                .join(ChapterModel, ChapterModel.book_version_id == BookVersionModel.id)
+                .outerjoin(
+                    SceneModel,
+                    and_(
+                        SceneModel.book_version_id == ChapterModel.book_version_id,
+                        SceneModel.start_sentence_idx <= _integer_bound(last_sentence_idx),
+                        SceneModel.end_sentence_idx >= _integer_bound(first_sentence_idx),
+                    ),
+                )
+                .where(
+                    BookVersionModel.book_id == book_id,
+                    BookVersionModel.is_current.is_(True),
+                    ChapterModel.chapter_no == chapter_no,
+                )
+                .order_by(SceneModel.start_sentence_idx, SceneModel.id)
+            )
+        ).all()
+        if not rows:
+            return None
+        first = rows[0]
+        return ChapterScenes(
+            first_sentence_idx=first.chapter_first_sentence_idx,
+            last_sentence_idx=first.chapter_last_sentence_idx,
+            scenes=tuple(
+                SceneSpan(
+                    id=row.scene_id,
+                    start_sentence_idx=row.start_sentence_idx,
+                    end_sentence_idx=row.end_sentence_idx,
+                    mentioned_tracks=_mentioned_tracks_from_json(row.mentioned_tracks),
+                )
+                for row in rows
+                if row.scene_id is not None
+            ),
+        )
+
+    async def get_scene_vector(
+        self, scene_id: uuid.UUID, embedding_model_id: int
+    ) -> Sequence[float] | None:
+        """그 장면에 저장된 그 모델의 벡터를 문장 하나로 읽는다. 없으면 None이다.
+
+        scene_embeddings에서 장면과 모델이 모두 같은 행만 찾는다. 다른 모델의 벡터를 대신 돌려주지
+        않는다. 벡터는 저장된 값 그대로이며, 벡터의 열의 타입(pgvector)이 list[float]로 돌려준다.
+        32비트를 넘는 모델 ID는 그런 행이 있을 수 없으므로 문장을 보내지 않고 None이다(ADR-054).
+        """
+        if not _storable_integer(embedding_model_id):
+            return None
+        return await self._session.scalar(
+            select(SceneEmbeddingModel.embedding).where(
+                SceneEmbeddingModel.scene_id == scene_id,
+                SceneEmbeddingModel.embedding_model_id == embedding_model_id,
+            )
+        )
 
     async def inspect_books(self) -> list[InspectedBookEntry]:
         """책마다 책 정보, 최신 버전의 번호, 버전의 수를 처음 적재한 순서로 질의 하나로 읽는다.
@@ -759,6 +852,16 @@ def _storable_text(value: str) -> bool:
 def _storable_integer(value: int) -> bool:
     """데이터베이스의 integer(32비트)에 담을 수 있는 번호인지. 담을 수 없으면 그 행도 없다."""
     return _INTEGER_MIN <= value <= _INTEGER_MAX
+
+
+def _integer_bound(value: int) -> int:
+    """integer(32비트) 열과 견주려고 32비트 정수의 범위로 좁힌 값.
+
+    열의 값은 모두 이 범위 안이므로, 범위 밖의 값과 견준 결과는 좁힌 값과 견준 결과와 같다. 다만
+    열의 값이 그 범위의 끝 값과 같을 때에는 다를 수 있다. 문장 인덱스가 범위 밖이면 service가 범위
+    위반으로 끝내므로, 그때의 결과는 쓰이지 않는다(ADR-054).
+    """
+    return min(max(value, _INTEGER_MIN), _INTEGER_MAX)
 
 
 def _as_real(value: float | None) -> float | None:

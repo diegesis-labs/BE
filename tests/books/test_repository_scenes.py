@@ -174,6 +174,7 @@ async def test_find_scenes_is_none_without_the_book_or_chapter_and_reads_the_lat
     assert second == ChapterScenes(
         first_sentence_idx=100, last_sentence_idx=149, scenes=(span(stored, "s4"),)
     )
+    assert second is not None
     assert second.scenes[0].mentioned_tracks == S4_TRACKS
 
 
@@ -261,6 +262,7 @@ async def test_find_scenes_reads_only_the_latest_version_of_that_book(
         last_sentence_idx=39,
         scenes=(span(stored, "t1"), span(stored, "t2")),
     )
+    assert book_b is not None
     assert book_b.scenes[0].mentioned_tracks == T1_TRACKS
     assert book_b.scenes[1].mentioned_tracks == ()
 
@@ -384,6 +386,7 @@ async def test_items_without_registry_keys_read_as_tracks_without_refs(
             ),
         ),
     )
+    assert first is not None
     assert [track.refs for track in first.scenes[0].mentioned_tracks] == [(), ()]
     assert second == ChapterScenes(
         first_sentence_idx=100, last_sentence_idx=149, scenes=(span(stored, "s4"),)
