@@ -12,6 +12,10 @@
 - add_embedding_models(), save_normal_books(), store_normal_books(): "정상 상태"의 모델과 책을 실제
   데이터베이스에 만든다. 책은 저장 기능(BooksRepository.save_book_version)으로 넣고, 장면과 모델을
   testcase.md의 이름으로 찾을 수 있게 StoredBooks로 돌려준다. 저장소와 경로의 통합 테스트가 쓴다.
+- save_normal_tracks(), store_normal_tracks(): "정상 상태"의 모델과 곡을 실제 데이터베이스에 만든다.
+  곡은 저장 기능(MusicRepository.save_track_versions)으로 넣고, 모델과 현재 버전의 구간을
+  testcase.md의 이름으로 찾을 수 있게 StoredTracks로 돌려준다. 책의 도우미와 어느 쪽을 먼저 불러도,
+  둘 다 불러도 된다.
 - M4, OTHER4, NORMAL_MODELS, READER_ID, OTHER_ID: testcase.md의 모델과 사용자. 책 ID(BOOK_A,
   BOOK_B)와 Spotify 트랙 ID(ID1, ID2)는 tests/support/reading_progress.py와
   tests/support/streaming.py에서 가져온 것이며, 여기에서 가져다 써도 된다.
@@ -49,6 +53,7 @@ from app.core.ports import (
     TrackToStore,
 )
 from tests.support.books import save_and_commit
+from tests.support.music import save_tracks_and_commit
 from tests.support.reading_progress import BOOK_A, BOOK_B, book_with_chapters
 from tests.support.streaming import ID1, ID2
 
@@ -628,6 +633,68 @@ def store_normal_books(url: str, books: Sequence[BookToStore] | None = None) -> 
         engine = create_engine(url)
         try:
             return await save_normal_books(create_session_factory(engine), books)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+@dataclass(frozen=True)
+class StoredTracks:
+    """save_normal_tracks가 돌려주는, 데이터베이스에 저장한 곡을 testcase.md의 이름으로 찾는 ID."""
+
+    model_ids: Mapping[str, int]  # 모델의 이름 → embedding_models.id ("m4", "other4")
+    segment_ids: Mapping[str, UUID]  # 현재 버전 구간의 external_id → track_segments.id ("a1" 등)
+
+
+async def save_normal_tracks(
+    session_factory: async_sessionmaker[AsyncSession],
+    tracks: Sequence[TrackToStore] | None = None,
+) -> StoredTracks:
+    """m4와 other4를 넣고, tracks(넘기지 않으면 normal_state_tracks())를 저장하고 커밋한다.
+
+    - 모델은 add_embedding_models로 넣는다. 이미 있으면 그대로 둔다.
+    - 곡은 새 세션에서 MusicRepository.save_track_versions로 한 번에 저장하고 커밋한다
+      (tests/support/music.py의 save_tracks_and_commit). 같은 ID의 곡은 저장할 때마다 새 버전이
+      된다.
+    - 음악 영역의 테이블에 SQL로 직접 넣지 않는다. 저장된 값의 모양이 저장소가 쓰는 것과 같아야
+      검색의 테스트가 뜻이 있다. is_excluded를 바꾸는 것만 테스트가 SQL로 한다(D-62).
+    - 저장한 뒤 그 곡들의 현재 버전(is_current)의 구간 ID를 SQL로 읽어 segment_ids에 담는다. 옛
+      버전의 구간은 담지 않는다. external_id가 곡에 걸쳐 겹치면 이름으로 찾을 수 없으므로
+      ValueError를 올린다.
+    """
+    tracks = normal_state_tracks() if tracks is None else tuple(tracks)
+    model_ids = await add_embedding_models(session_factory)
+    await save_tracks_and_commit(session_factory, tracks)
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                text(
+                    "SELECT s.external_id, s.id FROM track_segments s "
+                    "JOIN track_versions v ON v.id = s.track_version_id "
+                    "WHERE v.is_current AND v.track_id = ANY(:track_ids)"
+                ),
+                {"track_ids": sorted({track.id for track in tracks})},
+            )
+        ).all()
+    segment_ids: dict[str, UUID] = {}
+    for row in rows:
+        if row.external_id in segment_ids:
+            raise ValueError(f"구간 ID {row.external_id}가 곡에 걸쳐 겹친다.")
+        segment_ids[row.external_id] = row.id
+    return StoredTracks(model_ids=model_ids, segment_ids=segment_ids)
+
+
+def store_normal_tracks(url: str, tracks: Sequence[TrackToStore] | None = None) -> StoredTracks:
+    """save_normal_tracks를 앱과 다른 엔진으로 부른다. TestClient로 경로를 부르는 테스트가 쓴다.
+
+    store_normal_books와 같은 방식이다.
+    """
+
+    async def run() -> StoredTracks:
+        engine = create_engine(url)
+        try:
+            return await save_normal_tracks(create_session_factory(engine), tracks)
         finally:
             await engine.dispose()
 

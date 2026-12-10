@@ -10,9 +10,9 @@
 상태를 전제로 쓴 케이스가 엉뚱한 값으로 초록이 된다. 그래서 값을 testcase.md의 글자 그대로
 견준다. 데이터베이스와 네트워크 없이 본다.
 
-"정상 상태"의 책을 데이터베이스에 만드는 도우미(add_embedding_models, save_normal_books,
-store_normal_books)는 실제 데이터베이스로 본다. 이 테스트들에만 integration 표시가 있다. 저장된
-상태는 도우미를 거치지 않고 SQL로 읽는다.
+"정상 상태"의 책과 곡을 데이터베이스에 만드는 도우미(add_embedding_models, save_normal_books,
+store_normal_books, save_normal_tracks, store_normal_tracks)는 실제 데이터베이스로 본다. 이
+테스트들에만 integration 표시가 있다. 저장된 상태는 도우미를 거치지 않고 SQL로 읽는다.
 """
 
 import ast
@@ -57,6 +57,7 @@ from tests.support.recommendation import (
     FakeVectorSearch,
     NormalFakes,
     StoredBooks,
+    StoredTracks,
     add_embedding_models,
     fake_scene_id,
     fake_segment_id,
@@ -65,7 +66,9 @@ from tests.support.recommendation import (
     normal_state_tracks,
     replace_scene,
     save_normal_books,
+    save_normal_tracks,
     store_normal_books,
+    store_normal_tracks,
 )
 
 RECOMMENDATION_PATH = Path(__file__).with_name("recommendation.py")
@@ -1090,3 +1093,177 @@ def test_store_normal_books_stores_the_normal_state_with_its_own_engine(clean_db
         M4: state["models"][M4][0],
         OTHER4: state["models"][OTHER4][0],
     }
+
+
+# --- 정상 상태의 곡을 데이터베이스에 만드는 도우미 ------------------------------------------------
+
+NORMAL_SEGMENT_NAMES = {"a1", "a2", "b1"}
+
+
+async def stored_music(connection: AsyncConnection) -> dict[str, Any]:
+    """저장된 곡과 구간을 도우미와 저장소를 거치지 않고 SQL로 읽는다."""
+    return {
+        "tracks": [
+            tuple(row)
+            for row in await fetch(
+                connection, 'SELECT id, is_excluded FROM tracks ORDER BY id COLLATE "C"'
+            )
+        ],
+        "versions": [
+            tuple(row)
+            for row in await fetch(
+                connection,
+                "SELECT track_id, version_no, is_current FROM track_versions "
+                'ORDER BY track_id COLLATE "C", version_no',
+            )
+        ],
+        "current_segments": {
+            row.external_id: row.id
+            for row in await fetch(
+                connection,
+                "SELECT s.external_id, s.id FROM track_segments s "
+                "JOIN track_versions v ON v.id = s.track_version_id WHERE v.is_current",
+            )
+        },
+        "vectors": sorted(
+            tuple(row)
+            for row in await fetch(
+                connection,
+                "SELECT s.external_id, m.name, vector_dims(e.embedding) AS dims, "
+                "e.embedding::text AS embedding FROM segment_embeddings e "
+                "JOIN track_segments s ON s.id = e.segment_id "
+                "JOIN track_versions v ON v.id = s.track_version_id "
+                "JOIN embedding_models m ON m.id = e.embedding_model_id WHERE v.is_current",
+            )
+        ),
+        "models": {
+            row.name: row.id
+            for row in await fetch(connection, "SELECT name, id FROM embedding_models")
+        },
+    }
+
+
+@pytest.mark.integration
+async def test_save_normal_tracks_stores_the_normal_state(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """곡이 둘이고 모두 현재 버전이며 검색에서 빼지 않았다. segment_ids는 track_segments.id다.
+
+    구간의 벡터는 m4의 것 하나씩이고 4차원이며 값이 testcase.md의 것이다. 모델은 m4와 other4의
+    embedding_models.id다.
+    """
+    stored = await save_normal_tracks(db_session_factory)
+
+    async with db_engine.connect() as connection:
+        state = await stored_music(connection)
+
+    assert isinstance(stored, StoredTracks)
+    assert state["tracks"] == [("track_a", False), ("track_b", False)]
+    assert state["versions"] == [("track_a", 1, True), ("track_b", 1, True)]
+    assert dict(stored.segment_ids) == state["current_segments"]
+    assert set(stored.segment_ids) == NORMAL_SEGMENT_NAMES
+    assert len(set(stored.segment_ids.values())) == 3
+    assert state["vectors"] == [
+        ("a1", M4, 4, "[1,0,0,0]"),
+        ("a2", M4, 4, "[0.6,0.8,0,0]"),
+        ("b1", M4, 4, "[0,1,0,0]"),
+    ]
+    assert dict(stored.model_ids) == {M4: state["models"][M4], OTHER4: state["models"][OTHER4]}
+
+
+@pytest.mark.integration
+async def test_save_normal_tracks_returns_the_segment_ids_of_the_current_version(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """같은 곡을 두 번 저장하면 segment_ids는 둘째 저장이 만든 현재 버전의 구간 ID다.
+
+    옛 버전의 구간 ID를 담거나 두 버전의 구간을 섞으면 SQL로 읽은 현재 버전의 ID와 다르다. 모델은
+    다시 넣지 않으므로 ID가 같다.
+    """
+    first = await save_normal_tracks(db_session_factory)
+    second = await save_normal_tracks(db_session_factory)
+
+    async with db_engine.connect() as connection:
+        state = await stored_music(connection)
+
+    assert state["versions"] == [
+        ("track_a", 1, False),
+        ("track_a", 2, True),
+        ("track_b", 1, False),
+        ("track_b", 2, True),
+    ]
+    assert dict(second.segment_ids) == state["current_segments"]
+    assert set(second.segment_ids) == NORMAL_SEGMENT_NAMES
+    assert set(second.segment_ids.values()).isdisjoint(first.segment_ids.values())
+    assert second.model_ids == first.model_ids
+
+
+@pytest.mark.integration
+async def test_save_normal_tracks_takes_changed_tracks_and_returns_only_their_segments(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """넘긴 곡만 저장하고, 그 곡들의 현재 버전의 구간만 돌려준다."""
+    [_, track_b] = normal_state_tracks()
+
+    stored = await save_normal_tracks(db_session_factory, [track_b])
+
+    async with db_engine.connect() as connection:
+        state = await stored_music(connection)
+    assert state["tracks"] == [("track_b", False)]
+    assert dict(stored.segment_ids) == state["current_segments"]
+    assert set(stored.segment_ids) == {"b1"}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("books_first", [True, False])
+async def test_save_normal_tracks_and_books_can_be_called_in_either_order(
+    db_engine: AsyncEngine,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    books_first: bool,
+) -> None:
+    """책의 도우미와 곡의 도우미를 어느 쪽을 먼저 불러도 둘 다 저장되고 모델의 ID가 같다."""
+    if books_first:
+        books = await save_normal_books(db_session_factory)
+        tracks = await save_normal_tracks(db_session_factory)
+    else:
+        tracks = await save_normal_tracks(db_session_factory)
+        books = await save_normal_books(db_session_factory)
+
+    async with db_engine.connect() as connection:
+        music = await stored_music(connection)
+        state = await stored_state(connection)
+    assert tracks.model_ids == books.model_ids
+    assert dict(tracks.segment_ids) == music["current_segments"]
+    assert set(books.scene_ids) == NORMAL_SCENE_NAMES
+    assert state["versions"] == [("book-a", 1, False), ("book-a", 2, True), ("book-b", 1, True)]
+
+
+@pytest.mark.integration
+async def test_save_normal_tracks_rejects_segment_ids_repeated_across_tracks(
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    track_a, track_b = normal_state_tracks()
+    track_b = replace(track_b, segments=(replace(track_b.segments[0], external_id="a1"),))
+
+    with pytest.raises(ValueError):
+        await save_normal_tracks(db_session_factory, [track_a, track_b])
+
+
+@pytest.mark.integration
+def test_store_normal_tracks_stores_the_normal_state_with_its_own_engine(clean_db: str) -> None:
+    """동기 테스트에서 부른다. 저장한 것이 다른 엔진에서 보여야 커밋한 것이다."""
+    stored = store_normal_tracks(clean_db)
+
+    async def read() -> dict[str, Any]:
+        engine = create_engine(clean_db)
+        try:
+            async with engine.connect() as connection:
+                return await stored_music(connection)
+        finally:
+            await engine.dispose()
+
+    state = asyncio.run(read())
+    assert state["tracks"] == [("track_a", False), ("track_b", False)]
+    assert dict(stored.segment_ids) == state["current_segments"]
+    assert set(stored.segment_ids) == NORMAL_SEGMENT_NAMES
+    assert dict(stored.model_ids) == {M4: state["models"][M4], OTHER4: state["models"][OTHER4]}
