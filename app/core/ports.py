@@ -1,17 +1,20 @@
 """핵심 로직이 바깥 세계에 기대하는 기능의 약속(포트). 구조는 docs/ARCHITECTURE.md 8절에 있다.
 
 이 파일에는 선언만 둔다. 포트는 특정 기술의 이름을 알지 못하며, 실제 구현은 app/adapters/의
-어댑터나 기능 폴더의 repository가 맡는다. 그 기능의 Epic이 필요한 포트만 여기에 더한다.
+어댑터나 기능 폴더의 repository가 맡는다. 그 기능의 Epic이 필요한 포트만 여기에 더한다. 바깥
+세계와 닿는 포트(IdentityProvider, BundleReader, ObjectStorage, Spotify 연결 service의
+SpotifyProvider와 TokenCipher)는 app/adapters/의 어댑터가 구현한다.
 
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
 로그인 service의 AuthStore, 묶음 적재 service의 BookStore와 MusicStore, 독자용 조회 service의
 BookReader와 ReadingProgressStore, 관리자용 조회 service의 BookInspector와 TrackInspector, 위치
-알림 service의 SceneReader, VectorSearch, RecommendationStore)과 그 약속이 주고받는 레코드도
-포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
+알림 service의 SceneReader, VectorSearch, RecommendationStore, Spotify 연결 service의
+SpotifyConnectionStore)과 그 약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이
+파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
@@ -1204,4 +1207,202 @@ class RecommendationStore(Protocol):
         없는 선곡 ID와 다른 사용자의 선곡 ID는 구별되지 않으며 둘 다 None이다(ADR-072). 그 기록의
         장면이 옛 버전의 장면이어도 그 장면 ID를 그대로 돌려준다.
         """
+        ...
+
+
+# --- Spotify 연결 (ADR-073, ADR-075) ---------------------------------------------------
+#
+# 네 예외는 서로 상속하지 않고 모두 Exception을 바로 상속한다. Spotify 연결의 service가 "그 연결을
+# 더는 받지 않는다"(연결을 지운다)와 "일반 실패"(연결을 그대로 둔다)를 타입으로 가르므로, 한쪽이
+# 다른 쪽의 하위 클래스이면 잡는 순서에 따라 연결이 잘못 지워지거나 남는다.
+#
+# 네 예외의 메시지에는 원인만 적는다. access token, refresh token, 인가 코드, client secret, 암호화
+# 키, 암호문, 응답의 본문을 넣지 않는다. 메시지가 로그와 오류 응답에 남을 수 있기 때문이다.
+
+
+class SpotifyError(Exception):
+    """Spotify와의 통신이나 응답의 일반 실패.
+
+    시간 초과, 연결 실패, 오류 응답, 해석할 수 없는 응답이 모두 이것이다. 부르는 쪽은 연결을
+    그대로 둔다. 어댑터는 httpx의 예외를 그대로 올리지 않고 이것으로 바꾼다(ADR-073).
+    """
+
+
+class SpotifyGrantRevokedError(Exception):
+    """Spotify가 그 refresh token을 더는 받지 않는다(invalid_grant).
+
+    refresh token으로 access token을 받을 때에만 난다. 부르는 쪽은 그 연결을 지운다. 상태 코드만
+    보고 가르지 않으며, 그 밖의 실패는 SpotifyError다(ADR-073).
+    """
+
+
+class SpotifyNotConfiguredError(Exception):
+    """설정값이 없거나 맞지 않아 Spotify 연결을 쓸 수 없다.
+
+    메시지에는 문제가 된 설정값의 이름만 넣고 값은 넣지 않는다(ADR-073).
+    """
+
+
+class TokenDecryptError(Exception):
+    """복호화할 수 없는 값이다. 다른 키로 만든 값이거나 깨진 값이다.
+
+    어댑터는 암호화 도구의 예외를 그대로 올리지 않고 이것으로 바꾼다. 메시지에 받은 값을 넣지
+    않는다(ADR-073).
+    """
+
+
+@dataclass(frozen=True)
+class SpotifyTokens:
+    """인가 코드를 바꿔 받은 토큰과 사용자가 동의한 권한.
+
+    scope는 Spotify가 응답한 권한이며 공백으로 나눈 문자열이다. 백엔드가 요청한 권한이 아니다.
+    토큰은 repr에 드러나지 않는다. 레코드가 로그나 예외의 문구에 찍혀도 값이 남지 않게 하기
+    위해서다. 같음의 비교에는 토큰도 든다.
+    """
+
+    access_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
+    scope: str
+
+
+@dataclass(frozen=True)
+class SpotifyAccessToken:
+    """refresh token으로 받은 access token과 그 유효 시간(초).
+
+    refresh_token은 Spotify가 새 refresh token을 함께 주었을 때에만 그 값이고, 주지 않았으면
+    None이다. 없을 때 옛 값을 담지 않는다. 토큰은 repr에 드러나지 않는다.
+    """
+
+    access_token: str = field(repr=False)
+    expires_in_seconds: int
+    refresh_token: str | None = field(repr=False)
+
+
+class SpotifyProvider(Protocol):
+    """Spotify의 계정 서비스와 통신하는 바깥 서비스(docs/ARCHITECTURE.md 8절, ADR-073).
+
+    app/adapters/spotify.py의 어댑터가 구조적으로 만족하며, create_app()이 app/core/spotify.py의
+    set_spotify_provider_factory로 넣는다. 부르는 쪽은 get_spotify_provider로 받는다.
+
+    - 이름과 기능은 Spotify가 하는 일 그대로다. 서비스의 이름을 받는 매개변수나 다른 스트리밍
+      서비스와 함께 쓸 공통 상위 인터페이스를 두지 않는다(ADR-075).
+    - 곡을 재생하거나 검색하는 기능, 프로필을 돌려주는 기능이 없다. 백엔드는 Spotify의 재생 API와
+      검색 API를 부르지 않는다(ADR-073).
+    - 설정이 맞지 않을 때의 구현체는 다섯 기능 모두 SpotifyNotConfiguredError를 던진다.
+    """
+
+    def ensure_configured(self) -> None:
+        """쓸 수 있는 상태인지 확인한다. 네트워크에 요청하지 않는다.
+
+        쓸 수 있으면 아무 일도 하지 않고, 설정값이 비어 있거나 맞지 않으면
+        SpotifyNotConfiguredError를 던진다.
+        """
+        ...
+
+    def authorization_url(self, *, state: str) -> str:
+        """state를 붙인 Spotify 동의 화면의 주소.
+
+        네트워크에 요청하지 않으며, 주소에 client secret을 담지 않는다.
+        """
+        ...
+
+    async def exchange_code(self, code: str) -> SpotifyTokens:
+        """인가 코드를 access token, refresh token, 동의한 권한으로 바꾼다.
+
+        셋 가운데 하나라도 응답에 없으면 실패다. 통신의 실패, 오류 응답, 해석할 수 없는 응답은 모두
+        SpotifyError다. 이 기능은 SpotifyGrantRevokedError를 던지지 않는다.
+        """
+        ...
+
+    async def is_registered(self, access_token: str) -> bool:
+        """그 access token의 계정이 이 앱에 등록되어 있으면 True, 등록되어 있지 않으면 False다.
+
+        그 밖의 응답과 통신의 실패는 SpotifyError다. Spotify가 준 프로필의 내용은 돌려주지도
+        남기지도 않는다.
+        """
+        ...
+
+    async def refresh_access_token(self, refresh_token: str) -> SpotifyAccessToken:
+        """refresh token으로 access token과 유효 시간(초)을 받는다.
+
+        Spotify가 새 refresh token을 함께 주었으면 refresh_token에 담고, 주지 않았으면 None이다.
+        받은 값을 버리지 않고, 없을 때 옛 값을 새 값인 것처럼 담지 않는다. Spotify가 그 refresh
+        token을 더는 받지 않는다고 답하면 SpotifyGrantRevokedError, 그 밖의 실패는 SpotifyError다.
+        """
+        ...
+
+
+class TokenCipher(Protocol):
+    """토큰을 암호화하고 복호화하는 도구(docs/ARCHITECTURE.md 8절, ADR-073, ADR-075).
+
+    app/adapters/token_cipher.py의 어댑터가 구조적으로 만족하며, create_app()이
+    app/core/spotify.py의 set_token_cipher_factory로 넣는다. 부르는 쪽은 get_token_cipher로 받는다.
+
+    - 서비스를 모른다. 문자열을 받아 문자열을 돌려주며, 이름과 시그니처에 서비스의 이름이 없다.
+      스트리밍 서비스들이 함께 쓰는 도구이기 때문이다(ADR-075).
+    - 두 기능 모두 동기 함수이고 네트워크에 요청하지 않는다.
+    - 설정이 맞지 않을 때의 구현체는 두 기능 모두 SpotifyNotConfiguredError를 던진다.
+    """
+
+    def encrypt(self, plaintext: str) -> str:
+        """평문을 암호문으로 바꾼다. 암호문은 평문을 담고 있지 않다."""
+        ...
+
+    def decrypt(self, ciphertext: str) -> str:
+        """암호문을 평문으로 되돌린다.
+
+        다른 키로 만든 값이나 깨진 값이면 TokenDecryptError를 던진다.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class SpotifyConnection:
+    """사용자 한 명의 Spotify 연결(spotify_connections의 행 하나).
+
+    refresh_token_encrypted는 TokenCipher로 암호화한 refresh token이고, scope는 사용자가 동의한
+    권한이다. 암호문도 repr에 드러나지 않는다.
+    """
+
+    refresh_token_encrypted: str = field(repr=False)
+    scope: str
+
+
+class SpotifyConnectionStore(Protocol):
+    """Spotify 연결의 service(app/spotify/service.py)가 연결을 저장하는 곳(ADR-033, ADR-073).
+
+    app/spotify/repository.py의 저장소가 구조적으로 만족하고, app/spotify/router.py가 그 의존성
+    함수로 넣는다.
+
+    - 받고 돌려주는 토큰은 암호문뿐이다. 기능이 받는 것은 사용자의 ID, 암호문, 권한뿐이며, 평문의
+      토큰이나 서비스의 이름을 받는 인자가 없다. 그래서 평문의 토큰을 데이터베이스에 넘기는 코드를
+      쓸 수 없다(ADR-073, ADR-075).
+    - access token, 만료 시각, Spotify의 프로필을 다루는 기능이 없고, 연결 여부만 조회하는 기능도
+      없다. 읽는 길은 잠그고 읽는 기능 하나다(ADR-073).
+    - 네 기능은 커밋하지 않는다. 트랜잭션의 끝은 요청의 데이터베이스 세션이 정한다.
+    """
+
+    async def lock_connection(self, user_id: UUID) -> SpotifyConnection | None:
+        """그 사용자의 연결 한 줄을 잠그고 읽는다(SELECT … FOR UPDATE).
+
+        다른 트랜잭션이 그 줄을 잠그고 있으면 끝날 때까지 기다린 뒤, 그때 저장되어 있는 값을
+        돌려준다. 연결이 없으면 기다리지 않고 None이다. 잠금은 트랜잭션이 끝날 때 풀린다.
+        """
+        ...
+
+    async def upsert_connection(
+        self, user_id: UUID, *, refresh_token_encrypted: str, scope: str
+    ) -> None:
+        """그 사용자의 연결을 넣거나, 이미 있으면 암호문, 권한, updated_at을 바꾼다.
+
+        created_at은 그대로 둔다. 사용자마다 한 줄을 지킨다.
+        """
+        ...
+
+    async def update_refresh_token(self, user_id: UUID, refresh_token_encrypted: str) -> None:
+        """그 사용자의 연결의 암호문과 updated_at만 바꾼다. 권한은 그대로 둔다."""
+        ...
+
+    async def delete_connection(self, user_id: UUID) -> None:
+        """그 사용자의 연결만 지운다. 연결이 없어도 오류를 내지 않는다."""
         ...

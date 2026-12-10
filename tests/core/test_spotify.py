@@ -21,17 +21,17 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
+from fastapi import Depends, FastAPI, Request
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app.core.config import Settings, get_settings
 from app.core.spotify import (
     get_spotify_provider,
     get_token_cipher,
     set_spotify_provider_factory,
     set_token_cipher_factory,
 )
-from fastapi import Depends, FastAPI, Request
-from fastapi.testclient import TestClient
-from pydantic import ValidationError
-
-from app.core.config import Settings, get_settings
 from app.main import create_app
 from tests.support.imports import imported_modules
 from tests.support.settings import SETTING_ENV_NAMES
@@ -344,8 +344,9 @@ def test_setting_one_factory_does_not_drop_the_object_of_the_other_port(
 
 # spotify.py가 import해도 되는 모듈의 맨 앞 이름. app의 모듈은 app.core의 것만 된다. 어댑터
 # (httpx를 쓰는 app/adapters/spotify.py, cryptography를 쓰는 app/adapters/token_cipher.py)와 기능
-# 폴더(app/spotify/)는 create_app()이 넣는다(docs/ARCHITECTURE.md 8절, ADR-029).
-SPOTIFY_ALLOWED_TOP_MODULES = {"collections", "threading", "fastapi", "app"}
+# 폴더(app/spotify/)는 create_app()이 넣는다(docs/ARCHITECTURE.md 8절, ADR-029). typing은 두 포트가
+# 함께 쓰는 내부 함수의 반환 타입을 적는 데 쓴다.
+SPOTIFY_ALLOWED_TOP_MODULES = {"collections", "threading", "typing", "fastapi", "app"}
 
 
 def test_spotify_module_imports_neither_adapters_nor_feature_folders() -> None:
