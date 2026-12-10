@@ -320,3 +320,45 @@ def test_only_token_cipher_adapter_imports_cryptography() -> None:
 )
 def test_cryptography_import_detector(source: str, found: bool) -> None:
     assert ("cryptography" in imported_packages(source)) is found
+
+
+# --- ADR-073, TC-6.6.10: Spotify의 주소를 아는 곳 -----------------------------------------
+
+SPOTIFY_ADAPTER = "app/adapters/spotify.py"
+SPOTIFY_HOSTS = ("accounts.spotify.com", "api.spotify.com")
+# 어댑터가 부르는 주소는 이 셋뿐이다(동의 화면의 주소는 만들기만 한다).
+SPOTIFY_ADDRESSES = (
+    "https://accounts.spotify.com/authorize",
+    "https://accounts.spotify.com/api/token",
+    "https://api.spotify.com/v1/me",
+)
+# 백엔드는 Spotify의 재생 API와 검색 API를 부르지 않는다(ADR-073).
+SPOTIFY_UNUSED_APIS = ("/v1/me/player", "/v1/search")
+
+
+def app_files_containing(text: str) -> set[str]:
+    """`app/` 아래에서 내용(주석과 독스트링 포함)에 그 글자가 든 파일의 경로(레포 최상위 기준)."""
+    return {
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in sorted(APP_DIR.rglob("*.py"))
+        if text in path.read_text(encoding="utf-8")
+    }
+
+
+def test_spotify_adapter_has_the_three_addresses_and_no_playback_or_search_api() -> None:
+    """TC-6.6.10: 어댑터의 주소는 셋이고, 재생 API와 검색 API의 주소는 어디에도 없다."""
+    source = (REPO_ROOT / SPOTIFY_ADAPTER).read_text(encoding="utf-8")
+    # 전제: 읽은 것이 어댑터의 내용이다. 비어 있거나 다른 파일이면 아래 검사는 언제나 초록이다.
+    assert [address for address in SPOTIFY_ADDRESSES if address not in source] == []
+
+    assert [api for api in SPOTIFY_UNUSED_APIS if api in source] == []
+
+
+def test_only_spotify_adapter_knows_spotify_addresses() -> None:
+    """TC-6.6.10: `app/` 안에서 Spotify의 주소가 든 파일은 Spotify 어댑터 하나뿐이다.
+
+    부분집합이 아니라 같음으로 확인한다. service, 저장소, 공통 층(app/core/)은 SpotifyProvider
+    포트에만 기대고 Spotify의 주소를 모른다(ADR-073, ADR-075).
+    """
+    for host in SPOTIFY_HOSTS:
+        assert app_files_containing(host) == {SPOTIFY_ADAPTER}, host

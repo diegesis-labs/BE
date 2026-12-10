@@ -172,3 +172,103 @@ def test_default_documentation_paths_are_closed(client: TestClient, path: str) -
     response = client.get(path)
 
     assert response.status_code == 404
+
+
+# --- TC-6.6.9: Spotify의 설정값이 맞지 않아도 앱이 뜬다 --------------------------------------
+
+SPOTIFY_SETTING_NAMES = (
+    "SPOTIFY_CLIENT_ID",
+    "SPOTIFY_CLIENT_SECRET",
+    "SPOTIFY_TOKEN_ENCRYPTION_KEY",
+)
+
+
+def use_spotify_env(monkeypatch: pytest.MonkeyPatch, changes: dict[str, str] | None) -> None:
+    """Spotify의 세 값을 환경변수에 넣는다. changes가 None이면 세 값을 아예 넣지 않는다.
+
+    나머지 값은 모두 맞는 값이다. 암호화 키는 그때 만들며, 이 레포는 공개이므로 키의 글자를 파일에
+    적지 않는다.
+    """
+    from cryptography.fernet import Fernet
+
+    from tests.support.settings import (
+        TEST_SPOTIFY_CLIENT_ID,
+        TEST_SPOTIFY_CLIENT_SECRET,
+        TEST_SPOTIFY_FRONTEND_URL,
+    )
+
+    monkeypatch.setenv("FRONTEND_URL", TEST_SPOTIFY_FRONTEND_URL)
+    if changes is not None:
+        values = {
+            "SPOTIFY_CLIENT_ID": TEST_SPOTIFY_CLIENT_ID,
+            "SPOTIFY_CLIENT_SECRET": TEST_SPOTIFY_CLIENT_SECRET,
+            "SPOTIFY_TOKEN_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
+            **changes,
+        }
+        for name, value in values.items():
+            monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"SPOTIFY_CLIENT_ID": ""}, id="client-id-empty"),
+        pytest.param({"SPOTIFY_CLIENT_SECRET": ""}, id="client-secret-empty"),
+        pytest.param({"SPOTIFY_TOKEN_ENCRYPTION_KEY": ""}, id="encryption-key-empty"),
+        pytest.param(None, id="all-missing"),
+        pytest.param({"SPOTIFY_TOKEN_ENCRYPTION_KEY": "not-a-fernet-key"}, id="key-not-fernet"),
+    ],
+)
+def test_app_with_bad_spotify_settings_serves_health_and_has_failing_ports(
+    app_env: None, monkeypatch: pytest.MonkeyPatch, changes: dict[str, str] | None
+) -> None:
+    """TC-6.6.9: Spotify의 값이 비어 있거나 키가 틀려도 앱이 뜨고 헬스체크에 200을 준다(ADR-073).
+
+    그 앱이 넣은 두 포트는 모두 "설정이 맞지 않을 때의 구현체"다. 암호화 키만 틀려도
+    SpotifyProvider가, Client ID만 비어도 TokenCipher가 그 구현체다.
+    """
+    from fastapi import Request
+
+    from app.adapters.spotify import UnconfiguredSpotifyProvider, UnconfiguredTokenCipher
+    from app.core.spotify import get_spotify_provider, get_token_cipher
+    from app.main import create_app
+
+    use_spotify_env(monkeypatch, changes)
+    if changes is None:
+        # 전제: 세 값은 환경변수에도 설정에도 없다.
+        assert all(name not in os.environ for name in SPOTIFY_SETTING_NAMES)
+        assert get_settings().spotify_client_id == ""
+    app = create_app()
+
+    with TestClient(app) as test_client:
+        response = test_client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    request = Request({"type": "http", "app": app})
+    assert isinstance(get_spotify_provider(request), UnconfiguredSpotifyProvider)
+    assert isinstance(get_token_cipher(request), UnconfiguredTokenCipher)
+
+
+def test_app_with_good_spotify_settings_has_the_two_adapters(
+    app_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """create_app()이 넣는 두 포트는 설정으로 만든 Spotify 어댑터와 Fernet 어댑터다(ADR-073)."""
+    from fastapi import Request
+
+    from app.adapters.spotify import SpotifyWebProvider
+    from app.adapters.token_cipher import FernetTokenCipher
+    from app.core.spotify import get_spotify_provider, get_token_cipher
+    from app.main import create_app
+
+    use_spotify_env(monkeypatch, {})
+    app = create_app()
+
+    with TestClient(app) as test_client:
+        response = test_client.get("/api/health")
+
+    assert response.status_code == 200
+    request = Request({"type": "http", "app": app})
+    assert isinstance(get_spotify_provider(request), SpotifyWebProvider)
+    assert isinstance(get_token_cipher(request), FernetTokenCipher)
