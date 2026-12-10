@@ -21,6 +21,7 @@
   문자열)은 질의를 보내기 전에 가려 "없음"으로 돌려준다. 질의의 예외를 잡아 바꾸지 않는다. 실패한
   문장은 그 트랜잭션의 뒤 문장을 모두 실패시키고, 예외를 넓게 잡으면 다른 오류까지 숨기기
   때문이다(ADR-054).
+- 언급된 곡의 항목과 쌍은 등록표(app/core/streaming.py)로 서로 바꾼다(ADR-075).
 
 ORM 객체가 아니라 문장을 실행하고, 포트의 레코드(app/core/ports.py)를 받고 돌려준다(ADR-029).
 """
@@ -29,7 +30,9 @@ import math
 import re
 import struct
 import uuid
+from collections.abc import Mapping, Sequence
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
+from typing import Any
 
 from sqlalchemy import ARRAY, Text, and_, bindparam, func, insert, null, select, update
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
@@ -63,6 +66,7 @@ from app.core.ports import (
     MentionedTrack,
     SceneToStore,
 )
+from app.core.streaming import fields_from_refs, read_refs
 
 # 평가 라벨의 tags와 gems가 없으면 SQL의 NULL로 넣는다. JSONB의 기본 동작은 파이썬의 None을 JSON의
 # null로 넣으므로, 이 두 값은 None을 SQL의 NULL로 넣는 타입으로 묶는다(ARCHITECTURE.md 6절).
@@ -564,10 +568,7 @@ class BooksRepository:
                     arousal=_from_real(row.arousal),
                     tags=None if row.tags is None else tuple(row.tags),
                     gems=None if row.gems is None else tuple(row.gems),
-                    mentioned_tracks=tuple(
-                        MentionedTrack(title=track["title"], artist=track.get("artist"))
-                        for track in row.mentioned_tracks
-                    ),
+                    mentioned_tracks=_mentioned_tracks_from_json(row.mentioned_tracks),
                     embedding_models=tuple(row.model_names),
                 )
                 for row in scenes
@@ -625,6 +626,10 @@ class BooksRepository:
 
         파라미터의 목록으로 실행하면 SQLAlchemy가 여러 행을 묶은 INSERT로 보낸다. 그래서 장면의 수가
         늘어도 데이터베이스와 주고받는 횟수는 늘지 않는다.
+
+        언급된 곡의 항목은 title, artist와 등록표의 모든 필드를 키로 가진다(fields_from_refs). 쌍이
+        없는 서비스의 필드도 키를 빼지 않고 JSON의 null을 담으며, artist가 없어도 null을 담는다.
+        곡의 순서와 수는 받은 그대로이고, 같은 곡 ID의 곡을 하나로 줄이지 않는다(ADR-068).
         """
         if not scenes:
             return
@@ -642,7 +647,11 @@ class BooksRepository:
                     "p_tags": None if scene.tags is None else list(scene.tags),
                     "p_gems": None if scene.gems is None else list(scene.gems),
                     "p_mentioned_tracks": [
-                        {"title": track.title, "artist": track.artist}
+                        {
+                            "title": track.title,
+                            "artist": track.artist,
+                            **fields_from_refs(track.refs),
+                        }
                         for track in scene.mentioned_tracks
                     ],
                 }
@@ -661,6 +670,25 @@ class BooksRepository:
         ]
         if embeddings:
             await self._session.execute(_INSERT_SCENE_EMBEDDINGS, embeddings)
+
+
+def _mentioned_tracks_from_json(items: Sequence[Mapping[str, Any]]) -> tuple[MentionedTrack, ...]:
+    """저장된 scenes.mentioned_tracks의 목록을 언급된 곡의 튜플로 바꾼다.
+
+    곡의 순서와 수는 저장된 그대로다. artist 키가 없거나 null이면 artist는 None이다. 쌍은 등록표의
+    기능(read_refs)으로 읽으므로 등록표의 순서이고, 표에 없는 키는 읽지 않는다. 장면을 읽는 기능은
+    모두 이 함수를 써서, 읽는 곳마다 같은 곡을 돌려준다.
+
+    - 등록표의 필드가 없는 항목은 쌍이 없는 곡이며 오류가 아니다. 이 모양은 스트리밍 서비스의 곡
+      ID를 받기 전에 적재된 장면의 항목이고, 저장된 값을 고치지 않고 그대로 읽는다(ADR-068).
+    - 형식을 따지지 않는다. read_refs가 돌려주는 invalid_fields는 보지 않으므로, SQL로 넣은 형식이
+      틀린 값은 예외 없이 쌍이 없는 곡으로 읽힌다. 형식의 검사는 적재할 때 검증 로직이 끝낸
+      일이고, 읽기가 저장된 값 때문에 실패하면 그 챕터를 볼 길이 없어진다.
+    """
+    return tuple(
+        MentionedTrack(title=item["title"], artist=item.get("artist"), refs=read_refs(item).refs)
+        for item in items
+    )
 
 
 def _storable_text(value: str) -> bool:
