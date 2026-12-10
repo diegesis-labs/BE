@@ -1006,3 +1006,23 @@ def test_fake_reading_progress_store_satisfies_reading_progress_store_port() -> 
     store: ReadingProgressStore = FakeReadingProgressStore()
 
     assert isinstance(store, FakeReadingProgressStore)
+
+
+def test_books_repository_satisfies_reading_progress_store_port() -> None:
+    """BooksRepository는 독자용 service의 ReadingProgressStore를 만족하고, 의존성 함수가 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 두 메서드가 코루틴 함수인지 본다. 같은 repository가 BookReader도 만족한다.
+    """
+    session = cast(AsyncSession, object())
+    repository = BooksRepository(session)
+    store: ReadingProgressStore = repository
+    reader: BookReader = repository
+    from_dependency: ReadingProgressStore = get_books_repository(session)
+
+    assert store is reader
+    assert isinstance(from_dependency, BooksRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(BooksRepository, name))
+        for name in public_methods(ReadingProgressStore)
+    )
