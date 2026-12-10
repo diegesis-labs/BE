@@ -13,6 +13,8 @@
 - TC-3.6.4: 입력 파일이 없으면 README의 절 이름을 알리고 0이 아닌 코드로 끝나며, 파일을 만들지
   않는다.
 - TC-3.6.5(integration): 만든 묶음 하나를 관리자의 쿠키로 두 번 올리면 버전 1과 2로 적재된다.
+- TC-6.1.10(E6 S6.1): 언급된 곡 가운데 `Gymnopédies: No. 1`과 `Clair de lune`의 항목에만 사람이
+  고른 Spotify 트랙 ID가 받은 값 그대로 있고(D-68), 검증을 마친 곡의 쌍도 그 값이다.
 
 입력은 테스트 안에서 만든다. 책이 둘이고, 책마다 챕터가 둘 이상이며, 챕터마다 문단이 여섯 개
 이상이다. 문단마다 문장의 수를 다르게 두어, 장면을 문장의 수로 자르면 문단의 중간에서 끊기게 한다.
@@ -28,6 +30,7 @@ import ast
 import json
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -44,11 +47,12 @@ from fastapi.testclient import TestClient
 
 from app.adapters.bundle import ZipBundleReader
 from app.admin.validation import validate_book_bundle
-from app.core.ports import EmbeddingModelInfo
+from app.core.ports import EmbeddingModelInfo, StreamingTrackRef
 from app.main import create_app
 from scripts.make_sample_bundles import main
 from tests.admin.test_router_integration import add_admin_login, upload
 from tests.support.settings import SETTING_ENV_NAMES
+from tests.support.streaming import ID1, ID2
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "make_sample_bundles.py"
@@ -803,6 +807,86 @@ def test_입력이_JSON이_아니면_알리고_아무_파일도_만들지_않는
     assert code != 0
     assert "JSON" in capsys.readouterr().err
     assert files_in(output_dir) == []
+
+
+# --- TC-6.1.10 ----------------------------------------------------------------------------
+
+# 예시 묶음의 언급된 곡의 제목과, 사람이 Spotify에서 곡을 확인하고 고른 트랙 ID(D-68). 값은 step
+# 파일에 적혀 온 것을 글자 그대로 옮겼으며, 스크립트의 상수에서 가져오지 않는다.
+GYMNOPEDIE = "Gymnopédies: No. 1"
+CLAIR_DE_LUNE = "Clair de lune"
+ARIRANG = "Arirang"
+CHOSEN_SPOTIFY_TRACK_IDS = {
+    GYMNOPEDIE: "0hZBK2IS2uKdWVwEWXX1vB",
+    CLAIR_DE_LUNE: "6Er8Fz6fuZNi5cvwQjv1ya",
+}
+SPOTIFY_TRACK_ID_FIELD = "spotify_track_id"
+# Spotify 트랙 ID의 형식(docs/AI_CONTRACT.md 4.3절, ADR-068). 문자열 전체가 맞아야 한다.
+SPOTIFY_TRACK_ID_FORMAT = re.compile(r"[0-9A-Za-z]{22}")
+
+
+def test_예시_묶음의_두_곡에만_사람이_고른_Spotify_트랙_ID가_있고_검증을_지나_쌍이_된다(
+    made: Path,
+) -> None:
+    """TC-6.1.10.
+
+    두 곡의 값은 제목마다 받은 값과 글자 그대로 견준다. 형식만 맞는 다른 값, 두 곡의 값을 서로
+    바꾼 것, 두 곡에 같은 값을 넣은 것을 걸러 내기 위해서다. `Arirang`에는 ID가 없다. 만든 묶음은
+    백엔드의 검증을 오류 없이, 이 필드를 무시한 필드로 알리지 않고 지나며, 검증을 마친 곡의 쌍이
+    받은 값이다. 두 번 만든 zip이 바이트까지 같다는 것은 TC-3.6.2의 테스트가 본다.
+    """
+    reader = ZipBundleReader(max_uncompressed_bytes=MAX_UNCOMPRESSED_BYTES)
+    for book_id in BOOK_IDS:
+        path = made / f"{book_id}.zip"
+        tracks = [track for scene in unzip(path).scenes for track in scene["mentioned_tracks"]]
+        titles = [track["title"] for track in tracks]
+
+        # 전제: 세 곡이 하나 이상씩 있고, 다른 곡은 없다. 없으면 아래의 단언이 아무것도 보지 않는다.
+        for title in (GYMNOPEDIE, CLAIR_DE_LUNE, ARIRANG):
+            assert title in titles, (book_id, title)
+        assert set(titles) == {GYMNOPEDIE, CLAIR_DE_LUNE, ARIRANG}, book_id
+
+        # 묶음의 항목. 두 곡은 키가 title, artist, spotify_track_id의 순서이고 값이 받은 그대로다.
+        written: dict[str, set[str]] = {GYMNOPEDIE: set(), CLAIR_DE_LUNE: set()}
+        for track in tracks:
+            if track["title"] == ARIRANG:
+                assert track.get(SPOTIFY_TRACK_ID_FIELD) is None, (book_id, track)
+                continue
+            assert list(track) == ["title", "artist", SPOTIFY_TRACK_ID_FIELD], (book_id, track)
+            assert track[SPOTIFY_TRACK_ID_FIELD] == CHOSEN_SPOTIFY_TRACK_IDS[track["title"]], (
+                book_id,
+                track,
+            )
+            written[track["title"]].add(track[SPOTIFY_TRACK_ID_FIELD])
+
+        # 묶음에 적힌 두 값은 서로 다르고, testcase.md의 예시 값이 아니며, 형식에 맞는다.
+        [gymnopedie_id] = written[GYMNOPEDIE]
+        [clair_de_lune_id] = written[CLAIR_DE_LUNE]
+        assert gymnopedie_id != clair_de_lune_id
+        assert {gymnopedie_id, clair_de_lune_id}.isdisjoint({ID1, ID2})
+        assert SPOTIFY_TRACK_ID_FORMAT.fullmatch(gymnopedie_id)
+        assert SPOTIFY_TRACK_ID_FORMAT.fullmatch(clair_de_lune_id)
+
+        # 백엔드의 검증. 오류와 무시한 필드가 없고, 검증을 마친 곡의 쌍이 받은 값이다.
+        bundle = reader.read(path.read_bytes())
+        assert bundle.errors == []
+        result = validate_book_bundle(
+            bundle,
+            registered_models=[EmbeddingModelInfo(name="test-random", dim=512)],
+            accepted_schema_version_no=1,
+        )
+        assert result.errors == ()
+        assert result.ignored_fields == ()
+        assert result.book is not None
+        validated = [track for scene in result.book.scenes for track in scene.mentioned_tracks]
+        assert [track.title for track in validated] == titles
+        for track in validated:
+            expected = (
+                ()
+                if track.title == ARIRANG
+                else (StreamingTrackRef("spotify", CHOSEN_SPOTIFY_TRACK_IDS[track.title]),)
+            )
+            assert track.refs == expected, (book_id, track)
 
 
 # --- TC-3.6.5 -----------------------------------------------------------------------------
