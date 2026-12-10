@@ -1,8 +1,9 @@
-"""검증을 마친 책을 저장하고, 등록된 임베딩 모델과 저장된 책을 읽는 repository.
+"""검증을 마친 책을 저장하고, 등록된 임베딩 모델과 저장된 책을 읽고, 읽은 위치를 저장하고 읽는
+repository.
 
 스키마는 docs/ARCHITECTURE.md 6절에, 저장의 순서는 docs/API.md 4.9절의 동작 순서에, 독자용 읽기의
-대상과 순서는 docs/API.md 4.5절과 4.6절에, 관리자용 읽기의 대상과 순서는 docs/API.md 4.11절에 있다.
-이 모듈이 지키는 것은 다음과 같다.
+대상과 순서는 docs/API.md 4.5절과 4.6절에, 관리자용 읽기의 대상과 순서는 docs/API.md 4.11절에, 읽은
+위치를 저장하는 요청은 docs/API.md 4.7절에 있다. 이 모듈이 지키는 것은 다음과 같다.
 
 - 커밋하지 않는다. 트랜잭션의 경계는 get_db_session(app/core/database.py)이 정한다. 책의 정보, 새
   버전, 챕터, 장면, 벡터가 한 트랜잭션이어야 저장 중에 문제가 생겼을 때 전부 되돌려진다(ADR-019).
@@ -22,6 +23,12 @@
   문장은 그 트랜잭션의 뒤 문장을 모두 실패시키고, 예외를 넓게 잡으면 다른 오류까지 숨기기
   때문이다(ADR-054).
 - 언급된 곡의 항목과 쌍은 등록표(app/core/streaming.py)로 서로 바꾼다(ADR-075).
+- 읽은 위치(reading_progress)는 사용자와 책의 쌍마다 한 줄이다. 저장은 INSERT ... ON CONFLICT DO
+  UPDATE 한 문장으로 그 쌍의 줄만 넣거나 바꾸고, updated_at을 그때마다 now()로 적는다. 읽고 나서
+  넣거나 바꾸는 두 문장으로 쓰면 동시에 온 두 요청이 둘 다 넣으려다 하나가 실패한다(ADR-071).
+  책이나 챕터가 있는지, 문장 인덱스가 범위 안인지는 다시 확인하지 않는다. 검증은 service의 일이다.
+  읽을 때 최신 버전의 범위로 가리지 않고 저장된 값을 그대로 돌려주며, 책을 다시 저장할 때 읽은
+  위치를 지우거나 고치지 않는다(ADR-072).
 
 ORM 객체가 아니라 문장을 실행하고, 포트의 레코드(app/core/ports.py)를 받고 돌려준다(ADR-029).
 """
@@ -43,6 +50,7 @@ from app.books.models import (
     BookModel,
     BookVersionModel,
     ChapterModel,
+    ReadingProgressModel,
     SceneEmbeddingModel,
     SceneModel,
 )
@@ -64,6 +72,7 @@ from app.core.ports import (
     InspectedVersion,
     InspectedVersionEntry,
     MentionedTrack,
+    ReadingPosition,
     SceneToStore,
 )
 from app.core.streaming import fields_from_refs, read_refs
@@ -139,7 +148,8 @@ _MODEL_NAME_ORDER = EmbeddingModelModel.name.collate("C")
 
 
 class BooksRepository:
-    """BookStore, BookReader, BookInspector(app/core/ports.py)를 구조적으로 만족한다.
+    """BookStore, BookReader, BookInspector, ReadingProgressStore(app/core/ports.py)를 구조적으로
+    만족한다.
 
     책이나 버전을 지우고 임베딩 모델을 넣고 빼는 메서드는 두지 않는다. 그 일은 SQL로만 한다
     (ADR-043, D-58). 장면과 옛 버전을 읽는 기능은 독자용 포트에 없고 관리자용 포트에만 있다
@@ -304,6 +314,56 @@ class BooksRepository:
             title=row.title,
             paragraphs=row.content["paragraphs"],
         )
+
+    async def save_position(
+        self, user_id: uuid.UUID, book_id: str, position: ReadingPosition
+    ) -> None:
+        """그 사용자와 책의 읽은 위치를 넣거나 바꾼다. 문장 하나이고, 커밋하지 않는다.
+
+        INSERT ... ON CONFLICT (user_id, book_id) DO UPDATE로 그 쌍의 줄만 다룬다. updated_at은 넣을
+        때에도 바꿀 때에도 데이터베이스의 now()다. 검증을 마친 값만 받으므로 책이나 챕터를 찾지
+        않는다. 없는 사용자나 없는 책이면 외래 키 위반이 그대로 올라간다(ADR-071).
+        """
+        statement = pg_insert(ReadingProgressModel).values(
+            user_id=user_id,
+            book_id=book_id,
+            chapter_no=position.chapter_no,
+            first_sentence_idx=position.first_sentence_idx,
+            updated_at=func.now(),
+        )
+        await self._session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[ReadingProgressModel.user_id, ReadingProgressModel.book_id],
+                set_={
+                    "chapter_no": statement.excluded.chapter_no,
+                    "first_sentence_idx": statement.excluded.first_sentence_idx,
+                    "updated_at": func.now(),
+                },
+            )
+        )
+
+    async def get_position(self, user_id: uuid.UUID, book_id: str) -> ReadingPosition | None:
+        """그 사용자와 책의 읽은 위치를 문장 하나로 읽는다. 저장한 적이 없으면 None이다.
+
+        저장된 값을 그대로 돌려준다. 책의 최신 버전의 범위 안인지는 가리지 않으므로 책, 버전,
+        챕터를 함께 읽지 않는다. 그 일은 service가 한다(ADR-072). 데이터베이스가 담을 수 없는 책
+        ID는 그런 줄이 있을 수 없으므로 문장을 보내지 않고 None을 돌려준다.
+        """
+        if not _storable_text(book_id):
+            return None
+        row = (
+            await self._session.execute(
+                select(
+                    ReadingProgressModel.chapter_no, ReadingProgressModel.first_sentence_idx
+                ).where(
+                    ReadingProgressModel.user_id == user_id,
+                    ReadingProgressModel.book_id == book_id,
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        return ReadingPosition(chapter_no=row.chapter_no, first_sentence_idx=row.first_sentence_idx)
 
     async def inspect_books(self) -> list[InspectedBookEntry]:
         """책마다 책 정보, 최신 버전의 번호, 버전의 수를 처음 적재한 순서로 질의 하나로 읽는다.
