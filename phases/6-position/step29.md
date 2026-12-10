@@ -56,9 +56,9 @@ README에 Spotify 연결을 쓰는 방법과 저장된 연결을 지우는 SQL�
 **TC-6.9.3** (`integration`. 마이그레이션한 실제 데이터베이스, `clean_db`)
 
 - 상태를 만든다.
-  - `users`에 `reader`와 `other`를 넣는다(`add_login`이 `users`에 넣는 방법을 따른다. 로그인 상태는 필요 없다).
+  - `users`에 `reader`와 `other`를 넣는다. step 14가 `tests/support/recommendation.py`에 만든 `add_normal_users`를 쓰고, 사용자를 이 파일에서 다시 만들지 않는다. 로그인 상태는 필요 없다.
   - **`reader`와 `other`의 Spotify 연결**을 실제 저장소(`app/spotify/repository.py`)로 넣고 커밋한다. 암호문의 자리에는 `enc(refresh-1)` 같은 가짜 글자를 넣는다. 실제 키로 암호화하지 않아도 된다.
-  - **`reader`의 선곡 기록과 읽은 위치.** 책과 음악은 `tests/support/recommendation.py`의 `save_normal_books`와 `save_normal_tracks`로 만든다. **"정상 상태"를 이 파일에서 다시 만들지 않는다.** 책 ID는 그 파일의 상수 `BOOK_A`를 쓴다(testcase.md의 `book_a`를 글자 그대로 쓰지 않는다. `books.id`가 밑줄을 받지 않는다). 선곡 기록은 `reader`가 `book_a`의 장면에서 받은 후보로 실제 저장소(`RecommendationRepository`)로 넣고, 읽은 위치는 (`reader`, `book_a`)에 `BooksRepository.save_position`으로 넣는다. 앞 step의 README 테스트(`tests/infra/test_readme_bundle_sql.py`)에 선곡 기록을 넣는 도우미가 있으면 그것을 import해 쓴다.
+  - **`reader`의 선곡 기록과 읽은 위치.** 책과 음악은 `tests/support/recommendation.py`의 `save_normal_books`와 `save_normal_tracks`로 만든다. **"정상 상태"를 이 파일에서 다시 만들지 않는다.** 책 ID는 그 파일의 상수 `BOOK_A`를 쓴다(testcase.md의 `book_a`를 글자 그대로 쓰지 않는다. `books.id`가 밑줄을 받지 않는다). 선곡 기록은 `reader`가 `book_a`의 장면에서 받은 후보로 실제 저장소(`RecommendationRepository`)로 넣고, 읽은 위치는 (`reader`, `book_a`)에 `BooksRepository.save_position`으로 넣는다. 선곡 기록은 step 19가 `tests/infra/test_readme_bundle_sql.py`에 만든 도우미 `save_recommendation`을 import해 넣는다(그 이름이 없으면 그 파일에서 선곡 기록을 넣는 도우미를 찾아 쓴다).
 - 실행하기 전에 `users`, `recommendations`, `reading_progress`, `spotify_connections`의 행을 읽어 둔다(`fetch`). 넷 모두 비어 있지 않아야 한다(`spotify_connections`는 두 행이다). 빈 상태에서 "그대로"를 단언하면 아무것도 확인하지 못한다.
 - README의 "저장된 Spotify 연결 지우기" 절의 `sql` 블록을 `section_sql`로 **읽어서** `run_blocks`로 적힌 그대로 실행한다. 오류와 경고 없이 끝난다.
 - 실행한 뒤 **다른 연결로**(`fetch`) 읽는다. `spotify_connections`에 행이 없다. `users`, `recommendations`, `reading_progress`의 행은 실행하기 전과 **행 하나하나가 같다**(행의 수만 견주지 않는다).
