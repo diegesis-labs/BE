@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from app.adapters.bundle import ZipBundleReader
 from app.adapters.google import GoogleIdentityProvider
+from app.adapters.spotify import spotify_provider_from_settings, token_cipher_from_settings
 from app.adapters.storage import object_storage_from_settings
 from app.admin.books_router import router as admin_books_router
 from app.admin.router import router as admin_router
@@ -23,6 +24,7 @@ from app.core.errors import document_app_errors, register_error_handlers
 from app.core.gate import set_login_lookup_factory
 from app.core.json_body import document_json_bodies
 from app.core.origin import ORIGIN_MISMATCH, OriginCheckMiddleware, checks_origin
+from app.core.spotify import set_spotify_provider_factory, set_token_cipher_factory
 from app.core.storage import set_object_storage_factory
 from app.health.router import router as health_router
 from app.recommendation.router import router as recommendation_router
@@ -83,6 +85,13 @@ def create_app() -> FastAPI:
     # 두고, 음원을 쓰는 경로가 처음 요청을 받았을 때 만든다. R2의 설정값이 비어 있어도 만드는 일은
     # 실패하지 않고, 음원을 쓰는 기능만 실패한다(ADR-064, ADR-066).
     set_object_storage_factory(app, object_storage_from_settings)
+    # Spotify 연결의 두 어댑터 포트. Spotify와 통신하는 것은 Spotify 어댑터이고, refresh token을
+    # 암호화하는 것은 Fernet 어댑터다. 음원 저장소와 같이 설정으로 구현체를 만드는 함수를 넣어 두고,
+    # Spotify 연결의 경로가 처음 요청을 받았을 때 만든다. 두 함수는 세 값(SPOTIFY_로 시작하는 값)을
+    # 함께 보고, 하나라도 비어 있거나 암호화 키가 Fernet의 키가 아니면 부를 때마다 실패하는 구현체를
+    # 만든다. 그래서 그 값이 없어도 서버는 뜨고 Spotify 연결의 경로만 실패한다(ADR-073).
+    set_spotify_provider_factory(app, spotify_provider_from_settings)
+    set_token_cipher_factory(app, token_cipher_from_settings)
     # 관리자용 적재된 음악 조회 경로(관리자만). 묶음 적재, 책 조회와 따로 등록한다. 곡을 읽는
     # repository는 이 파일이 아니라 경로가 app/music/의 의존성 함수로 받고, 음원 저장소는 위에서
     # 넣은 함수로 공통 층의 의존성이 만든다(ADR-033, ADR-066).
