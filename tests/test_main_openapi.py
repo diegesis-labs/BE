@@ -10,7 +10,8 @@ tests/support/gated_app.py의 앱으로 본다.
 실제 응답이 문서의 스키마에 맞는지는 그 경로의 테스트가 본다(tests/admin/test_router.py,
 tests/admin/test_router_music_integration.py, tests/admin/test_tracks_router.py,
 tests/admin/test_tracks_router_integration.py,
-tests/auth/test_router.py, tests/books/test_router.py, tests/books/test_router_integration.py).
+tests/auth/test_router.py, tests/books/test_router.py, tests/books/test_router_integration.py,
+tests/recommendation/test_router.py, tests/recommendation/test_router_integration.py).
 """
 
 from typing import Any
@@ -66,6 +67,13 @@ EXPECTED_ERRORS: dict[tuple[str, str], dict[int, set[str]]] = {
         404: {"NOT_FOUND"},
     },
     ("PUT", "/api/books/{book_id}/last-position"): {
+        **USER_GATE_ERRORS,
+        400: {"VALIDATION_ERROR"},
+        403: {"NOT_ALLOWED", "ORIGIN_MISMATCH"},
+        404: {"NOT_FOUND"},
+    },
+    # 위치 알림(API.md 4.7절). 범위 위반의 400은 형식의 400과 같은 code다.
+    ("POST", "/api/books/{book_id}/position"): {
         **USER_GATE_ERRORS,
         400: {"VALIDATION_ERROR"},
         403: {"NOT_ALLOWED", "ORIGIN_MISMATCH"},

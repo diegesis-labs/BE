@@ -11,9 +11,9 @@
 견준다. 데이터베이스와 네트워크 없이 본다.
 
 "정상 상태"의 책과 곡과 사용자를 데이터베이스에 만드는 도우미(add_embedding_models,
-save_normal_books, store_normal_books, save_normal_tracks, store_normal_tracks, add_normal_users)는
-실제 데이터베이스로 본다. 이 테스트들에만 integration 표시가 있다. 저장된 상태는 도우미를 거치지
-않고 SQL로 읽는다.
+save_normal_books, store_normal_books, save_normal_tracks, store_normal_tracks, add_normal_users,
+store_normal_logins)는 실제 데이터베이스로 본다. 이 테스트들에만 integration 표시가 있다. 저장된
+상태는 도우미를 거치지 않고 SQL로 읽는다.
 """
 
 import ast
@@ -26,6 +26,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -42,6 +43,7 @@ from app.core.ports import (
     StreamingTrackRef,
     TrackToStore,
 )
+from app.main import create_app
 from tests.support import reading_progress, streaming
 from tests.support.recommendation import (
     BOOK_A,
@@ -70,6 +72,7 @@ from tests.support.recommendation import (
     save_normal_books,
     save_normal_tracks,
     store_normal_books,
+    store_normal_logins,
     store_normal_tracks,
 )
 
@@ -1298,3 +1301,54 @@ async def test_add_normal_users_adds_reader_and_other_with_fixed_ids(
     ]
     assert users[0].google_sub != users[1].google_sub
     assert (allowed, logins) == (0, 0)
+
+
+def _rows(url: str, statement: str) -> list[Any]:
+    """앱과 다른 엔진으로 문장 하나를 실행해 행을 읽는다. 동기 테스트가 쓴다."""
+
+    async def run() -> list[Any]:
+        engine = create_engine(url)
+        try:
+            async with engine.connect() as connection:
+                return list((await connection.execute(text(statement))).all())
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+@pytest.mark.integration
+def test_store_normal_logins_lets_reader_and_other_through_the_gate(clean_db: str) -> None:
+    """두 사람의 쿠키 값이 서로 다르고, 그 쿠키로 부른 독자용 경로가 200이다.
+
+    사용자는 add_normal_users가 넣은 두 행뿐이고 ID가 READER_ID와 OTHER_ID다. 허용 목록에는 두
+    이메일이 user로 있고, 로그인 상태는 사람마다 하나이며 쿠키 값이 아니라 그 해시를 담는다.
+    """
+    tokens = store_normal_logins(clean_db)
+
+    assert set(tokens) == {"reader", "other"}
+    assert tokens["reader"] != tokens["other"]
+    users = _rows(clean_db, "SELECT id, email FROM users ORDER BY email")
+    assert [(row.id, row.email) for row in users] == [
+        (OTHER_ID, "other@example.com"),
+        (READER_ID, "reader@example.com"),
+    ]
+    allowed = _rows(clean_db, "SELECT email, role FROM allowed_emails ORDER BY email")
+    assert [(row.email, row.role) for row in allowed] == [
+        ("other@example.com", "user"),
+        ("reader@example.com", "user"),
+    ]
+    logins = _rows(clean_db, "SELECT token_hash, user_id FROM login_sessions")
+    assert sorted((row.user_id for row in logins), key=str) == sorted(
+        [READER_ID, OTHER_ID], key=str
+    )
+    assert not {row.token_hash for row in logins} & set(tokens.values())
+
+    with TestClient(create_app()) as client:
+        for name, token in tokens.items():
+            client.cookies.clear()
+            response = client.get("/api/books", headers={"Cookie": f"diegesis_session={token}"})
+            assert response.status_code == 200, (name, response.text)
+        # 전제: 쿠키가 없으면 같은 경로가 401이다. 관문이 정말 쿠키를 보았다.
+        client.cookies.clear()
+        assert client.get("/api/books").status_code == 401

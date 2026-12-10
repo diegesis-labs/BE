@@ -19,6 +19,8 @@
 - add_normal_users(): "정상 상태"의 두 사용자(reader, other)를 실제 데이터베이스의 users에 넣는다.
   ID는 READER_ID, OTHER_ID이므로 가짜를 쓰는 테스트와 실제 데이터베이스를 쓰는 테스트가 같은 사용자
   ID를 쓴다.
+- store_normal_logins(): 그 두 사용자를 add_normal_users로 넣고, 허용 목록에 user로 올린 뒤 사람마다
+  로그인 상태를 만들어 쿠키 값을 돌려준다. TestClient로 관문을 지나는 경로의 통합 테스트가 쓴다.
 - M4, OTHER4, NORMAL_MODELS, READER_ID, OTHER_ID: testcase.md의 모델과 사용자. 책 ID(BOOK_A,
   BOOK_B)와 Spotify 트랙 ID(ID1, ID2)는 tests/support/reading_progress.py와
   tests/support/streaming.py에서 가져온 것이며, 여기에서 가져다 써도 된다.
@@ -36,12 +38,14 @@ import math
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import security
 from app.core.database import create_engine, create_session_factory
 from app.core.ports import (
     BookToStore,
@@ -733,3 +737,61 @@ async def add_normal_users(session_factory: async_sessionmaker[AsyncSession]) ->
         )
         await session.commit()
     return {name: user_id for name, (user_id, _, _) in _NORMAL_USERS.items()}
+
+
+# store_normal_logins가 만드는 로그인 상태의 수명. 설정값 LOGIN_SESSION_TTL_HOURS의
+# 기본값(336시간)과 같다. 테스트가 도는 동안 만료되지 않으면 된다.
+_LOGIN_TTL = timedelta(hours=336)
+
+
+def store_normal_logins(url: str) -> dict[str, str]:
+    """testcase.md의 "정상 상태"의 두 사용자가 관문을 지나게 만들고, 사람마다 쿠키 값을 돌려준다.
+
+    돌려주는 값은 {"reader": 쿠키 값, "other": 쿠키 값}이다. store_normal_books와 같이 앱과 다른
+    엔진으로 넣고 커밋하는 동기 함수이며, TestClient로 경로를 부르는 통합 테스트가 쓴다.
+
+    - 사용자의 행은 add_normal_users로 넣는다. 그래서 ID는 READER_ID와 OTHER_ID다.
+    - 그 뒤에 두 이메일을 allowed_emails에 user로 넣고 커밋한다. 이미 있는 이메일은 그대로 둔다.
+    - 그 다음 트랜잭션에서 사람마다 login_sessions에 로그인 상태를 하나씩 넣는다. 관문은 허용 목록에
+      들어간 시각보다 먼저 만든 로그인 상태를 거절하므로(app/core/gate.py), 허용 목록을 먼저
+      커밋한다. 쿠키 값은 app/core/security.py의 new_token으로 만들고, 테이블에는 그 해시를
+      넣는다(tests/books/test_router_integration.py의 add_login과 같다). 부를 때마다 새 쿠키 값이다.
+    """
+
+    async def run() -> dict[str, str]:
+        engine = create_engine(url)
+        try:
+            session_factory = create_session_factory(engine)
+            users = await add_normal_users(session_factory)
+            emails = {name: _NORMAL_USERS[name][1] for name in users}
+            async with session_factory() as session:
+                await session.execute(
+                    text(
+                        "INSERT INTO allowed_emails (email, role) VALUES (:email, 'user') "
+                        "ON CONFLICT (email) DO NOTHING"
+                    ),
+                    [{"email": email} for email in emails.values()],
+                )
+                await session.commit()
+            tokens = {name: security.new_token() for name in users}
+            async with session_factory() as session:
+                await session.execute(
+                    text(
+                        "INSERT INTO login_sessions (token_hash, user_id, expires_at) "
+                        "VALUES (:token_hash, :user_id, now() + :expires_in)"
+                    ),
+                    [
+                        {
+                            "token_hash": security.hash_token(tokens[name]),
+                            "user_id": user_id,
+                            "expires_in": _LOGIN_TTL,
+                        }
+                        for name, user_id in users.items()
+                    ],
+                )
+                await session.commit()
+            return tokens
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())

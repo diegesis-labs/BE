@@ -52,9 +52,10 @@ PATH_PARAMETER_VALUE = "1"
 EVIL_ORIGIN = "https://evil.example"
 
 # Epic 1의 네 경로와 헬스체크, Epic 3의 묶음 적재, Epic 4의 독자용과 관리자용 책 조회, Epic 5의
-# 관리자용 곡 조회, Epic 6의 읽은 위치의 저장. 경로를 뽑는 함수가 적어도 이것들은 뽑아야 한다.
-# 묶음 적재, 책과 곡의 조회, 읽은 위치의 저장은 PUBLIC_ROUTES에 없으므로 아래 두 검사가 관문과 출처
-# 확인을 본다(TC-3.5.11, TC-4.3.8, TC-4.5.11, TC-5.6.9, TC-6.2.11).
+# 관리자용 곡 조회, Epic 6의 읽은 위치의 저장과 위치 알림. 경로를 뽑는 함수가 적어도 이것들은
+# 뽑아야 한다. 묶음 적재, 책과 곡의 조회, 읽은 위치의 저장, 위치 알림은 PUBLIC_ROUTES에 없으므로
+# 아래 두 검사가 관문과 출처 확인을 본다(TC-3.5.11, TC-4.3.8, TC-4.5.11, TC-5.6.9, TC-6.2.11,
+# TC-6.4.31).
 EXPECTED_ROUTES = frozenset(
     {
         ("GET", "/api/health"),
@@ -67,6 +68,7 @@ EXPECTED_ROUTES = frozenset(
         ("GET", "/api/books/{book_id}"),
         ("GET", "/api/books/{book_id}/chapters/{chapter_no}"),
         ("PUT", "/api/books/{book_id}/last-position"),
+        ("POST", "/api/books/{book_id}/position"),
         ("GET", "/api/admin/books"),
         ("GET", "/api/admin/books/{book_id}"),
         ("GET", "/api/admin/books/{book_id}/versions/{version_no}"),
@@ -290,12 +292,14 @@ def test_origin_check_detector_reports_routes_without_origin_check() -> None:
         ("POST", "/api/auth/logout"),
         ("POST", "/api/admin/bundles"),
         ("PUT", "/api/books/{book_id}/last-position"),
+        ("POST", "/api/books/{book_id}/position"),
         *added,
     }
-    # 쿠키 없는 로그아웃은 관문을 거치지 않으므로 204가, 붙인 경로는 200이 된다. 묶음 적재와 읽은
-    # 위치의 저장은 출처 확인이 없어도 관문에서 401이 된다.
+    # 쿠키 없는 로그아웃은 관문을 거치지 않으므로 204가, 붙인 경로는 200이 된다. 묶음 적재, 읽은
+    # 위치의 저장, 위치 알림은 출처 확인이 없어도 관문에서 401이 된다.
     statuses = {failure.key: failure.status_code for failure in reported}
     assert statuses.pop(("POST", "/api/auth/logout")) == 204
     assert statuses.pop(("POST", "/api/admin/bundles")) == 401
     assert statuses.pop(("PUT", "/api/books/{book_id}/last-position")) == 401
+    assert statuses.pop(("POST", "/api/books/{book_id}/position")) == 401
     assert set(statuses.values()) == {200}
