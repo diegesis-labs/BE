@@ -5,8 +5,9 @@
 
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
 로그인 service의 AuthStore, 묶음 적재 service의 BookStore와 MusicStore, 독자용 조회 service의
-BookReader와 ReadingProgressStore, 관리자용 조회 service의 BookInspector와 TrackInspector)과 그
-약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
+BookReader와 ReadingProgressStore, 관리자용 조회 service의 BookInspector와 TrackInspector, 위치
+알림 service의 SceneReader, VectorSearch, RecommendationStore)과 그 약속이 주고받는 레코드도
+포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
@@ -998,5 +999,209 @@ class TrackInspector(Protocol):
 
         그런 곡이 없거나 그 곡에 version_no의 버전이 없으면 None이다. 구간이 없는 버전은 None이
         아니다.
+        """
+        ...
+
+
+# --- 위치 알림 (ADR-070, ADR-071, ADR-072, ADR-075) ---------------------------------------
+
+
+@dataclass(frozen=True)
+class SceneSpan:
+    """보이는 범위와 겹치는 장면 하나.
+
+    id는 데이터베이스의 장면 ID(scenes.id)다. 묶음의 장면 ID(external_id)가 아니다. 범위는 저장된
+    값 그대로이며 챕터의 범위로 자르지 않는다. mentioned_tracks는 묶음에 적힌 순서 그대로이고,
+    곡마다 쌍(refs)을 함께 담는다. 언급된 곡이 없으면 빈 튜플이다(ADR-068, ADR-075).
+    """
+
+    id: UUID
+    start_sentence_idx: int
+    end_sentence_idx: int
+    mentioned_tracks: tuple[MentionedTrack, ...]
+
+
+@dataclass(frozen=True)
+class ChapterScenes:
+    """책의 최신 버전에서 챕터 하나의 문장 범위와, 받은 범위와 겹치는 그 버전의 장면.
+
+    첫 문장 인덱스와 마지막 문장 인덱스는 챕터의 양 끝 문장이며 둘 다 챕터에 든다. service는 이
+    범위로 받은 범위가 챕터 안에 있는지를 가린다. scenes는 start_sentence_idx의 오름차순이고, 같으면
+    장면 ID의 순서다. 겹치는 장면이 없으면 빈 튜플이다.
+    """
+
+    first_sentence_idx: int
+    last_sentence_idx: int
+    scenes: tuple[SceneSpan, ...]
+
+
+class SceneReader(Protocol):
+    """위치 알림 service(app/recommendation/service.py)가 장면을 읽는 곳(ADR-070, ADR-072).
+
+    app/books/repository.py의 BooksRepository가 BookStore, BookReader, BookInspector,
+    ReadingProgressStore와 함께 구조적으로 만족하고, app/recommendation/router.py가 그 의존성 함수로
+    넣는다(ADR-033, ADR-070). 그래서 메서드의 이름은 그 네 포트의 것과 겹치지 않는다.
+
+    - 언제나 is_current인 버전에서만 챕터와 장면을 찾는다. 옛 버전의 장면과 다른 책의 장면은 나오지
+      않는다(ADR-072).
+    - 장면이 받은 범위와 겹친다는 것은 장면의 start_sentence_idx가 받은 last_sentence_idx 이하이고,
+      장면의 end_sentence_idx가 받은 first_sentence_idx 이상이라는 뜻이다. 한 문장만 겹쳐도 겹치는
+      것이고, 맞닿기만 한 장면은 겹치지 않는다.
+    - 받은 범위가 그 챕터 안에 있는지, 순서가 뒤바뀌었는지는 검사하지 않는다. 그것은 돌려받은
+      챕터의 범위로 service가 가린다. 장면을 챕터의 범위로 다시 자르지도 않는다.
+    - 데이터베이스가 담을 수 없는 값을 받아도 데이터베이스의 오류를 올리지 않는다(ADR-054). U+0000이
+      든 책 ID와 32비트 정수를 넘는 챕터 번호는 None이다. 32비트나 64비트 정수를 넘는 문장
+      인덱스는 오류 없이 챕터의 범위를 돌려주며, 그때의 scenes의 내용은 정하지 않는다(service가 범위
+      위반으로 끝내므로 쓰이지 않는다).
+    - 두 기능은 각각 SQL 한 문장으로 읽는다. 장면의 수와 상관없이 같다.
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다. 사용자 ID를 받지 않는다.
+    """
+
+    async def find_scenes(
+        self, book_id: str, chapter_no: int, first_sentence_idx: int, last_sentence_idx: int
+    ) -> ChapterScenes | None:
+        """그 책의 최신 버전에서 chapter_no의 챕터의 문장 범위와, 받은 범위와 겹치는 장면.
+
+        그런 책이 없거나 그 책의 최신 버전에 chapter_no의 챕터가 없으면 None이다. 겹치는 장면이
+        없으면 None이 아니라 scenes가 빈 튜플인 값이다. scenes는 start_sentence_idx의
+        오름차순이고, 같으면 장면 ID의 순서다. 언급된 곡은 묶음에 적힌 순서 그대로이며 쌍(refs)을
+        함께 담는다.
+        """
+        ...
+
+    async def get_scene_vector(
+        self, scene_id: UUID, embedding_model_id: int
+    ) -> Sequence[float] | None:
+        """그 장면에 저장된 그 모델의 벡터. 없으면 None이다.
+
+        없는 장면, 다른 모델의 벡터만 있는 장면이 모두 None이다. 다른 모델의 벡터를 대신 돌려주지
+        않는다. 벡터는 저장된 값 그대로이며 이미 길이가 1이다(ADR-045).
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class SegmentMatch:
+    """벡터 검색이 찾은 구간 하나와 그 구간이 든 곡의 정보.
+
+    - 곡의 정보(곡 ID, 제목, 아티스트, 길이, 라이선스, 저작자 표기)는 tracks의 값이다. audio_key는
+      그 곡의 음원 키(tracks.storage_key)이며, service가 이 키로 서명된 주소를 발급한다(ADR-062).
+    - segment_id는 데이터베이스의 구간 ID(track_segments.id)다. 묶음의 구간 ID(external_id)가
+      아니다. start_ms와 end_ms는 저장된 값 그대로다.
+    - similarity는 장면의 벡터와 구간의 벡터의 코사인 유사도, 곧 1 − 코사인 거리다. 1에 가까울수록
+      가깝다(ADR-071).
+    """
+
+    track_id: str
+    title: str
+    artist: str
+    duration_ms: int
+    license: str
+    attribution: str
+    audio_key: str
+    segment_id: UUID
+    start_ms: int
+    end_ms: int
+    similarity: float
+
+
+class VectorSearch(Protocol):
+    """위치 알림 service(app/recommendation/service.py)가 장면의 벡터와 가까운 구간을 찾는 곳.
+
+    app/music/repository.py의 MusicRepository가 MusicStore, TrackInspector와 함께 구조적으로
+    만족하고, app/recommendation/router.py가 그 의존성 함수로 넣는다(ADR-070). 그래서 메서드의
+    이름은 그 두 포트의 것과 겹치지 않는다. app/adapters/에 벡터 검색의 어댑터를 두지 않는다.
+
+    - 대상은 곡마다 현재 버전(is_current)의 구간 가운데 그 모델의 벡터가 있는 것이다. is_excluded인
+      곡의 구간, 옛 버전의 구간, 다른 모델의 벡터만 있는 구간은 나오지 않는다(ADR-060, D-62).
+    - 코사인 거리가 가까운 순서로 k개까지 돌려준다. 거리가 같으면 구간 ID(track_segments.id)의
+      순서다. 그래서 같은 입력에는 언제나 같은 결과다. 조건에 맞는 구간이 k개보다 적으면 있는
+      만큼, 하나도 없으면 빈 목록이다. 벡터 인덱스 없이 모든 구간과 정확하게 비교한다(ADR-019).
+    - 한 곡에서 나온 여러 구간이 함께 나올 수 있으며 걸러 내지 않는다(ARCHITECTURE.md 4절).
+    - 곡의 정보는 검색과 같은 문장으로 읽는다. 검색은 k와 구간의 수에 상관없이 SQL 한 문장이다.
+    - 사용자 ID를 받지 않는다. 싫어요한 구간을 빼는 조건은 반응 기록 Epic이 이 포트를 고치며
+      넣는다.
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다.
+    """
+
+    async def search_segments(
+        self, vector: Sequence[float], embedding_model_id: int, k: int
+    ) -> list[SegmentMatch]:
+        """vector와 코사인 거리가 가까운 순서로, 그 모델의 벡터가 있는 구간을 k개까지 돌려준다.
+
+        k는 1 이상의 값으로 부른다(설정 RECOMMENDATION_TOP_K가 지킨다). vector는 그 모델의
+        벡터이며, 차원이 그 모델의 것과 같다.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class DesignatedCandidate:
+    """선곡 기록으로 저장할 지정 곡 후보 하나(selection_reason이 designated인 행).
+
+    refs는 그 곡을 스트리밍 서비스에서 가리키는 쌍이며 하나 이상이다. 쌍이 없는 곡은 후보가 되지
+    않으므로, 부르는 쪽이 빈 refs로 만들지 않는다. 쌍을 선곡 기록의 열로 옮기는 일은 저장소가
+    등록표(app/core/streaming.py)로 한다. 이 레코드는 서비스의 이름이 붙은 필드를 알지 못한다
+    (ADR-069, ADR-075).
+    """
+
+    refs: tuple[StreamingTrackRef, ...]
+
+
+@dataclass(frozen=True)
+class EmbeddingCandidate:
+    """선곡 기록으로 저장할 임베딩 후보 하나(selection_reason이 embedding인 행).
+
+    track_id와 segment_id는 벡터 검색이 찾은 곡 ID와 데이터베이스의 구간 ID이고, similarity는
+    그 구간과 장면의 코사인 유사도다(ADR-071).
+    """
+
+    track_id: str
+    segment_id: UUID
+    similarity: float
+
+
+# 선곡 기록으로 저장할 후보 하나. 뽑힌 이유(selection_reason)의 두 갈래와 같다(ADR-071).
+CandidateToStore = DesignatedCandidate | EmbeddingCandidate
+
+
+class RecommendationStore(Protocol):
+    """위치 알림 service(app/recommendation/service.py)가 선곡 기록을 다루는 곳(ADR-070, ADR-071).
+
+    app/recommendation/repository.py의 RecommendationRepository가 구조적으로 만족하고,
+    app/recommendation/router.py가 그 의존성 함수로 넣는다(ADR-033, ADR-070). 커밋하지 않는다.
+    트랜잭션의 경계는 요청의 데이터베이스 세션이 정한다(ADR-072).
+    """
+
+    async def find_embedding_model_id(self, name: str) -> int | None:
+        """그 이름의 임베딩 모델의 ID. 등록되어 있지 않으면 None이다.
+
+        부를 때마다 저장소에서 읽는다. 읽은 값을 담아 두지 않는다(ADR-043).
+        """
+        ...
+
+    async def save_candidates(
+        self,
+        *,
+        user_id: UUID,
+        scene_id: UUID,
+        embedding_model_id: int,
+        candidates: Sequence[CandidateToStore],
+    ) -> list[UUID]:
+        """받은 후보들을 한 후보 목록의 선곡 기록으로 저장하고, 선곡 ID를 받은 순서대로 돌려준다.
+
+        - rank_idx는 받은 순서대로 0부터이고, 한 번의 호출로 저장한 행은 같은 candidate_list_id를
+          가진다. 선곡 ID, candidate_list_id, rank_idx는 저장소가 만든다.
+        - 모든 행에 embedding_model_id를 남긴다. 지정 곡의 행에도 남긴다(ADR-071).
+        - DesignatedCandidate는 쌍을, EmbeddingCandidate는 곡과 구간과 유사도를 남긴다.
+        - 빈 목록을 받으면 아무것도 저장하지 않고 빈 목록을 돌려준다.
+        """
+        ...
+
+    async def find_scene_id(self, recommendation_id: UUID, user_id: UUID) -> UUID | None:
+        """선곡 ID와 사용자가 모두 맞는 선곡 기록의 장면 ID. 그런 기록이 없으면 None이다.
+
+        없는 선곡 ID와 다른 사용자의 선곡 ID는 구별되지 않으며 둘 다 None이다(ADR-072). 그 기록의
+        장면이 옛 버전의 장면이어도 그 장면 ID를 그대로 돌려준다.
         """
         ...
