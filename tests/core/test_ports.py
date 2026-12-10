@@ -1251,6 +1251,28 @@ def test_vector_search_method_names_differ_from_the_other_music_ports() -> None:
         assert names.isdisjoint(public_methods(other)), other.__name__
 
 
+def test_books_repository_satisfies_scene_reader_port() -> None:
+    """BooksRepository는 위치 알림 service의 SceneReader를 만족하고, 의존성 함수가 만든다(ADR-070).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 두 메서드가 코루틴 함수인지 본다. 같은 repository가 BookReader와
+    BookInspector도 만족한다.
+    """
+    session = cast(AsyncSession, object())
+    repository = BooksRepository(session)
+    scenes: SceneReader = repository
+    reader: BookReader = repository
+    inspector: BookInspector = repository
+    from_dependency: SceneReader = get_books_repository(session)
+
+    assert scenes is reader is inspector
+    assert isinstance(from_dependency, BooksRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(BooksRepository, name))
+        for name in public_methods(SceneReader)
+    )
+
+
 def test_fake_scene_reader_satisfies_scene_reader_port() -> None:
     """TC-6.3.14: FakeSceneReader(tests/support/recommendation.py)는 SceneReader를 만족한다.
 

@@ -9,6 +9,9 @@
   replace_scene()은 그 가운데 장면 하나의 값만 바꾼 책들을 돌려준다.
 - normal_fakes(): "정상 상태"(또는 케이스가 한 곳을 바꾼 상태)를 세 가짜에 담고, 장면과 구간과
   모델을 testcase.md의 이름으로 찾을 수 있게 돌려준다.
+- add_embedding_models(), save_normal_books(), store_normal_books(): "정상 상태"의 모델과 책을 실제
+  데이터베이스에 만든다. 책은 저장 기능(BooksRepository.save_book_version)으로 넣고, 장면과 모델을
+  testcase.md의 이름으로 찾을 수 있게 StoredBooks로 돌려준다. 저장소와 경로의 통합 테스트가 쓴다.
 - M4, OTHER4, NORMAL_MODELS, READER_ID, OTHER_ID: testcase.md의 모델과 사용자. 책 ID(BOOK_A,
   BOOK_B)와 Spotify 트랙 ID(ID1, ID2)는 tests/support/reading_progress.py와
   tests/support/streaming.py에서 가져온 것이며, 여기에서 가져다 써도 된다.
@@ -20,6 +23,7 @@ testcase.md의 book_a, book_b는 케이스가 책을 부르는 이름이고, 책
 tests/support/test_recommendation.py가 본다.
 """
 
+import asyncio
 import json
 import math
 import uuid
@@ -28,6 +32,10 @@ from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.database import create_engine, create_session_factory
 from app.core.ports import (
     BookToStore,
     CandidateToStore,
@@ -40,6 +48,7 @@ from app.core.ports import (
     StreamingTrackRef,
     TrackToStore,
 )
+from tests.support.books import save_and_commit
 from tests.support.reading_progress import BOOK_A, BOOK_B, book_with_chapters
 from tests.support.streaming import ID1, ID2
 
@@ -530,3 +539,96 @@ def normal_fakes(
         scene_ids=scene_ids,
         segment_ids=segment_ids,
     )
+
+
+# --- 정상 상태를 담은 데이터베이스 --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StoredBooks:
+    """save_normal_books가 돌려주는, 데이터베이스에 저장한 책을 testcase.md의 이름으로 찾는 ID."""
+
+    model_ids: Mapping[str, int]  # 모델의 이름 → embedding_models.id ("m4", "other4")
+    scene_ids: Mapping[str, UUID]  # 장면의 external_id → scenes.id ("old", "s1" … "s4", "t1", "t2")
+
+
+async def add_embedding_models(
+    session_factory: async_sessionmaker[AsyncSession],
+    models: Sequence[tuple[str, int]] = NORMAL_MODELS,
+) -> dict[str, int]:
+    """(이름, 차원)의 모델 가운데 아직 없는 것만 embedding_models에 넣고 커밋한다.
+
+    받은 이름마다의 ID를 받은 순서로 돌려준다. 이미 있는 이름은 넣지 않으므로 두 번 불러도 오류가
+    없고 같은 ID다. 이미 있는 모델의 차원은 고치지 않는다. clean_db가 테스트마다 이 테이블을
+    마이그레이션이 넣은 두 모델로 되돌리므로, 넣은 모델은 다음 테스트에 남지 않는다.
+    """
+    names = [name for name, _ in models]
+    async with session_factory() as session:
+        if models:
+            await session.execute(
+                text(
+                    "INSERT INTO embedding_models (name, dim) VALUES (:name, :dim) "
+                    "ON CONFLICT (name) DO NOTHING"
+                ),
+                [{"name": name, "dim": dim} for name, dim in models],
+            )
+        rows = await session.execute(
+            text("SELECT name, id FROM embedding_models WHERE name = ANY(:names)"),
+            {"names": names},
+        )
+        ids = {row.name: row.id for row in rows}
+        await session.commit()
+    return {name: ids[name] for name in names}
+
+
+async def save_normal_books(
+    session_factory: async_sessionmaker[AsyncSession],
+    books: Sequence[BookToStore] | None = None,
+) -> StoredBooks:
+    """m4와 other4를 넣고, books(넘기지 않으면 normal_state_books())를 받은 순서대로 저장한다.
+
+    - 책마다 새 세션에서 BooksRepository.save_book_version으로 저장하고 커밋한다
+      (tests/support/books.py의 save_and_commit). 같은 ID의 책은 저장할 때마다 새 버전이 되므로,
+      normal_state_books()의 book_a는 버전이 둘이고 최신 버전이 2다.
+    - 책 영역의 테이블에 SQL로 직접 넣지 않는다. 저장된 값의 모양이 저장소가 쓰는 것과 같아야 읽기의
+      테스트가 뜻이 있다.
+    - 저장한 뒤 그 책들의 모든 버전의 장면 ID를 SQL로 읽어 scene_ids에 담는다. external_id가 책과
+      버전에 걸쳐 겹치면 이름으로 찾을 수 없으므로 ValueError를 올린다.
+    """
+    books = normal_state_books() if books is None else tuple(books)
+    model_ids = await add_embedding_models(session_factory)
+    for book in books:
+        await save_and_commit(session_factory, book)
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                text(
+                    "SELECT s.external_id, s.id FROM scenes s "
+                    "JOIN book_versions v ON v.id = s.book_version_id "
+                    "WHERE v.book_id = ANY(:book_ids)"
+                ),
+                {"book_ids": sorted({book.id for book in books})},
+            )
+        ).all()
+    scene_ids: dict[str, UUID] = {}
+    for row in rows:
+        if row.external_id in scene_ids:
+            raise ValueError(f"장면 ID {row.external_id}가 책과 버전에 걸쳐 겹친다.")
+        scene_ids[row.external_id] = row.id
+    return StoredBooks(model_ids=model_ids, scene_ids=scene_ids)
+
+
+def store_normal_books(url: str, books: Sequence[BookToStore] | None = None) -> StoredBooks:
+    """save_normal_books를 앱과 다른 엔진으로 부른다. TestClient로 경로를 부르는 동기 테스트가 쓴다.
+
+    tests/support/books.py의 store_book과 같은 방식이다.
+    """
+
+    async def run() -> StoredBooks:
+        engine = create_engine(url)
+        try:
+            return await save_normal_books(create_session_factory(engine), books)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())

@@ -9,16 +9,26 @@
 "정상 상태"의 책과 곡도 여기서 본다. 값이 docs/backlog/epic-6/testcase.md의 머리와 다르면, 그
 상태를 전제로 쓴 케이스가 엉뚱한 값으로 초록이 된다. 그래서 값을 testcase.md의 글자 그대로
 견준다. 데이터베이스와 네트워크 없이 본다.
+
+"정상 상태"의 책을 데이터베이스에 만드는 도우미(add_embedding_models, save_normal_books,
+store_normal_books)는 실제 데이터베이스로 본다. 이 테스트들에만 integration 표시가 있다. 저장된
+상태는 도우미를 거치지 않고 SQL로 읽는다.
 """
 
 import ast
+import asyncio
+import json
 import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.core.database import create_engine
 from app.core.ports import (
     BookToStore,
     ChapterScenes,
@@ -46,12 +56,16 @@ from tests.support.recommendation import (
     FakeSceneReader,
     FakeVectorSearch,
     NormalFakes,
+    StoredBooks,
+    add_embedding_models,
     fake_scene_id,
     fake_segment_id,
     normal_fakes,
     normal_state_books,
     normal_state_tracks,
     replace_scene,
+    save_normal_books,
+    store_normal_books,
 )
 
 RECOMMENDATION_PATH = Path(__file__).with_name("recommendation.py")
@@ -883,3 +897,196 @@ def test_normal_fakes_reject_segment_ids_repeated_across_tracks() -> None:
 
     with pytest.raises(ValueError):
         normal_fakes(tracks=(track_a, track_b))
+
+
+# --- 정상 상태를 데이터베이스에 만드는 도우미 -----------------------------------------------------
+
+NORMAL_SCENE_NAMES = {"old", "s1", "s2", "s3", "s4", "t1", "t2"}
+
+
+async def fetch(connection: AsyncConnection, sql: str, **params: object) -> list[Any]:
+    return list((await connection.execute(text(sql), params)).all())
+
+
+async def stored_state(connection: AsyncConnection) -> dict[str, Any]:
+    """저장된 정상 상태를 도우미와 저장소를 거치지 않고 SQL로 읽는다."""
+    return {
+        "versions": [
+            tuple(row)
+            for row in await fetch(
+                connection,
+                "SELECT book_id, version_no, is_current FROM book_versions "
+                "ORDER BY book_id, version_no",
+            )
+        ],
+        "scenes": {
+            row.external_id: (row.id, row.book_id, row.version_no)
+            for row in await fetch(
+                connection,
+                "SELECT s.external_id, s.id, v.book_id, v.version_no FROM scenes s "
+                "JOIN book_versions v ON v.id = s.book_version_id",
+            )
+        },
+        "current_chapters": [
+            tuple(row)
+            for row in await fetch(
+                connection,
+                "SELECT v.book_id, c.chapter_no, c.first_sentence_idx, c.last_sentence_idx "
+                "FROM chapters c JOIN book_versions v ON v.id = c.book_version_id "
+                "WHERE v.is_current ORDER BY v.book_id, c.chapter_no",
+            )
+        ],
+        "models": {
+            row.name: (row.id, row.dim)
+            for row in await fetch(connection, "SELECT name, id, dim FROM embedding_models")
+        },
+    }
+
+
+@pytest.mark.integration
+async def test_add_embedding_models_adds_only_missing_models_and_returns_their_ids(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """m4와 other4를 넣고 커밋한다. 두 번 불러도 오류 없이 같은 ID다. 받은 이름의 ID만 돌려준다.
+
+    다른 연결에서 보이면 커밋한 것이다. 이미 있는 모델은 다시 넣지 않으므로 행의 수가 늘지 않는다.
+    """
+    first = await add_embedding_models(db_session_factory)
+    second = await add_embedding_models(db_session_factory)
+    mixed = await add_embedding_models(db_session_factory, [(OTHER4, 4), ("x8", 8)])
+
+    async with db_engine.connect() as connection:
+        models = (await stored_state(connection))["models"]
+
+    assert list(first) == [M4, OTHER4]
+    assert second == first
+    assert mixed == {OTHER4: first[OTHER4], "x8": models["x8"][0]}
+    assert list(mixed) == [OTHER4, "x8"]
+    assert models == {
+        "muq-mulan": (models["muq-mulan"][0], 512),
+        "test-random": (models["test-random"][0], 512),
+        M4: (first[M4], 4),
+        OTHER4: (first[OTHER4], 4),
+        "x8": (mixed["x8"], 8),
+    }
+
+
+@pytest.mark.integration
+async def test_save_normal_books_stores_the_normal_state_in_the_given_order(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """book_a는 버전이 둘이고 최신이 2이며 그 내용이 버전 2의 것이다. scene_ids는 scenes.id다.
+
+    저장하는 순서가 바뀌면 book_a의 최신 버전이 옛 버전(1장 0~199, 장면 old)의 내용이 된다.
+    book_b의 장면에는 m4의 벡터가 없고 other4의 벡터만 있다. 언급된 곡은 저장소가 쓰는 모양(등록표의
+    키를 모두 가진 항목)으로 저장되어 있다.
+    """
+    stored = await save_normal_books(db_session_factory)
+
+    async with db_engine.connect() as connection:
+        state = await stored_state(connection)
+        vectors = {
+            (row.external_id, row.name)
+            for row in await fetch(
+                connection,
+                "SELECT s.external_id, m.name FROM scene_embeddings e "
+                "JOIN scenes s ON s.id = e.scene_id "
+                "JOIN embedding_models m ON m.id = e.embedding_model_id",
+            )
+        }
+        [s2_tracks] = [
+            json.loads(row.tracks)
+            for row in await fetch(
+                connection,
+                "SELECT mentioned_tracks::text AS tracks FROM scenes WHERE id = :id",
+                id=stored.scene_ids["s2"],
+            )
+        ]
+
+    assert isinstance(stored, StoredBooks)
+    assert state["versions"] == [("book-a", 1, False), ("book-a", 2, True), ("book-b", 1, True)]
+    assert {name: (book, no) for name, (_, book, no) in state["scenes"].items()} == {
+        "old": ("book-a", 1),
+        "s1": ("book-a", 2),
+        "s2": ("book-a", 2),
+        "s3": ("book-a", 2),
+        "s4": ("book-a", 2),
+        "t1": ("book-b", 1),
+        "t2": ("book-b", 1),
+    }
+    assert state["current_chapters"] == [
+        ("book-a", 1, 0, 99),
+        ("book-a", 2, 100, 149),
+        ("book-b", 1, 0, 39),
+    ]
+    assert set(stored.scene_ids) == NORMAL_SCENE_NAMES
+    assert dict(stored.scene_ids) == {name: row[0] for name, row in state["scenes"].items()}
+    assert dict(stored.model_ids) == {
+        M4: state["models"][M4][0],
+        OTHER4: state["models"][OTHER4][0],
+    }
+    assert (state["models"][M4][1], state["models"][OTHER4][1]) == (4, 4)
+    assert {(name, model) for name, model in vectors if name in {"t1", "t2"}} == {
+        ("t1", OTHER4),
+        ("t2", OTHER4),
+    }
+    assert {name for name, model in vectors if model == M4} == {"old", "s1", "s2", "s3", "s4"}
+    assert s2_tracks == [
+        {"title": "Song A", "artist": "Artist A", "spotify_track_id": ID1},
+        {"title": "Song B", "artist": None, "spotify_track_id": None},
+        {"title": "Song C", "artist": "Artist C", "spotify_track_id": ID2},
+    ]
+
+
+@pytest.mark.integration
+async def test_save_normal_books_takes_changed_books(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    books = replace_scene(normal_state_books(), "s2", mentioned_tracks=())
+
+    stored = await save_normal_books(db_session_factory, books)
+
+    async with db_engine.connect() as connection:
+        [tracks] = [
+            row.tracks
+            for row in await fetch(
+                connection,
+                "SELECT mentioned_tracks::text AS tracks FROM scenes WHERE id = :id",
+                id=stored.scene_ids["s2"],
+            )
+        ]
+    assert set(stored.scene_ids) == NORMAL_SCENE_NAMES
+    assert json.loads(tracks) == []
+
+
+@pytest.mark.integration
+async def test_save_normal_books_rejects_scene_ids_repeated_across_books(
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    books = replace_scene(normal_state_books(), "t1", external_id="s1")
+
+    with pytest.raises(ValueError):
+        await save_normal_books(db_session_factory, books)
+
+
+@pytest.mark.integration
+def test_store_normal_books_stores_the_normal_state_with_its_own_engine(clean_db: str) -> None:
+    """동기 테스트에서 부른다. 저장한 것이 다른 엔진에서 보여야 커밋한 것이다."""
+    stored = store_normal_books(clean_db)
+
+    async def read() -> dict[str, Any]:
+        engine = create_engine(clean_db)
+        try:
+            async with engine.connect() as connection:
+                return await stored_state(connection)
+        finally:
+            await engine.dispose()
+
+    state = asyncio.run(read())
+    assert state["versions"] == [("book-a", 1, False), ("book-a", 2, True), ("book-b", 1, True)]
+    assert dict(stored.scene_ids) == {name: row[0] for name, row in state["scenes"].items()}
+    assert set(stored.scene_ids) == NORMAL_SCENE_NAMES
+    assert dict(stored.model_ids) == {
+        M4: state["models"][M4][0],
+        OTHER4: state["models"][OTHER4][0],
+    }
