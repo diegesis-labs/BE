@@ -15,6 +15,7 @@ import ast
 import logging
 from collections.abc import Awaitable
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -22,12 +23,16 @@ from app.books.service import BookReadService
 from app.core.errors import NOT_FOUND, AppError
 from app.core.ports import BookListEntry, BookOutline, ChapterBody, ChapterOutline
 from tests.support.books import FakeBookReader
+from tests.support.reading_progress import FakeReadingProgressStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVICE_PATH = REPO_ROOT / "app" / "books" / "service.py"
 SERVICE_PACKAGE = "app.books"
 
 NOT_FOUND_ERROR = (404, "NOT_FOUND", NOT_FOUND.message)
+
+# 책 정보를 읽는 사용자. 읽은 위치를 저장한 적이 없다.
+USER_ID = UUID("0b5e1d2c-7a4f-4e3b-9c6d-8f1a2b3c4d5e")
 
 FIRST_SENTENCE = "기차가 역을 빠져나가자 창밖으로 낮은 지붕들이 천천히 흘러갔다."
 
@@ -100,7 +105,7 @@ async def assert_not_found(call: Awaitable[object]) -> None:
 async def test_list_books_returns_empty_list_when_reader_has_no_books() -> None:
     reader = FakeBookReader()
 
-    books = await BookReadService(reader).list_books()
+    books = await BookReadService(reader, FakeReadingProgressStore()).list_books()
 
     assert books == []
     assert reader.calls == [("list_books",)]
@@ -110,7 +115,7 @@ async def test_list_books_returns_entries_of_the_reader_in_its_order() -> None:
     # 저장소의 순서가 id의 순서와 다르다. service가 정렬하거나 거르면 실패한다.
     reader = FakeBookReader(books=[sample_outline(), another_outline()])
 
-    books = await BookReadService(reader).list_books()
+    books = await BookReadService(reader, FakeReadingProgressStore()).list_books()
 
     assert books == [
         BookListEntry(
@@ -137,7 +142,7 @@ async def test_list_books_returns_the_list_the_reader_returned() -> None:
             await super().list_books()
             return entries
 
-    books = await BookReadService(ListReturningReader()).list_books()
+    books = await BookReadService(ListReturningReader(), FakeReadingProgressStore()).list_books()
 
     assert books is entries
 
@@ -149,7 +154,9 @@ async def test_get_book_returns_the_outline_the_reader_returned() -> None:
     outline = sample_outline()
     reader = FakeBookReader(books=[another_outline(), outline])
 
-    book = await BookReadService(reader).get_book("sample-novel")
+    book = (
+        await BookReadService(reader, FakeReadingProgressStore()).get_book("sample-novel", USER_ID)
+    ).book
 
     assert book is outline
     assert book == sample_outline()
@@ -160,7 +167,9 @@ async def test_get_book_returns_a_book_without_author_as_it_is() -> None:
     outline = another_outline()
     reader = FakeBookReader(books=[sample_outline(), outline])
 
-    book = await BookReadService(reader).get_book("another-book")
+    book = (
+        await BookReadService(reader, FakeReadingProgressStore()).get_book("another-book", USER_ID)
+    ).book
 
     assert book is outline
     assert book == another_outline()
@@ -172,7 +181,9 @@ async def test_get_book_returns_a_book_without_author_as_it_is() -> None:
 async def test_get_book_raises_not_found_when_reader_has_no_such_book(book_id: str) -> None:
     reader = FakeBookReader(books=[sample_outline()])
 
-    await assert_not_found(BookReadService(reader).get_book(book_id))
+    await assert_not_found(
+        BookReadService(reader, FakeReadingProgressStore()).get_book(book_id, USER_ID)
+    )
 
     assert reader.calls == [("get_book", book_id)]
 
@@ -187,7 +198,7 @@ async def test_get_chapter_returns_the_chapter_the_reader_returned() -> None:
         books=[sample_outline()], chapters=[sample_chapter(1), chapter, sample_chapter(3)]
     )
 
-    body = await BookReadService(reader).get_chapter("sample-novel", 2)
+    body = await BookReadService(reader, FakeReadingProgressStore()).get_chapter("sample-novel", 2)
 
     assert body is chapter
     assert body == sample_chapter(2)
@@ -196,7 +207,7 @@ async def test_get_chapter_returns_the_chapter_the_reader_returned() -> None:
 
 async def test_get_chapter_passes_book_id_and_chapter_no_to_the_reader() -> None:
     reader = FakeBookReader(chapters=[sample_chapter(1), sample_chapter(3)])
-    service = BookReadService(reader)
+    service = BookReadService(reader, FakeReadingProgressStore())
 
     third = await service.get_chapter("sample-novel", 3)
     first = await service.get_chapter("sample-novel", 1)
@@ -227,7 +238,9 @@ async def test_get_chapter_raises_not_found_when_reader_has_no_such_chapter(
         books=[sample_outline()], chapters=[sample_chapter(no) for no in (1, 2, 3)]
     )
 
-    await assert_not_found(BookReadService(reader).get_chapter(book_id, chapter_no))
+    await assert_not_found(
+        BookReadService(reader, FakeReadingProgressStore()).get_chapter(book_id, chapter_no)
+    )
 
     assert reader.calls == [("get_chapter", book_id, chapter_no)]
 
@@ -237,8 +250,10 @@ async def test_get_chapter_does_not_log_the_text(caplog: pytest.LogCaptureFixtur
     reader = FakeBookReader(chapters=[sample_chapter(1)])
     caplog.set_level(logging.DEBUG)
 
-    await BookReadService(reader).get_chapter("sample-novel", 1)
-    await assert_not_found(BookReadService(reader).get_chapter("sample-novel", 9))
+    await BookReadService(reader, FakeReadingProgressStore()).get_chapter("sample-novel", 1)
+    await assert_not_found(
+        BookReadService(reader, FakeReadingProgressStore()).get_chapter("sample-novel", 9)
+    )
 
     assert FIRST_SENTENCE not in caplog.text
 

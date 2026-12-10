@@ -26,6 +26,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.books.repository import get_books_repository
+from app.books.router import get_reading_progress_store
 from app.core import security
 from app.core.gate import get_login_lookup
 from app.core.ports import BookOutline, BookToStore, ChapterBody, ChapterOutline
@@ -39,6 +40,7 @@ from tests.support.openapi import (
     resolve,
     response_schema,
 )
+from tests.support.reading_progress import FakeReadingProgressStore
 
 pytestmark = pytest.mark.usefixtures("app_env")
 
@@ -184,10 +186,19 @@ def reader() -> FakeBookReader:
 
 
 @pytest.fixture
-def app(auth_store: FakeAuthStore, reader: FakeBookReader) -> FastAPI:
+def progress() -> FakeReadingProgressStore:
+    """읽은 위치를 저장한 적이 없는 저장소."""
+    return FakeReadingProgressStore()
+
+
+@pytest.fixture
+def app(
+    auth_store: FakeAuthStore, reader: FakeBookReader, progress: FakeReadingProgressStore
+) -> FastAPI:
     app = create_app()
     app.dependency_overrides[get_login_lookup] = lambda: auth_store
     app.dependency_overrides[get_books_repository] = lambda: reader
+    app.dependency_overrides[get_reading_progress_store] = lambda: progress
     return app
 
 

@@ -15,24 +15,43 @@ NOT_FOUND(404)를 올린다.
 - 책의 본문을 로그에 남기지 않는다.
 """
 
+from dataclasses import dataclass
+from uuid import UUID
+
 from app.core.errors import NOT_FOUND
-from app.core.ports import BookListEntry, BookOutline, BookReader, ChapterBody
+from app.core.ports import (
+    BookListEntry,
+    BookOutline,
+    BookReader,
+    ChapterBody,
+    ReadingPosition,
+    ReadingProgressStore,
+)
+
+
+@dataclass(frozen=True)
+class BookWithPosition:
+    """책 한 권의 정보와, 그 사용자가 이 책에서 마지막으로 읽은 위치."""
+
+    book: BookOutline
+    last_position: ReadingPosition | None
 
 
 class BookReadService:
-    def __init__(self, reader: BookReader) -> None:
+    def __init__(self, reader: BookReader, progress: ReadingProgressStore) -> None:
         self._reader = reader
+        self._progress = progress
 
     async def list_books(self) -> list[BookListEntry]:
         """책을 모두 처음 적재한 순서로 돌려준다. 책이 없으면 빈 목록이다."""
         return await self._reader.list_books()
 
-    async def get_book(self, book_id: str) -> BookOutline:
+    async def get_book(self, book_id: str, user_id: UUID) -> BookWithPosition:
         """책 한 권의 정보와 최신 버전의 챕터 목록. 그런 책이 없으면 NOT_FOUND를 올린다."""
         book = await self._reader.get_book(book_id)
         if book is None:
             raise NOT_FOUND.error()
-        return book
+        return BookWithPosition(book=book, last_position=None)
 
     async def get_chapter(self, book_id: str, chapter_no: int) -> ChapterBody:
         """최신 버전의 챕터 하나와 그 본문.
@@ -43,3 +62,8 @@ class BookReadService:
         if chapter is None:
             raise NOT_FOUND.error()
         return chapter
+
+    async def save_last_position(
+        self, book_id: str, user_id: UUID, position: ReadingPosition
+    ) -> None:
+        raise NotImplementedError
