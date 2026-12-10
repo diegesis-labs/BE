@@ -32,7 +32,7 @@
       "status": "completed",
       "started_at": "2026-12-10T16:25:03+0900",
       "summary": "app/books/repository.py: 저장(_insert_scenes_and_embeddings)은 언급된 곡의 항목을 {title, artist, **fields_from_refs(track.refs)}로 담아 키가 title, artist와 등록표의 모든 필드(지금은 spotify_track_id)이고 값이 없으면 JSON의 null(키를 빼지 않음, 순서와 수는 받은 그대로). 읽기는 모듈 수준 함수 _mentioned_tracks_from_json(items: Sequence[Mapping[str, Any]]) -> tuple[MentionedTrack, ...](MentionedTrack(title=item[\"title\"], artist=item.get(\"artist\"), refs=read_refs(item).refs), invalid_fields를 보지 않아 키가 없거나 형식이 틀린 저장값도 예외 없이 쌍이 없는 곡)로 하며 inspect_chapter가 부른다. 뒤의 step이 SceneReader로 장면을 읽을 때 이 함수를 쓴다. 파일에 spotify라는 글자가 없고 등록표의 변수를 가져오지 않음, SQL 문장의 수와 시그니처는 그대로. 고친 앞 Epic 테스트는 tests/books/test_repository.py의 두 곳(expected_scene의 항목에 \"spotify_track_id\": None, s5의 글자 그대로 단언 두 항목). 새 tests/books/test_repository_refs.py(integration): TC-6.1.7(관리자 업로드 → SQL ::text로 항목 넷을 통째로, inspect_chapter로 InspectedScene 통째로), TC-6.1.8(관리자용 읽기 포트만, 같은 세션으로 다른 챕터 이어 읽기), 형식이 틀린 저장값 셋(parametrize), TC-6.1.12(monkeypatch.context로 가짜 서비스, 표를 되돌린 뒤 다시 읽기), SQL 문장이 곡이 없는 같은 크기의 책과 글자까지 같음. TC-6.1.8의 SceneReader 쪽은 남아 있음(그 포트를 구현하는 뒤의 step이 단언)",
-      "completed_at": "2026-12-10T16:33:45+0900"
+      "completed_at": "2026-12-10T16:36:43+0900"
     },
     {
       "step": 4,
