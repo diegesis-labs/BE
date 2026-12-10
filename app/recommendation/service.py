@@ -37,6 +37,7 @@
 - 스트리밍 서비스의 이름을 모른다. 지정 곡은 쌍(StreamingTrackRef)으로만 다룬다(ADR-075).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -45,6 +46,7 @@ from uuid import UUID
 from app.core.errors import NOT_FOUND, FieldProblem, range_validation_error
 from app.core.ports import (
     ChapterScenes,
+    MentionedTrack,
     ObjectStorage,
     RecommendationStore,
     SceneReader,
@@ -113,6 +115,15 @@ class Play:
 
 
 PositionResult = Keep | Play
+
+
+class EmbeddingModelNotRegisteredError(Exception):
+    """이 요청에 쓸 임베딩 모델이 embedding_models에 등록되어 있지 않다."""
+
+
+def designated_tracks(mentioned: Sequence[MentionedTrack]) -> tuple[MentionedTrack, ...]:
+    """언급된 곡 가운데 지정 곡 후보가 되는 곡을 받은 순서 그대로 돌려준다."""
+    raise NotImplementedError
 
 
 class PositionService:
