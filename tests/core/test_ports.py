@@ -91,6 +91,7 @@ from app.recommendation.repository import (
     RecommendationRepository,
     get_recommendation_repository,
 )
+from app.spotify.repository import SpotifyRepository, get_spotify_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
 from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
 from tests.support.reading_progress import FakeReadingProgressStore
@@ -1674,5 +1675,25 @@ def test_fake_spotify_connection_store_satisfies_spotify_connection_store_port()
     assert isinstance(store, FakeSpotifyConnectionStore)
     assert all(
         inspect.iscoroutinefunction(getattr(FakeSpotifyConnectionStore, name))
+        for name in public_methods(SpotifyConnectionStore)
+    )
+
+
+def test_spotify_repository_satisfies_spotify_connection_store_port() -> None:
+    """SpotifyRepository는 Spotify 연결 service의 SpotifyConnectionStore를 만족하고, 의존성 함수가
+    그것을 만든다(ADR-033, ADR-073).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이
+    포트와 어긋나면 검사가 실패한다. 실행에서는 네 메서드가 코루틴 함수인지 본다.
+    """
+    session = cast(AsyncSession, object())
+    repository = SpotifyRepository(session)
+    store: SpotifyConnectionStore = repository
+    from_dependency: SpotifyConnectionStore = get_spotify_repository(session)
+
+    assert store is repository
+    assert isinstance(from_dependency, SpotifyRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(SpotifyRepository, name))
         for name in public_methods(SpotifyConnectionStore)
     )
