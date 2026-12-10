@@ -28,6 +28,7 @@ from app.core.spotify import set_spotify_provider_factory, set_token_cipher_fact
 from app.core.storage import set_object_storage_factory
 from app.health.router import router as health_router
 from app.recommendation.router import router as recommendation_router
+from app.spotify.router import router as spotify_router
 
 
 def create_app() -> FastAPI:
@@ -92,6 +93,10 @@ def create_app() -> FastAPI:
     # 만든다. 그래서 그 값이 없어도 서버는 뜨고 Spotify 연결의 경로만 실패한다(ADR-073).
     set_spotify_provider_factory(app, spotify_provider_from_settings)
     set_token_cipher_factory(app, token_cipher_from_settings)
+    # Spotify 연결의 경로(로그인한 사용자). 두 포트의 구현체는 위에서 넣은 함수로 공통 층의 의존성이
+    # 만들고, 연결을 저장하는 repository는 이 파일이 아니라 경로가 app/spotify/의 의존성 함수로
+    # 받는다(ADR-033, ADR-075).
+    app.include_router(spotify_router)
     # 관리자용 적재된 음악 조회 경로(관리자만). 묶음 적재, 책 조회와 따로 등록한다. 곡을 읽는
     # repository는 이 파일이 아니라 경로가 app/music/의 의존성 함수로 받고, 음원 저장소는 위에서
     # 넣은 함수로 공통 층의 의존성이 만든다(ADR-033, ADR-066).

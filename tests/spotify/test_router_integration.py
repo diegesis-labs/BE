@@ -283,7 +283,8 @@ def test_unusable_connection_is_deleted_for_good_and_answered_as_not_connected(
     assert after_first == remaining
     assert connections(world.url) == remaining
     assert provider.calls == case.calls
-    # TC-6.8.19의 뒤 부분.
+    # TC-6.8.19의 뒤 부분. 전제: 서버의 기록을 실제로 모았다(service가 연결을 지운 기록).
+    assert "Spotify 연결을 지움" in caplog.text
     assert_absent(
         [caplog.text, first.text, second.text],
         SPOTIFY_REFRESH_TOKEN,
@@ -326,7 +327,8 @@ def test_other_spotify_failure_is_502_and_keeps_the_connection(
         OTHER_ID: [(other_ciphertext, OTHER_SCOPE)],
     }
     assert provider.calls == [ENSURE, ("refresh_access_token", SPOTIFY_REFRESH_TOKEN)]
-    # TC-6.8.19의 뒤 부분.
+    # TC-6.8.19의 뒤 부분. 전제: 서버의 기록을 실제로 모았다(service가 실패를 남긴 기록).
+    assert "Spotify 토큰 발급 실패" in caplog.text
     assert_absent(
         [caplog.text, response.text],
         SPOTIFY_REFRESH_TOKEN,

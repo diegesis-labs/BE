@@ -11,7 +11,8 @@ tests/support/gated_app.py의 앱으로 본다.
 tests/admin/test_router_music_integration.py, tests/admin/test_tracks_router.py,
 tests/admin/test_tracks_router_integration.py,
 tests/auth/test_router.py, tests/books/test_router.py, tests/books/test_router_integration.py,
-tests/recommendation/test_router.py, tests/recommendation/test_router_integration.py).
+tests/recommendation/test_router.py, tests/recommendation/test_router_integration.py,
+tests/spotify/test_router.py, tests/spotify/test_router_integration.py).
 """
 
 from typing import Any
@@ -100,6 +101,23 @@ EXPECTED_ERRORS: dict[tuple[str, str], dict[int, set[str]]] = {
         **ADMIN_GATE_ERRORS,
         400: {"VALIDATION_ERROR"},
         404: {"NOT_FOUND"},
+    },
+    # Spotify 연결(API.md 4.13절). 본문과 매개변수가 없고 콜백의 쿼리는 선택이므로 네 경로 모두
+    # 400이 없다(ADR-057). 설정이 맞지 않을 때의 500은 앱 전체의 500과 같은 code다.
+    ("POST", "/api/spotify/connect"): {
+        **USER_GATE_ERRORS,
+        403: {"NOT_ALLOWED", "ORIGIN_MISMATCH"},
+    },
+    ("GET", "/api/spotify/callback"): USER_GATE_ERRORS,
+    ("POST", "/api/spotify/token"): {
+        **USER_GATE_ERRORS,
+        403: {"NOT_ALLOWED", "ORIGIN_MISMATCH"},
+        404: {"SPOTIFY_NOT_CONNECTED"},
+        502: {"BAD_GATEWAY"},
+    },
+    ("DELETE", "/api/spotify/connection"): {
+        **USER_GATE_ERRORS,
+        403: {"NOT_ALLOWED", "ORIGIN_MISMATCH"},
     },
 }
 
