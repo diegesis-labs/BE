@@ -130,13 +130,14 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 | 2026-12-09 | 화면에 장면이 없으면 `keep`을 응답하고, 모르는 선곡 ID는 없는 것으로 봅니다. 읽은 위치는 따로 둔 경로가 저장하고 위치 알림은 저장하지 않습니다.                 | ADR-072       |
 | 2026-12-09 | 끝까지 재생한 지정 곡은 같은 장면에서 다시 틀지 않습니다. 프론트엔드가 그 후보의 선곡 ID를 계속 보내고, 백엔드의 판단은 그대로입니다.                          | D-73, ADR-072 |
 | 2026-12-09 | 스트리밍 서비스를 더할 수 있게, 가운데의 코드는 서비스와 곡 ID의 쌍과 등록표로 다루고 인증은 서비스마다 따로 둡니다. 이번에는 Spotify만 붙입니다.                | ADR-075       |
+| 2026-12-10 | JSON 본문을 받는 경로는 본문을 공통 층의 의존성으로 읽어, 관문을 지난 뒤에 검증합니다. | ADR-076 |
 
 
 ## 못 박을 것 (Epic 전역)
 
 - 서비스에 따라 달라지는 것을 가운데에 두지 않습니다. `app/core/`, `app/books/`, `app/admin/`, `app/recommendation/`은 `app/spotify/`와 `app/adapters/spotify.py`를 import하지 않고, `app/spotify/`는 `app/recommendation/`을 import하지 않습니다. 이유는 스트리밍 서비스를 더하거나 뺄 때 위치 알림과 Spotify 연결의 코드를 고치지 않기 위해서입니다(ADR-075).
 - `app/` 안에서 `spotify_track_id`라는 이름을 적는 곳은 등록표(`app/core/streaming.py`), 응답 형식의 필드를 선언하는 `schemas` 파일, 테이블의 열을 선언하는 `models` 파일뿐입니다. 검증, 저장소, `service`는 등록표로 쌍과 필드를 바꿉니다. 이유는 서비스를 더할 때 고칠 곳이 표 한 줄과 선언으로 끝나야 하기 때문입니다(ADR-075).
-- 새 경로를 관문 없이 열지 않습니다. Spotify가 돌려보내는 콜백에도 관문을 걸며, 공개 경로의 목록(Epic 1의 S1.5)에 더하지 않습니다. 관문과 출처 확인은 본문을 검사하거나 데이터베이스의 다른 테이블을 읽기 전에 끝납니다. 이유는 이 Epic의 모든 경로가 로그인한 사용자의 것이기 때문입니다([API.md 2.2절](../../API.md#22-로그인-상태)).
+- 새 경로를 관문 없이 열지 않습니다. Spotify가 돌려보내는 콜백에도 관문을 걸며, 공개 경로의 목록(Epic 1의 S1.5)에 더하지 않습니다. 관문과 출처 확인은 본문을 검사하거나 데이터베이스의 다른 테이블을 읽기 전에 끝납니다. JSON으로 해석되지 않는 본문을 보낸 요청도 로그인하지 않았으면 `400`이 아니라 `401`입니다. 그래서 JSON 본문은 경로 함수의 매개변수로 선언하지 않고 공통 층의 의존성(`app/core/json_body.py`)으로 읽습니다(ADR-076). 이유는 이 Epic의 모든 경로가 로그인한 사용자의 것이기 때문입니다([API.md 2.2절](../../API.md#22-로그인-상태)).
 - 응답의 필드를 계약에 없는 이름으로 더하거나, 값이 없는 필드를 빼지 않습니다. `null`이 될 수 있는 필드는 `null`로, 빈 목록은 빈 목록으로 담습니다. 다만 `keep` 응답에는 `candidates`가 없습니다(API.md 4.7절). 이유는 프론트엔드가 OpenAPI 문서에서 만든 타입으로 응답을 읽기 때문입니다([ADR-052](../../ADR.md#adr-052-openapi-문서에-경로가-내는-오류-응답을-모두-싣는다)).
 - 주소나 본문이 가리키는 대상이 없는 것을 `500`으로 응답하지 않습니다. 32비트 정수나 64비트 정수를 넘는 `chapter_no`와 문장 인덱스, U+0000이 든 `book_id`도 `404`나 `400`입니다. 이유는 데이터베이스가 담을 수 없는 값이 서버의 오류로 보이면 안 되기 때문입니다([ADR-054](../../ADR.md#adr-054-책-조회-api의-세부)).
 - 요청 본문의 정수는 JSON의 정수만 받습니다. 문자열 `"1"`, `true`, `1.5`는 `400 VALIDATION_ERROR`입니다. 이유는 FastAPI가 기본으로 해 주는 형 변환이 계약에 없는 표기를 받아들이면 안 되기 때문입니다.
@@ -154,6 +155,7 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
   - 앱에 등록된 경로와 상태를 바꾸는 경로의 목록, OpenAPI 문서를 고정한 테스트(`tests/test_main_routes.py`, `tests/test_main_openapi.py`, `tests/admin/test_tracks_router.py`의 경로 목록)
   - 설정 필드의 목록, `prod_env.py`의 필수 값, compose가 넘기는 값을 고정한 테스트(`tests/core/test_config.py`, `tests/infra/test_prod_env.py`, `test_compose.py`)
   - README의 지우는 SQL과 절을 읽는 테스트(`tests/infra/test_readme_bundle_sql.py`, `test_readme_track_sql.py`), 예시 책 묶음의 내용을 고정한 테스트(`tests/infra/test_make_sample_bundles.py`), 의존성의 목록(`tests/infra/test_dependencies.py`)
+  - 한 모듈이 import하는 `app/`의 모듈을 고정한 테스트(예: `tests/admin/test_validation.py`). 이 Epic이 더한 공통 모듈(`app/core/streaming.py` 등)을 그 목록에 더하는 만큼만 고칩니다.
 
 ## Story
 
@@ -194,12 +196,12 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | T6.2.1 | `reading_progress`의 모델을 선언하고 마이그레이션을 만듭니다.                                                                                                    | `app/books/models.py`, `migrations/versions/`                                                            |
 | T6.2.2 | 포트 `ReadingProgressStore`를 선언하고 책 저장소에 구현합니다. 포트는 두 기능을 가집니다. 사용자와 책의 읽은 위치(챕터 번호, 첫 문장 인덱스)를 넣거나 바꾸는 기능, 사용자와 책의 읽은 위치를 돌려주거나 없다고 알리는 기능입니다. | `app/core/ports.py`, `app/books/repository.py`                                                           |
-| T6.2.3 | 본문의 값이 범위를 벗어났을 때의 `400 VALIDATION_ERROR`를 만드는 함수를 공통 층에 둡니다. 어긋난 필드마다의 이름과 이유를 하나 이상 받아, 형식 검사의 실패와 같은 모양의 오류를 냅니다.                          | `app/core/errors.py`                                                                                     |
+| T6.2.3 | 본문의 값이 범위를 벗어났을 때의 `400 VALIDATION_ERROR`를 만드는 함수, JSON의 정수만 받는 본문의 정수 타입, JSON 본문을 관문 뒤에 읽어 검증하는 의존성을 공통 층에 둡니다. 범위 위반의 함수는 어긋난 필드마다의 이름과 이유를 하나 이상 받아, 형식 검사의 실패와 같은 모양의 오류를 냅니다. | `app/core/errors.py`, `app/core/schemas.py`, `app/core/json_body.py`, `app/main.py` |
 | T6.2.4 | 독자용 `service`에 읽은 위치를 저장하는 기능을 더하고, 책 정보를 돌려줄 때 그 사용자의 읽은 위치를 최신 버전의 범위로 가려 함께 돌려주게 합니다.                                                      | `app/books/service.py`                                                                                   |
 | T6.2.5 | `PUT /api/books/{book_id}/last-position` 경로와 요청 형식을 만들고, 책 정보의 경로가 로그인한 사용자를 `service`에 넘기게 합니다.                                              | `app/books/router.py`, `app/books/schemas.py`, `tests/test_main_routes.py`, `tests/test_main_openapi.py` |
 
 
-**대응**: API.md 2.3절, 2.4절, 4.5절, 4.7절(`PUT …/last-position`), ARCHITECTURE.md 6절(읽기 상태)과 8절, ADR-054, ADR-056, ADR-070, ADR-071, ADR-072
+**대응**: API.md 2.3절, 2.4절, 4.5절, 4.7절(`PUT …/last-position`), ARCHITECTURE.md 6절(읽기 상태)과 8절, ADR-054, ADR-056, ADR-070, ADR-071, ADR-072, ADR-076
 
 **못 박을 것**:
 
@@ -257,7 +259,7 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 | T6.4.5 | `POST /api/books/{book_id}/position` 경로와 요청과 응답의 형식을 만들어 앱에 등록합니다. 세 폴더의 의존성 함수로 저장소의 구현체를 넣습니다.                                                                                                                                          | `app/recommendation/router.py`, `app/recommendation/schemas.py`, `app/main.py`, `tests/test_main_routes.py`, `tests/test_main_openapi.py` |
 
 
-**대응**: API.md 2.3절, 2.4절, 4.7절(`POST …/position`), ARCHITECTURE.md 3절, 4절, 6절(기록 영역), 8절, CONFIGURATION.md 3.4절, ADR-020, ADR-033, ADR-052, ADR-055, ADR-064, ADR-069, ADR-070, ADR-071, ADR-072, ADR-075, D-70, D-73
+**대응**: API.md 2.3절, 2.4절, 4.7절(`POST …/position`), ARCHITECTURE.md 3절, 4절, 6절(기록 영역), 8절, CONFIGURATION.md 3.4절, ADR-020, ADR-033, ADR-052, ADR-055, ADR-064, ADR-069, ADR-070, ADR-071, ADR-072, ADR-075, D-70, D-73, ADR-076
 
 **못 박을 것**:
 
@@ -311,10 +313,10 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 | Task   | 내용                                                                                                                                                                                                                                                                                                                                                                                                                 | 산출물                                                                                             |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | T6.6.1 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_TOKEN_ENCRYPTION_KEY`를 설정 클래스에 추가합니다. `compose.yaml`의 `api` 서비스가 세 값을 넘겨받게 하고, `scripts/prod_env.py`가 `.env.prod`의 세 값을 필수 값으로 검사하게 합니다.                                                                                                                                                                                                                    | `app/core/config.py`, `compose.yaml`, `scripts/prod_env.py`                                     |
-| T6.6.2 | 포트 `SpotifyProvider`와 `TokenCipher`, 그 레코드와 예외를 선언합니다. `SpotifyProvider`는 다섯 기능을 가집니다. 쓸 수 있는 상태인지 확인하는 기능(네트워크에 요청하지 않으며, 설정이 맞지 않으면 "설정이 없다"는 예외를 던집니다), `state`를 받아 동의 화면의 주소를 만드는 기능, 인가 코드를 access token, refresh token, 동의한 권한으로 바꾸는 기능, access token으로 그 계정이 앱에 등록되어 있는지 확인하는 기능, refresh token으로 access token과 유효 시간을 받고 새 refresh token이 왔으면 함께 돌려주는 기능입니다. `TokenCipher`는 문자열을 암호화하는 기능과 복호화하는 기능을 가집니다. | `app/core/ports.py`                                                                             |
+| T6.6.2 | 포트 `SpotifyProvider`와 `TokenCipher`, 그 레코드와 예외를 선언합니다. `SpotifyProvider`는 다섯 기능을 가집니다. 쓸 수 있는 상태인지 확인하는 기능(네트워크에 요청하지 않으며, 설정이 맞지 않으면 "설정이 없다"는 예외를 던집니다), `state`를 받아 동의 화면의 주소를 만드는 기능, 인가 코드를 access token, refresh token, 동의한 권한으로 바꾸는 기능, access token으로 그 계정이 앱에 등록되어 있는지 확인하는 기능, refresh token으로 access token과 유효 시간을 받고 새 refresh token이 왔으면 함께 돌려주는 기능입니다. `TokenCipher`는 문자열을 암호화하는 기능과 복호화하는 기능을 가집니다. 두 포트의 구현체를 앱에 넣고 꺼내는 함수도 공통 층에 둡니다. | `app/core/ports.py`, `app/core/spotify.py` |
 | T6.6.3 | httpx로 Spotify와 통신하는 어댑터를 만듭니다.                                                                                                                                                                                                                                                                                                                                                                                    | `app/adapters/spotify.py`                                                                       |
-| T6.6.4 | Fernet으로 암호화하는 어댑터를 만들고 `cryptography`를 의존성에 넣습니다.                                                                                                                                                                                                                                                                                                                                                                 | `app/adapters/token_cipher.py`, `pyproject.toml`, `uv.lock`, `tests/infra/test_dependencies.py` |
-| T6.6.5 | 세 값이 모두 맞으면 두 어댑터를, 하나라도 비어 있거나 암호화 키가 Fernet의 키가 아니면 부를 때마다 실패하는 구현체를 설정에서 만들고, `create_app()`이 서버가 시작될 때 넣습니다.                                                                                                                                                                                                                                                                                                   | `app/adapters/spotify.py`, `app/adapters/token_cipher.py`, `app/main.py`                        |
+| T6.6.4 | Fernet으로 암호화하는 어댑터를 만듭니다. `cryptography`는 의존성에 들어 있습니다. | `app/adapters/token_cipher.py`, `tests/infra/test_dependencies.py` |
+| T6.6.5 | 세 값이 모두 맞으면 두 어댑터를, 하나라도 비어 있거나 암호화 키가 Fernet의 키가 아니면 부를 때마다 실패하는 구현체를 설정에서 만들고, `create_app()`이 서버가 시작될 때 넣습니다. 세 값을 함께 보는 곳은 Spotify 어댑터의 모듈 하나입니다. | `app/adapters/spotify.py`, `app/main.py` |
 
 
 **대응**: API.md 4.13절, ARCHITECTURE.md 8절, CONFIGURATION.md 2절, 3.7절, 4.2절, INFRA.md 3.10절, ADR-028, ADR-064, ADR-073, ADR-074, ADR-075
@@ -362,9 +364,9 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 
 | Task   | 내용                                                                              | 산출물                                                                                                                         |
 | ------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| T6.8.1 | Google 로그인의 쿠키 헤더를 만드는 함수를 공통 층으로 옮기고, Google 로그인이 그것을 쓰게 합니다.                  | `app/core/` 아래의 모듈, `app/auth/router.py`                                                                                    |
-| T6.8.2 | Spotify 연결의 `service`를 만듭니다. 연결을 시작하고, 콜백의 결과를 판단해 연결을 저장하고, 토큰을 내주고, 연결을 끊습니다. | `app/spotify/service.py`                                                                                                    |
-| T6.8.3 | 네 경로와 응답 형식, 오류 코드 `SPOTIFY_NOT_CONNECTED`와 `BAD_GATEWAY`를 만들어 앱에 등록합니다.        | `app/spotify/router.py`, `app/spotify/schemas.py`, `app/main.py`, `tests/test_main_routes.py`, `tests/test_main_openapi.py` |
+| T6.8.1 | Google 로그인의 쿠키 헤더를 만드는 함수를 공통 층으로 옮기고, Google 로그인이 그것을 쓰게 합니다. 오류 코드 `BAD_GATEWAY`를 공통 층에 둡니다. | `app/core/cookies.py`, `app/core/errors.py`, `app/auth/router.py` |
+| T6.8.2 | Spotify 연결의 `service`를 만듭니다. 연결을 시작하고, 콜백의 결과를 판단해 연결을 저장하고, 토큰을 내주고, 연결을 끊습니다. 오류 코드 `SPOTIFY_NOT_CONNECTED`를 여기에 둡니다. | `app/spotify/service.py`                                                                                                    |
+| T6.8.3 | 네 경로와 응답 형식을 만들어 앱에 등록합니다.        | `app/spotify/router.py`, `app/spotify/schemas.py`, `app/main.py`, `tests/test_main_routes.py`, `tests/test_main_openapi.py` |
 
 
 **대응**: API.md 2.2절, 2.3절, 2.4절, 4.13절, ARCHITECTURE.md 6절과 8절, CONFIGURATION.md 3.7절, ADR-027, ADR-030, ADR-052, ADR-055, ADR-057, ADR-073, ADR-074, ADR-075, D-67, D-69
@@ -406,7 +408,7 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 - 점검 스크립트는 사람이 실행하며, `scripts/check.sh`와 CI에서 돌지 않습니다. 브라우저를 조종하지 않습니다(ADR-026, ADR-031).
 - `/api` 요청을 백엔드로 넘기는 대역 서버는 `scripts/login_check.py`에 있는 것을 가져다 씁니다. 넘기는 코드를 한 번 더 만들지 않으며, 로그인 점검의 테스트는 고치지 않은 채 통과해야 합니다.
 - 스크립트는 `FRONTEND_URL`이 `http://127.0.0.1:포트`의 꼴이 아니면 대역 서버를 띄우기 전에 멈추고 고치는 방법을 알립니다. Spotify가 `localhost`를 돌아올 주소로 받지 않기 때문입니다(ADR-074).
-- 스크립트와 화면은 토큰과 쿠키의 값을 출력하거나 파일에 남기지 않습니다. 보여 주는 것은 응답의 상태 코드, 토큰의 만료 시각, 재생 기기와 재생 상태입니다.
+- 스크립트와 화면은 토큰과 쿠키의 값을 출력하거나 파일에 남기지 않습니다. 보여 주는 것은 응답의 상태 코드와 오류의 `code`, 콜백이 돌려보낸 `spotify` 쿼리의 값, 토큰의 만료 시각, 재생 기기와 재생 상태입니다.
 - 화면이 재생하는 곡은 예시 책 묶음에 넣은 Spotify 트랙 ID의 곡입니다. 재생은 API.md 4.13절의 방법 그대로 합니다.
 - 테스트로 확인하는 것은 Spotify 없이 볼 수 있는 부분입니다. 대역 서버가 요청을 넘기는 방식, 주소의 검사, 출력에 값이 남지 않는 것이 여기에 해당합니다. 실제 계정이 필요한 것은 MANUAL 점검으로 확인합니다.
 - 저장된 연결을 지우는 SQL은 `spotify_connections`의 모든 행을 지우며, 사용자와 선곡 기록은 건드리지 않습니다. 테스트는 README에 적힌 SQL을 읽어서 실행합니다(D-69).
