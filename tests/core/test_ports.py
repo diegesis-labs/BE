@@ -12,6 +12,7 @@
 import ast
 import dataclasses
 import inspect
+import itertools
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,8 +69,18 @@ from app.core.ports import (
     SegmentMatch,
     SegmentToStore,
     SignedUrl,
+    SpotifyAccessToken,
+    SpotifyConnection,
+    SpotifyConnectionStore,
+    SpotifyError,
+    SpotifyGrantRevokedError,
+    SpotifyNotConfiguredError,
+    SpotifyProvider,
+    SpotifyTokens,
     StreamingService,
     StreamingTrackRef,
+    TokenCipher,
+    TokenDecryptError,
     TrackInspector,
     TrackSort,
     TrackToStore,
@@ -87,6 +98,11 @@ from tests.support.recommendation import (
     FakeRecommendationStore,
     FakeSceneReader,
     FakeVectorSearch,
+)
+from tests.support.spotify import (
+    FakeSpotifyConnectionStore,
+    FakeSpotifyProvider,
+    FakeTokenCipher,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -144,6 +160,9 @@ def test_ports_module_declares_store_ports() -> None:
         "SceneReader",
         "VectorSearch",
         "RecommendationStore",
+        "SpotifyProvider",
+        "TokenCipher",
+        "SpotifyConnectionStore",
     } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
@@ -1358,4 +1377,302 @@ def test_recommendation_repository_satisfies_recommendation_store_port() -> None
     assert all(
         inspect.iscoroutinefunction(getattr(RecommendationRepository, name))
         for name in public_methods(RecommendationStore)
+    )
+
+
+# --- Spotify 연결 (ADR-073, ADR-075) --------------------------------------------------
+
+
+def test_spotify_provider_has_exactly_the_five_spotify_methods() -> None:
+    """Spotify와 통신하는 포트는 Spotify가 하는 일 다섯을 그대로 가진다(T6.6.2, ADR-075).
+
+    쓸 수 있는 상태의 확인과 동의 화면의 주소는 네트워크에 요청하지 않으므로 동기 함수이고,
+    나머지 셋은 코루틴 함수다. 서비스의 이름을 받는 매개변수, 재생이나 검색이나 프로필을 돌려주는
+    기능이 없다(ADR-073). 동의 화면의 state는 이름으로만 받는다.
+    """
+    assert public_methods(SpotifyProvider) == {
+        "ensure_configured": ["self"],
+        "authorization_url": ["self", "state"],
+        "exchange_code": ["self", "code"],
+        "is_registered": ["self", "access_token"],
+        "refresh_access_token": ["self", "refresh_token"],
+    }
+    synchronous = {"ensure_configured", "authorization_url"}
+    for name in public_methods(SpotifyProvider):
+        assert inspect.iscoroutinefunction(getattr(SpotifyProvider, name)) is (
+            name not in synchronous
+        ), name
+    state = inspect.signature(SpotifyProvider.authorization_url).parameters["state"]
+    assert state.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_token_cipher_has_only_the_sync_encrypt_and_decrypt_and_knows_no_service() -> None:
+    """암호화 포트는 문자열을 바꾸는 두 기능만 가지며 서비스를 모른다(T6.6.2, ADR-075).
+
+    두 기능은 네트워크에 요청하지 않으므로 동기 함수다. 메서드와 매개변수의 이름에 서비스의 이름이
+    없다. Spotify 말고 다른 서비스의 토큰도 같은 포트로 암호화하기 때문이다.
+    """
+    assert public_methods(TokenCipher) == {
+        "encrypt": ["self", "plaintext"],
+        "decrypt": ["self", "ciphertext"],
+    }
+    assert not any(
+        inspect.iscoroutinefunction(getattr(TokenCipher, name))
+        for name in public_methods(TokenCipher)
+    )
+    names = [
+        name
+        for method, parameters in public_methods(TokenCipher).items()
+        for name in (method, *parameters)
+    ]
+    assert not [name for name in names if "spotify" in name.lower()]
+
+
+def test_spotify_connection_store_takes_only_the_user_the_ciphertext_and_the_scope() -> None:
+    """TC-6.7.5(포트 쪽): 연결의 저장소가 받는 것은 사용자의 ID, 암호문, 권한뿐이다.
+
+    ADR-073, ADR-075.
+
+    네 기능은 모두 코루틴 함수다. 넣거나 바꾸는 기능은 같은 타입(str)인 암호문과 권한을 이름으로만
+    받는다. 자리로 받으면 뒤바꿔 넘겨도 타입 검사가 잡지 못한다. 평문의 토큰이나 서비스의 이름을
+    받는 매개변수가 없으므로, 저장소가 평문을 받아 스스로 암호화할 길이 없다.
+    """
+    methods = public_methods(SpotifyConnectionStore)
+    assert methods == {
+        "lock_connection": ["self", "user_id"],
+        "upsert_connection": ["self", "user_id", "refresh_token_encrypted", "scope"],
+        "update_refresh_token": ["self", "user_id", "refresh_token_encrypted"],
+        "delete_connection": ["self", "user_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(SpotifyConnectionStore, name)) for name in methods
+    )
+    upsert = inspect.signature(SpotifyConnectionStore.upsert_connection).parameters
+    assert all(
+        upsert[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("refresh_token_encrypted", "scope")
+    )
+    forbidden = {"service", "provider", "refresh_token", "plaintext"}
+    for name, parameters in methods.items():
+        assert forbidden.isdisjoint(parameters), name
+
+
+def test_spotify_port_methods_take_and_return_the_declared_types() -> None:
+    # 인자와 반환의 타입을 통째로 견준다. 저장소가 주고받는 토큰은 암호문(str) 하나뿐이고, 새
+    # refresh token이 없으면 None으로 알린다(ADR-073).
+    assert get_type_hints(SpotifyProvider.ensure_configured) == {"return": type(None)}
+    assert get_type_hints(SpotifyProvider.authorization_url) == {"state": str, "return": str}
+    assert get_type_hints(SpotifyProvider.exchange_code) == {
+        "code": str,
+        "return": SpotifyTokens,
+    }
+    assert get_type_hints(SpotifyProvider.is_registered) == {
+        "access_token": str,
+        "return": bool,
+    }
+    assert get_type_hints(SpotifyProvider.refresh_access_token) == {
+        "refresh_token": str,
+        "return": SpotifyAccessToken,
+    }
+    assert get_type_hints(TokenCipher.encrypt) == {"plaintext": str, "return": str}
+    assert get_type_hints(TokenCipher.decrypt) == {"ciphertext": str, "return": str}
+    assert get_type_hints(SpotifyConnectionStore.lock_connection) == {
+        "user_id": UUID,
+        "return": SpotifyConnection | None,
+    }
+    assert get_type_hints(SpotifyConnectionStore.upsert_connection) == {
+        "user_id": UUID,
+        "refresh_token_encrypted": str,
+        "scope": str,
+        "return": type(None),
+    }
+    assert get_type_hints(SpotifyConnectionStore.update_refresh_token) == {
+        "user_id": UUID,
+        "refresh_token_encrypted": str,
+        "return": type(None),
+    }
+    assert get_type_hints(SpotifyConnectionStore.delete_connection) == {
+        "user_id": UUID,
+        "return": type(None),
+    }
+
+
+_SPOTIFY_ERRORS = (
+    SpotifyError,
+    SpotifyGrantRevokedError,
+    SpotifyNotConfiguredError,
+    TokenDecryptError,
+)
+
+
+@pytest.mark.parametrize("error", _SPOTIFY_ERRORS, ids=lambda error: error.__name__)
+def test_spotify_errors_inherit_exception_directly(error: type[Exception]) -> None:
+    # 뒤의 service가 "그 연결을 더는 받지 않는다"(연결을 지운다)와 "일반 실패"(연결을 둔다)를
+    # 타입으로 가른다. 한쪽이 다른 쪽의 하위 클래스이면 잡는 순서에 따라 연결이 잘못 지워지거나
+    # 남는다(ADR-073).
+    assert error.__bases__ == (Exception,)
+
+
+@pytest.mark.parametrize(
+    ("error", "other"),
+    list(itertools.permutations(_SPOTIFY_ERRORS, 2)),
+    ids=lambda error: error.__name__,
+)
+def test_spotify_errors_are_not_subclasses_of_each_other(
+    error: type[Exception], other: type[Exception]
+) -> None:
+    assert not issubclass(error, other)
+
+
+# Spotify 연결의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다.
+_SPOTIFY_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        SpotifyTokens(access_token="access-x", refresh_token="refresh-x", scope="streaming"),
+        {"access_token": str, "refresh_token": str, "scope": str},
+    ),
+    (
+        SpotifyAccessToken(
+            access_token="access-x", expires_in_seconds=1800, refresh_token="refresh-x"
+        ),
+        {"access_token": str, "expires_in_seconds": int, "refresh_token": str | None},
+    ),
+    (
+        SpotifyConnection(refresh_token_encrypted="enc(refresh-x)", scope="streaming"),
+        {"refresh_token_encrypted": str, "scope": str},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _SPOTIFY_RECORDS,
+    ids=[type(record).__name__ for record, _ in _SPOTIFY_RECORDS],
+)
+def test_spotify_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    for name in field_types:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(record, name, "changed")
+
+
+# 토큰을 담은 레코드와 그 토큰의 값. 레코드가 로그나 예외의 문구에 찍혀도 값이 남지 않아야 한다
+# (E6 못 박을 것 (Epic 전역)의 로그 항목).
+_RECORDS_WITH_TOKENS: list[tuple[Any, tuple[str, ...], str]] = [
+    (
+        SpotifyTokens(
+            access_token="access-secret-1",
+            refresh_token="refresh-secret-1",
+            scope="scope-visible-1",
+        ),
+        ("access-secret-1", "refresh-secret-1"),
+        "scope-visible-1",
+    ),
+    (
+        SpotifyAccessToken(
+            access_token="access-secret-2",
+            expires_in_seconds=1800,
+            refresh_token="refresh-secret-2",
+        ),
+        ("access-secret-2", "refresh-secret-2"),
+        "1800",
+    ),
+    (
+        SpotifyConnection(refresh_token_encrypted="enc-secret-3", scope="scope-visible-3"),
+        ("enc-secret-3",),
+        "scope-visible-3",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "secrets", "visible"),
+    _RECORDS_WITH_TOKENS,
+    ids=[type(record).__name__ for record, _, _ in _RECORDS_WITH_TOKENS],
+)
+def test_spotify_records_hide_their_tokens_from_repr(
+    record: Any, secrets: tuple[str, ...], visible: str
+) -> None:
+    # 전제: 토큰이 아닌 값은 보인다. 그래야 아래가 "repr이 아무것도 보여 주지 않는다"로 초록이
+    # 되지 않는다.
+    assert visible in repr(record)
+    for secret in secrets:
+        assert secret not in repr(record)
+        assert secret not in str(record)
+        assert secret not in repr([record])
+
+
+@pytest.mark.parametrize(
+    ("record", "different"),
+    [
+        (
+            SpotifyTokens(access_token="a", refresh_token="r", scope="s"),
+            SpotifyTokens(access_token="b", refresh_token="r", scope="s"),
+        ),
+        (
+            SpotifyTokens(access_token="a", refresh_token="r", scope="s"),
+            SpotifyTokens(access_token="a", refresh_token="q", scope="s"),
+        ),
+        (
+            SpotifyAccessToken(access_token="a", expires_in_seconds=1, refresh_token="r"),
+            SpotifyAccessToken(access_token="b", expires_in_seconds=1, refresh_token="r"),
+        ),
+        (
+            SpotifyAccessToken(access_token="a", expires_in_seconds=1, refresh_token="r"),
+            SpotifyAccessToken(access_token="a", expires_in_seconds=1, refresh_token=None),
+        ),
+        (
+            SpotifyConnection(refresh_token_encrypted="e", scope="s"),
+            SpotifyConnection(refresh_token_encrypted="f", scope="s"),
+        ),
+    ],
+)
+def test_spotify_records_still_compare_their_tokens(record: Any, different: Any) -> None:
+    # repr에서 숨기는 것이 같음의 비교에서 빼는 것이 되면, 테스트가 다른 토큰을 같다고 본다.
+    assert record != different
+    assert record == dataclasses.replace(record)
+
+
+def test_fake_spotify_provider_satisfies_spotify_provider_port() -> None:
+    """FakeSpotifyProvider(tests/support/spotify.py)는 SpotifyProvider를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이 포트와
+    어긋나면 검사가 실패한다. 실행에서는 동기와 코루틴의 구별이 포트와 같은지 본다.
+    """
+    provider: SpotifyProvider = FakeSpotifyProvider()
+
+    assert isinstance(provider, FakeSpotifyProvider)
+    for name in public_methods(SpotifyProvider):
+        assert inspect.iscoroutinefunction(
+            getattr(FakeSpotifyProvider, name)
+        ) is inspect.iscoroutinefunction(getattr(SpotifyProvider, name)), name
+
+
+def test_fake_token_cipher_satisfies_token_cipher_port() -> None:
+    """FakeTokenCipher(tests/support/spotify.py)는 TokenCipher를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 실행에서는 두 메서드가 코루틴 함수가 아닌지 본다.
+    """
+    cipher: TokenCipher = FakeTokenCipher()
+
+    assert isinstance(cipher, FakeTokenCipher)
+    assert not any(
+        inspect.iscoroutinefunction(getattr(FakeTokenCipher, name))
+        for name in public_methods(TokenCipher)
+    )
+
+
+def test_fake_spotify_connection_store_satisfies_spotify_connection_store_port() -> None:
+    """FakeSpotifyConnectionStore(tests/support/spotify.py)는 SpotifyConnectionStore를 만족한다.
+
+    대입은 pyright가 확인한다. 실행에서는 네 메서드가 코루틴 함수인지 본다.
+    """
+    store: SpotifyConnectionStore = FakeSpotifyConnectionStore()
+
+    assert isinstance(store, FakeSpotifyConnectionStore)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeSpotifyConnectionStore, name))
+        for name in public_methods(SpotifyConnectionStore)
     )
