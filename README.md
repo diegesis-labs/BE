@@ -61,6 +61,23 @@ $env:API_PORT="8081"; $env:DB_PORT="5433"; docker compose --env-file .env.local 
 
 네 값 가운데 하나라도 비어 있을 때 서버가 어떻게 동작하는지는 [CONFIGURATION.md](docs/CONFIGURATION.md#35-음원-저장소) 3.5절에 있습니다.
 
+### 로컬에서 위치 알림 쓰기
+
+로컬에서 띄운 서버에 위치 알림을 보내 후보 곡을 받아 보려면 아래 순서로 준비합니다. 요청과 응답의 형식은 [API.md 4.7절](docs/API.md#47-위치-알림)에 있습니다.
+
+1. [로컬에서 음원 기능 쓰기](#로컬에서-음원-기능-쓰기)의 1번처럼 `.env.local`에 R2의 네 값을 넣습니다.
+2. `.env.local`의 `DEFAULT_EMBEDDING_MODEL`을 `test-random`으로 둡니다. 예시 묶음만 적재한 환경에서 이 값을 쓰는 이유와, 등록되지 않은 모델이거나 그 모델의 벡터가 없을 때의 동작은 [CONFIGURATION.md](docs/CONFIGURATION.md#34-선곡) 3.4절에 있습니다.
+   ```dotenv
+   DEFAULT_EMBEDDING_MODEL=test-random
+   ```
+3. `--env-file .env.local`을 붙여 다시 띄웁니다.
+   ```bash
+    docker compose --env-file .env.local up --build -d --wait
+   ```
+4. 예시 책 묶음과 예시 음악 묶음을 만들어 올립니다. 방법은 [예시 묶음 만들고 올리기](#예시-묶음-만들고-올리기)에 있습니다. 책과 음악을 둘 다 올려야 벡터 검색으로 찾는 후보가 나옵니다.
+
+실사용 테스트 전에는 [예시 책과 예시 음악 지우기](#예시-책과-예시-음악-지우기)로 예시를 지웁니다.
+
 ### 허용 목록에 사람 넣고 빼기
 
 로그인은 허용 목록에 있는 사람만 할 수 있습니다. 데이터베이스에 접속해 아래 SQL을 실행하고, `\q`로 나옵니다. 바꾼 내용은 다음 요청부터 적용됩니다.
@@ -145,6 +162,8 @@ UPDATE tracks SET is_excluded = false WHERE id = 'track_0001100';
 DELETE FROM tracks WHERE id = 'track_0001100';
 ```
 
+선곡 기록(`recommendations`)이 가리키는 곡은 지워지지 않습니다. 지우는 문장이 외래 키 위반으로 실패하고 아무것도 지워지지 않으므로, 그런 곡은 지우지 않고 [곡을 검색에서 빼고 되돌리기](#곡을-검색에서-빼고-되돌리기)로 뺍니다([ADR-071](docs/ADR.md#adr-071-읽기-상태와-선곡-기록-테이블의-제약)).
+
 저장소의 음원 파일은 SQL로 지워지지 않으므로, 곡을 지운 뒤에 버킷에서 따로 지웁니다. 지울 음원의 키는 곡을 지우기 전에 관리자의 곡 조회(`GET /api/admin/tracks/{track_id}`)의 `storage_key`로 확인해 둡니다. 백엔드의 토큰은 읽기 전용이므로, 음악팀용 토큰으로 `rclone`을 쓰거나 Cloudflare 콘솔의 R2 화면에서 그 파일을 지웁니다([INFRA.md](docs/INFRA.md#33-음원-저장소cloudflare-r2) 3.3절).
 
 ```bash
@@ -210,15 +229,26 @@ rclone deletefile r2:diegesis-music/audio/track_0001100.mp3
 예시 책 세 권, 예시 곡, `test-random` 모델은 실사용 테스트 전에 지웁니다([DECISIONS.md](docs/DECISIONS.md)의 D-58, D-65). 데이터베이스에 접속해 `BEGIN`부터 `COMMIT`까지 한 번에 실행합니다. 운영에서는 [운영의 허용 목록](#운영의-허용-목록)의 1, 2번처럼 Neon 콘솔의 SQL Editor에서 실행합니다.
 
 ```sql
+-- 선곡 기록이 가리키는 장면, 곡, 모델은 지워지지 않으므로(ADR-071),
+-- 예시 책의 장면(옛 버전 포함), 예시 곡, test-random을 가리키는 선곡 기록을 조건마다 먼저 지웁니다.
 -- 책을 지우면 그 책의 버전, 챕터, 장면, 장면의 벡터가 함께 지워지고(ADR-047),
 -- 곡을 지우면 그 곡의 버전, 구간, 구간의 벡터가 함께 지워집니다(ADR-060).
 -- test-random은 그 벡터를 가진 책과 곡이 없어야 지워지므로, 책과 곡을 먼저 지웁니다.
 BEGIN;
+DELETE FROM recommendations
+WHERE scene_id IN (SELECT s.id FROM scenes s
+                   JOIN book_versions v ON v.id = s.book_version_id
+                   WHERE v.book_id IN ('unsu-joeun-nal', 'bombom', 'memilkkot'));
+DELETE FROM recommendations WHERE track_id = 'sample_moonlight_sonata';
+DELETE FROM recommendations
+WHERE embedding_model_id = (SELECT id FROM embedding_models WHERE name = 'test-random');
 DELETE FROM books WHERE id IN ('unsu-joeun-nal', 'bombom', 'memilkkot');
 DELETE FROM tracks WHERE id = 'sample_moonlight_sonata';
 DELETE FROM embedding_models WHERE name = 'test-random';
 COMMIT;
 ```
+
+선곡 기록은 예시 책의 장면, 예시 곡, `test-random` 가운데 하나라도 가리키는 것만 지워지고, 그 밖의 기록은 남습니다. 사용자와 읽은 위치는 지우지 않습니다.
 
 `test-random`의 벡터를 가진 다른 책이나 곡이 남아 있으면 모델을 지우는 문장이 실패하고, 아무것도 지워지지 않습니다.
 
