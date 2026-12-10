@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast, get_args, get_origin, get_type_hints
+from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,8 +32,12 @@ from app.core.ports import (
     BookReader,
     BookStore,
     BundleReader,
+    CandidateToStore,
     ChapterBody,
     ChapterOutline,
+    ChapterScenes,
+    DesignatedCandidate,
+    EmbeddingCandidate,
     InspectedBook,
     InspectedBookEntry,
     InspectedChapter,
@@ -56,7 +61,11 @@ from app.core.ports import (
     ObjectStorageError,
     ReadingPosition,
     ReadingProgressStore,
+    RecommendationStore,
     SavedTrackVersion,
+    SceneReader,
+    SceneSpan,
+    SegmentMatch,
     SegmentToStore,
     SignedUrl,
     StreamingService,
@@ -64,11 +73,17 @@ from app.core.ports import (
     TrackInspector,
     TrackSort,
     TrackToStore,
+    VectorSearch,
 )
 from app.music.repository import MusicRepository, get_music_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
 from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
 from tests.support.reading_progress import FakeReadingProgressStore
+from tests.support.recommendation import (
+    FakeRecommendationStore,
+    FakeSceneReader,
+    FakeVectorSearch,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -122,6 +137,9 @@ def test_ports_module_declares_store_ports() -> None:
         "ObjectStorage",
         "TrackInspector",
         "ReadingProgressStore",
+        "SceneReader",
+        "VectorSearch",
+        "RecommendationStore",
     } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
@@ -1025,4 +1043,251 @@ def test_books_repository_satisfies_reading_progress_store_port() -> None:
     assert all(
         inspect.iscoroutinefunction(getattr(BooksRepository, name))
         for name in public_methods(ReadingProgressStore)
+    )
+
+
+# --- 위치 알림 (ADR-070, ADR-071, ADR-072, ADR-075) ---------------------------------------
+
+
+def test_scene_reader_has_the_scene_and_vector_methods() -> None:
+    """장면을 읽는 포트는 겹치는 장면과 장면의 벡터 둘을 가지며, 둘 다 코루틴 함수다(T6.3.2)."""
+    assert public_methods(SceneReader) == {
+        "find_scenes": [
+            "self",
+            "book_id",
+            "chapter_no",
+            "first_sentence_idx",
+            "last_sentence_idx",
+        ],
+        "get_scene_vector": ["self", "scene_id", "embedding_model_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(SceneReader, name))
+        for name in public_methods(SceneReader)
+    )
+
+
+def test_vector_search_has_only_the_search_method() -> None:
+    """벡터 검색의 포트는 검색 하나만 가지며 코루틴 함수다(T6.3.3)."""
+    assert public_methods(VectorSearch) == {
+        "search_segments": ["self", "vector", "embedding_model_id", "k"],
+    }
+    assert inspect.iscoroutinefunction(VectorSearch.search_segments)
+
+
+def test_recommendation_store_has_the_three_record_methods() -> None:
+    """선곡 기록의 포트는 모델 찾기, 후보들의 저장, 기록의 장면 찾기 셋을 가진다(T6.4.2).
+
+    셋 다 코루틴 함수다. 저장은 사용자, 장면, 모델, 후보를 이름으로만 받는다. 같은 타입(UUID)인
+    사용자와 장면을 자리로 받으면 뒤바꿔 넘겨도 타입 검사가 잡지 못한다.
+    """
+    assert public_methods(RecommendationStore) == {
+        "find_embedding_model_id": ["self", "name"],
+        "save_candidates": ["self", "user_id", "scene_id", "embedding_model_id", "candidates"],
+        "find_scene_id": ["self", "recommendation_id", "user_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(RecommendationStore, name))
+        for name in public_methods(RecommendationStore)
+    )
+    save_parameters = inspect.signature(RecommendationStore.save_candidates).parameters
+    assert all(
+        save_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("user_id", "scene_id", "embedding_model_id", "candidates")
+    )
+
+
+def test_position_port_methods_take_and_return_the_declared_types() -> None:
+    # 인자와 반환의 타입을 통째로 견준다. 없는 대상은 예외가 아니라 None으로 알리고(ADR-054,
+    # ADR-072), 저장은 선곡 ID를 받은 후보의 순서대로 돌려준다(ADR-071).
+    assert get_type_hints(SceneReader.find_scenes) == {
+        "book_id": str,
+        "chapter_no": int,
+        "first_sentence_idx": int,
+        "last_sentence_idx": int,
+        "return": ChapterScenes | None,
+    }
+    assert get_type_hints(SceneReader.get_scene_vector) == {
+        "scene_id": UUID,
+        "embedding_model_id": int,
+        "return": Sequence[float] | None,
+    }
+    assert get_type_hints(VectorSearch.search_segments) == {
+        "vector": Sequence[float],
+        "embedding_model_id": int,
+        "k": int,
+        "return": list[SegmentMatch],
+    }
+    assert get_type_hints(RecommendationStore.find_embedding_model_id) == {
+        "name": str,
+        "return": int | None,
+    }
+    assert get_type_hints(RecommendationStore.save_candidates) == {
+        "user_id": UUID,
+        "scene_id": UUID,
+        "embedding_model_id": int,
+        "candidates": Sequence[CandidateToStore],
+        "return": list[UUID],
+    }
+    assert get_type_hints(RecommendationStore.find_scene_id) == {
+        "recommendation_id": UUID,
+        "user_id": UUID,
+        "return": UUID | None,
+    }
+
+
+def test_vector_search_and_scene_reader_take_no_user_and_there_is_no_pgvector_adapter() -> None:
+    """TC-6.3.14: 벡터 검색은 음악 저장소가 구현하고, 장면과 구간의 포트는 사용자를 받지 않는다.
+
+    싫어요한 구간을 빼는 조건은 반응 기록 Epic이 포트를 고치며 넣는다. 벡터 검색의 어댑터를
+    app/adapters/에 따로 두지 않는다(ADR-070).
+    """
+    for port in (VectorSearch, SceneReader):
+        for name, parameters in public_methods(port).items():
+            assert not [p for p in parameters if "user" in p], f"{port.__name__}.{name}"
+
+    adapters = APP_DIR / "adapters"
+    assert adapters.is_dir()  # 전제: 아래 검사가 없는 폴더를 보고 초록이 되지 않는다.
+    assert not (adapters / "pgvector.py").exists()
+    assert [p.name for p in adapters.rglob("*.py") if "pgvector" in p.name.lower()] == []
+
+
+def test_candidate_to_store_is_either_a_designated_or_an_embedding_candidate() -> None:
+    # 저장할 후보는 지정 곡과 임베딩의 두 갈래뿐이다(ADR-071의 selection_reason).
+    assert get_args(CandidateToStore) == (DesignatedCandidate, EmbeddingCandidate)
+
+
+_SCENE_ID = UUID("00000000-0000-4000-8000-00000000000a")
+_SEGMENT_ID = UUID("00000000-0000-4000-8000-00000000000b")
+
+# 위치 알림의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다. 지정 곡은 쌍만
+# 알고 서비스의 이름이 붙은 필드를 갖지 않는다(ADR-075). 곡의 아티스트, 라이선스, 저작자 표기는
+# tracks에서 NOT NULL인 열이라 None이 될 수 없다.
+_POSITION_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        SceneSpan(id=_SCENE_ID, start_sentence_idx=10, end_sentence_idx=29, mentioned_tracks=()),
+        {
+            "id": UUID,
+            "start_sentence_idx": int,
+            "end_sentence_idx": int,
+            "mentioned_tracks": tuple[MentionedTrack, ...],
+        },
+    ),
+    (
+        ChapterScenes(first_sentence_idx=0, last_sentence_idx=99, scenes=()),
+        {
+            "first_sentence_idx": int,
+            "last_sentence_idx": int,
+            "scenes": tuple[SceneSpan, ...],
+        },
+    ),
+    (
+        SegmentMatch(
+            track_id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC-BY-4.0",
+            attribution="a",
+            audio_key="audio/track_a.mp3",
+            segment_id=_SEGMENT_ID,
+            start_ms=0,
+            end_ms=1,
+            similarity=1.0,
+        ),
+        {
+            "track_id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "attribution": str,
+            "audio_key": str,
+            "segment_id": UUID,
+            "start_ms": int,
+            "end_ms": int,
+            "similarity": float,
+        },
+    ),
+    (
+        DesignatedCandidate(refs=(StreamingTrackRef(service="spotify", track_id="t"),)),
+        {"refs": tuple[StreamingTrackRef, ...]},
+    ),
+    (
+        EmbeddingCandidate(track_id="track_a", segment_id=_SEGMENT_ID, similarity=0.6),
+        {"track_id": str, "segment_id": UUID, "similarity": float},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _POSITION_RECORDS,
+    ids=[type(record).__name__ for record, _ in _POSITION_RECORDS],
+)
+def test_position_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    for name in field_types:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(record, name, "changed")
+
+
+def test_scene_reader_method_names_differ_from_the_other_book_ports() -> None:
+    # 책 저장소 하나가 BookStore, BookReader, BookInspector, ReadingProgressStore와 함께 이 포트를
+    # 만족하므로 이름이 겹치면 안 된다(ADR-070).
+    names = set(public_methods(SceneReader))
+    for other in (BookStore, BookReader, BookInspector, ReadingProgressStore):
+        assert names.isdisjoint(public_methods(other)), other.__name__
+
+
+def test_vector_search_method_names_differ_from_the_other_music_ports() -> None:
+    # 음악 저장소 하나가 MusicStore, TrackInspector와 함께 이 포트를 만족하므로 이름이 겹치면 안
+    # 된다(ADR-070).
+    names = set(public_methods(VectorSearch))
+    for other in (MusicStore, TrackInspector):
+        assert names.isdisjoint(public_methods(other)), other.__name__
+
+
+def test_fake_scene_reader_satisfies_scene_reader_port() -> None:
+    """TC-6.3.14: FakeSceneReader(tests/support/recommendation.py)는 SceneReader를 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 두 메서드가 코루틴 함수인지 본다.
+    """
+    reader: SceneReader = FakeSceneReader()
+
+    assert isinstance(reader, FakeSceneReader)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeSceneReader, name))
+        for name in public_methods(SceneReader)
+    )
+
+
+def test_fake_vector_search_satisfies_vector_search_port() -> None:
+    """TC-6.3.14: FakeVectorSearch(tests/support/recommendation.py)는 VectorSearch를 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 검색이 코루틴 함수인지 본다.
+    """
+    search: VectorSearch = FakeVectorSearch()
+
+    assert isinstance(search, FakeVectorSearch)
+    assert inspect.iscoroutinefunction(FakeVectorSearch.search_segments)
+
+
+def test_fake_recommendation_store_satisfies_recommendation_store_port() -> None:
+    """FakeRecommendationStore(tests/support/recommendation.py)는 RecommendationStore를 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이 포트와
+    어긋나면 검사가 실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    store: RecommendationStore = FakeRecommendationStore()
+
+    assert isinstance(store, FakeRecommendationStore)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeRecommendationStore, name))
+        for name in public_methods(RecommendationStore)
     )
