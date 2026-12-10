@@ -1673,13 +1673,16 @@ def test_imported_modules_detector(source: str, expected: set[str]) -> None:
 
 def test_validation_imports_only_ports_from_app() -> None:
     """app/admin/validation.py가 import하는 app/의 모듈은 app/core/ports.py와 공통 모듈
-    app/admin/validation_common.py뿐이다(ADR-048, ADR-066)."""
+    app/admin/validation_common.py뿐이다(ADR-048, ADR-066).
+
+    언급된 곡의 곡 ID를 읽는 스트리밍 서비스의 등록표 app/core/streaming.py도 import한다(ADR-075).
+    """
     modules = imported_modules(VALIDATION_PATH.read_text(encoding="utf-8"))
 
     app_modules = {
         name for name in modules if name.startswith(".") or name == "app" or name.startswith("app.")
     }
-    assert app_modules == {"app.core.ports", "app.admin.validation_common"}
+    assert app_modules == {"app.core.ports", "app.core.streaming", "app.admin.validation_common"}
 
 
 # 검증 로직이 import하지 않는 것. 데이터베이스와 웹 프레임워크와 벡터 파일의 형식(ADR-046, ADR-048),
