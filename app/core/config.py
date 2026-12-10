@@ -58,11 +58,33 @@ class Settings(BaseSettings):
     # 서명된 주소의 유효 시간(초). 서명된 주소는 7일(604800초)보다 오래 유효할 수 없다.
     audio_url_ttl_seconds: int = Field(default=3600, ge=1, le=604800)
 
+    # 선곡(docs/CONFIGURATION.md 3.4절). 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대
+    # 수다. 지정 곡 후보는 이 수에 세지 않는다. 0 이하이면 벡터 검색의 후보가 언제나 없으므로 서버가
+    # 뜨지 않아야 한다. 상한은 두지 않는다.
+    recommendation_top_k: int = Field(default=10, ge=1)
+    # 사용자의 선곡 설정이 생기기 전에 모든 사용자의 위치 알림이 후보를 고르는 임베딩 모델의
+    # 이름이다(ADR-072). 그 이름이 embedding_models에 등록되어 있는지는 여기서 확인하지 않는다.
+    # 모델은 테이블에 행을 더해 늘리며(docs/ARCHITECTURE.md 7절), 등록되지 않은 이름은 위치 알림이
+    # 실패로 알린다.
+    default_embedding_model: str = "muq-mulan"
+
     @field_validator("frontend_url")
     @classmethod
     def check_frontend_url(cls, value: str) -> str:
         """FRONTEND_URL의 모양을 확인한다. 판정은 app/core/frontend_url.py가 한다."""
         return check_frontend_url(value)
+
+    @field_validator("default_embedding_model")
+    @classmethod
+    def check_default_embedding_model(cls, value: str) -> str:
+        """DEFAULT_EMBEDDING_MODEL이 빈 값이거나 공백만 있는 값이면 거부한다.
+
+        길이만 보면 공백만 있는 값을 받으므로 공백을 걷어 낸 뒤에 본다. 받은 값은 고치지 않고
+        그대로 돌려준다.
+        """
+        if not value.strip():
+            raise ValueError("DEFAULT_EMBEDDING_MODEL은 비어 있거나 공백만 있으면 안 된다")
+        return value
 
     @property
     def cookie_secure(self) -> bool:
