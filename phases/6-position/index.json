@@ -21,7 +21,10 @@
     {
       "step": 2,
       "name": "bundle-validation-refs",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-10T16:09:18+0900",
+      "summary": "app/admin/validation.py의 _mentioned_tracks가 항목마다 read_refs(항목)을 불러, invalid_fields의 필드마다 그 장면의 줄(scenes.jsonl, line_no)에 오류 하나를 내고(reason에 mentioned_tracks.<위치>.<필드>와 show(받은 값)), 오류 없는 항목은 MentionedTrack(title, artist, refs=read.refs)로 담음(쌍은 등록표의 순서, 같은 ID도 적힌 순서와 수 그대로). title·artist·곡 ID의 오류는 한 항목에서도 따로 모두 냄(artist 오류에서 continue하던 것을 없앰). _check_scene_line이 무시한 필드를 모을 때 _TRACK_FIELDS | frozenset(streaming_fields())를 부를 때마다 만들어 등록표의 필드는 알리지 않음. import는 app.core.ports, app.core.streaming(read_refs, streaming_fields), app.admin.validation_common이고 파일에 spotify라는 글자가 없음. 고친 앞 Epic 테스트는 tests/admin/test_validation.py의 test_validation_imports_only_ports_from_app 집합에 app.core.streaming을 더한 것 하나. 새 tests/admin/test_validation_refs.py(TC-6.1.2~6.1.6, 6.1.11, 이름 없음, 묶음 불변): 도우미 with_tracks(line_no, tracks)(정상 책 묶음의 그 줄 mentioned_tracks만 바꾼 초안), spotify(track_id)(StreamingTrackRef), 상수 FIELD, FAKE_FIELD, WRONG_TRACK_IDS, SHORT_ID, LONG_ID, HYPHEN_ID, UNDERSCORE_ID. RED 커밋 22579bd",
+      "completed_at": "2026-12-10T16:19:31+0900"
     },
     {
       "step": 3,
