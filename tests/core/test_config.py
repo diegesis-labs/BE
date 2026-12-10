@@ -1,7 +1,7 @@
 """설정 클래스의 테스트.
 
 TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, TC-3.2.10, TC-3.5.12, TC-5.2.1,
-TC-5.4.21의 설정 부분, 그리고 로그인 설정값.
+TC-5.4.21의 설정 부분, TC-6.3.1의 설정 부분, 그리고 로그인 설정값.
 
 설정 클래스는 작업 경로의 `.env.local`을 읽는다. 테스트는 작업 경로를 임시 폴더로 옮겨서
 그 안의 `.env.local`만 보이게 하고, 관련 환경변수를 지운 상태에서 확인한다.
@@ -21,6 +21,7 @@ from tests.support.settings import (
     TEST_FRONTEND_URL,
     TEST_GOOGLE_CLIENT_ID,
     TEST_GOOGLE_CLIENT_SECRET,
+    UNREACHABLE_DATABASE_URL,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +45,8 @@ SETTING_FIELDS = {
     "r2_access_key_id",
     "r2_secret_access_key",
     "audio_url_ttl_seconds",
+    "recommendation_top_k",
+    "default_embedding_model",
 }
 
 # DATABASE_URL 말고 기본값이 없는 값. `.env.local`에 이 줄들을 함께 적으면 DATABASE_URL 하나만
@@ -138,7 +141,6 @@ def test_dotenv_with_values_not_in_class_is_read(isolated_env: Path) -> None:
         "GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com\n"
         "GOOGLE_CLIENT_SECRET=dotenv-secret\n"
         "BOOTSTRAP_ADMIN_EMAILS=admin@example.com\n"
-        "RECOMMENDATION_TOP_K=10\n"
         "STORAGE_BACKEND=local\n",
     )
 
@@ -171,6 +173,9 @@ def test_copy_of_env_example_is_read(isolated_env: Path) -> None:
     assert settings.r2_secret_access_key.get_secret_value() == ""
     assert settings.audio_url_ttl_seconds == 3600
     assert settings.music_bundle_schema_version_no == 1
+    # 견본의 선곡 값은 설정 클래스의 기본값과 같다(docs/CONFIGURATION.md 3.4절).
+    assert settings.recommendation_top_k == 10
+    assert settings.default_embedding_model == "muq-mulan"
 
 
 # --- TC-0.1.3 ---------------------------------------------------------------
@@ -728,3 +733,121 @@ def test_audio_url_ttl_seconds_out_of_range_fails_validation(
         get_settings()
 
     assert error_locations(excinfo.value) == [("audio_url_ttl_seconds",)]
+
+
+# --- TC-6.3.1: 선곡의 설정값 (docs/CONFIGURATION.md 3.4절, ADR-072) ----------------------
+#
+# RECOMMENDATION_TOP_K는 1 이상의 정수이고 상한이 없다. DEFAULT_EMBEDDING_MODEL은 빈 값과
+# 공백만 있는 값을 받지 않는다. 어긋나면 서버가 시작하지 않는다. 그 이름의 모델이
+# embedding_models에 등록되어 있는지는 시작할 때 확인하지 않는다. 모델은 테이블에 행을 더해
+# 늘리며(ARCHITECTURE.md 7절), 등록되지 않은 이름은 위치 알림이 실패로 알린다. 그래서 아래
+# 테스트는 데이터베이스 없이 돈다.
+
+
+def test_selection_values_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """두 값이 환경변수에도 `.env.local`에도 없어도 설정이 만들어지고, 값은 10과 muq-mulan이다."""
+    set_required_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert settings.recommendation_top_k == 10
+    assert settings.default_embedding_model == "muq-mulan"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # 1은 받는 가장 작은 값이다. 하한을 1보다 크게 잡은 구현을 걸러 낸다.
+        ("1", 1),
+        ("25", 25),
+        # 상한을 두지 않는다(docs/CONFIGURATION.md 3.4절).
+        ("1000", 1000),
+    ],
+)
+def test_recommendation_top_k_is_read(
+    monkeypatch: pytest.MonkeyPatch, value: str, expected: int
+) -> None:
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", value)
+
+    assert get_settings().recommendation_top_k == expected
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_recommendation_top_k_must_be_positive_integer(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """0, 음수, 정수가 아닌 값은 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    k가 0이면 위치 알림이 벡터 검색으로 찾는 후보가 언제나 없다. 값이 잘못됐으면 위치 알림을 받는
+    순간이 아니라 서버가 시작하는 순간에 알아야 한다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [("recommendation_top_k",)]
+
+
+@pytest.mark.parametrize("value", ["", " ", "  \t  "])
+def test_default_embedding_model_rejects_blank(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """빈 값과 공백만 있는 값은 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    길이만 보는 검사(`min_length=1`)는 공백만 있는 값을 받으므로 공백 하나와 공백 여럿과 탭도 본다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [("default_embedding_model",)]
+
+
+@pytest.mark.parametrize("name", ["test-random", "laion-clap-music", "none-model"])
+def test_default_embedding_model_accepts_any_name(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """모델의 이름은 그대로 받는다. 어디에도 등록되지 않은 이름(none-model)도 받는다.
+
+    등록 여부는 시작할 때 확인하지 않는다. 받는 이름의 목록을 정해 두고 견주는 구현을 걸러 낸다.
+    DATABASE_URL을 PostgreSQL이 없는 주소로 두므로, 설정을 만들 때 데이터베이스에 접속해 등록 여부를
+    확인하는 구현은 연결 오류로 드러난다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("DATABASE_URL", UNREACHABLE_DATABASE_URL)
+    monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", name)
+
+    assert get_settings().default_embedding_model == name
+
+
+def test_selection_values_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", "3")
+    monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", "laion-clap-music")
+
+    settings = get_settings()
+
+    assert settings.recommendation_top_k == 3
+    assert settings.default_embedding_model == "laion-clap-music"
+
+
+def test_selection_values_are_read_from_dotenv(isolated_env: Path) -> None:
+    """두 값은 `.env.local`에서도 읽는다.
+
+    예시 묶음만 적재한 환경에서는 그 파일에 DEFAULT_EMBEDDING_MODEL=test-random을 둔다.
+    """
+    write_dotenv(
+        isolated_env,
+        "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
+        + OTHER_REQUIRED_DOTENV
+        + "RECOMMENDATION_TOP_K=5\n"
+        + "DEFAULT_EMBEDDING_MODEL=test-random\n",
+    )
+
+    settings = get_settings()
+
+    assert settings.recommendation_top_k == 5
+    assert settings.default_embedding_model == "test-random"
