@@ -68,6 +68,16 @@ class Settings(BaseSettings):
     # 실패로 알린다.
     default_embedding_model: str = "muq-mulan"
 
+    # Spotify 연결(docs/CONFIGURATION.md 3.7절). R2의 값과 같은 방식으로, 세 값은 없거나 비어 있어도
+    # 서버가 뜬다. 그때는 Spotify 연결의 경로만 실패하며, 운영에서 값이 빠지는 것은
+    # scripts/prod_env.py가 막는다(ADR-073). 암호화 키가 Fernet의 키인지는 여기서 보지 않는다.
+    # 형식이 틀린 키로도 서버는 떠야 하고, 그 키를 가려 부를 때마다 실패하는 구현체를 넣는 것은
+    # Spotify 어댑터를 설정에서 만드는 곳이 한다.
+    spotify_client_id: str = ""
+    # google_client_secret과 같은 이유로 SecretStr로 둔다.
+    spotify_client_secret: SecretStr = SecretStr("")
+    spotify_token_encryption_key: SecretStr = SecretStr("")
+
     @field_validator("frontend_url")
     @classmethod
     def check_frontend_url(cls, value: str) -> str:

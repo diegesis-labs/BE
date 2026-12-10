@@ -30,10 +30,12 @@ docs/backlog/epic-2/E2-deploy.md의 S2.2).
 ## 하는 일
 
 1. `.env.prod`를 확인한다. 필수 키와 빈 값, Cloud Run이 정하는 이름, 설정 클래스에 없는 이름,
-   `DATABASE_URL`과 `FRONTEND_URL`의 꼴, 그리고 설정 클래스가 그 값들을 받는지를 본다. 필수 키는
-   설정 클래스에서 기본값이 없는 키(`REQUIRED_KEYS`)와, 설정 클래스에서는 필수가 아니지만 운영에는
-   있어야 하는 키(`PROD_REQUIRED_KEYS`)다. 설정 클래스는 `.env.prod`의 값만 보며, 환경변수와 작업
-   폴더의 `.env.local`은 보지 않는다.
+   `DATABASE_URL`과 `FRONTEND_URL`의 꼴, `SPOTIFY_TOKEN_ENCRYPTION_KEY`가 Fernet의 키인지, 그리고
+   설정 클래스가 그 값들을 받는지를 본다. 필수 키는 설정 클래스에서 기본값이 없는 키
+   (`REQUIRED_KEYS`)와, 설정 클래스에서는 필수가 아니지만 운영에는 있어야 하는 키
+   (`PROD_REQUIRED_KEYS`, R2의 네 값과 Spotify의 세 값)다. 암호화 키는 서버가 쓰는 것과 같은
+   `cryptography`의 `Fernet`이 키로 받는지로 가른다. 설정 클래스는 `.env.prod`의 값만 보며,
+   환경변수와 작업 폴더의 `.env.local`은 보지 않는다.
 2. `--image`가 `sha-<커밋>` 태그인지 확인한다. 1과 2에서는 gcloud를 부르지 않는다.
 3. 서비스, Job, 시크릿이 있는지와 시크릿마다 최신 버전의 번호와 값을 조회한다. "없음"은 성공한
    조회의 빈 결과로만 판단한다. 인증이 만료되어 실패한 조회를 "없음"으로 읽으면 이미 있는 것을
@@ -90,6 +92,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import parse_qs, urlsplit
 
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
@@ -144,9 +147,21 @@ REQUIRED_KEYS = tuple(
 )
 # 설정 클래스에서는 필수가 아니지만 운영에는 있어야 하는 키. 설정 클래스에서 필수가 아니므로
 # REQUIRED_KEYS에 저절로 들어가지 않아, 이름을 따로 적는다. R2의 네 값은 없거나 비어 있어도 서버가
-# 뜨고 음원을 쓰는 기능만 실패하므로, 운영에서 빠지는 것은 여기서 막는다(ADR-064). 빈 값은
+# 뜨고 음원을 쓰는 기능만 실패하며(ADR-064), Spotify의 세 값도 없거나 비어 있어도 서버가 뜨고
+# Spotify 연결의 경로만 실패한다(ADR-073). 그래서 운영에서 빠지는 것은 여기서 막는다. 빈 값은
 # check_values가 설정 클래스의 모든 키에서 거부한다.
-PROD_REQUIRED_KEYS = ("R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+PROD_REQUIRED_KEYS = (
+    "R2_ACCOUNT_ID",
+    "R2_BUCKET",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "SPOTIFY_CLIENT_ID",
+    "SPOTIFY_CLIENT_SECRET",
+    "SPOTIFY_TOKEN_ENCRYPTION_KEY",
+)
+# Spotify의 refresh token을 암호화하는 키. 설정 클래스는 형식을 보지 않으므로(ADR-073), 운영에
+# Fernet의 키가 아닌 값이 들어가지 않게 check_values가 본다.
+SPOTIFY_TOKEN_ENCRYPTION_KEY = "SPOTIFY_TOKEN_ENCRYPTION_KEY"
 # Cloud Run이 컨테이너에 넣는 이름. 서비스의 환경변수로 둘 수 없다.
 RESERVED_NAMES = frozenset({"PORT"})
 RESERVED_PREFIXES = ("K_", "CLOUD_RUN_")
@@ -262,6 +277,20 @@ def database_url_reasons(url: str) -> list[str]:
     return reasons
 
 
+def is_fernet_key(value: str) -> bool:
+    """`value`를 `cryptography`의 `Fernet`이 키로 받는지.
+
+    길이나 정규식으로 직접 가리지 않는다. 서버가 키를 받는지도 같은 `Fernet`이 정하므로, 직접
+    가리면 이 스크립트를 통과한 키를 서버가 받지 않는 일이 생긴다. 만든 객체는 버리며, 예외의
+    문구는 옮기지 않는다.
+    """
+    try:
+        Fernet(value)
+    except ValueError:
+        return False
+    return True
+
+
 def settings_problems(values: Mapping[str, str]) -> list[Problem]:
     """설정 클래스가 `values`(`.env.prod`의 값)를 받는지. 받지 않는 키와 오류의 종류만 돌려준다."""
     fields = {
@@ -300,6 +329,15 @@ def check_values(values: Mapping[str, str]) -> list[Problem]:
         problems += [Problem("DATABASE_URL", r) for r in database_url_reasons(database_url)]
     if (frontend_url := values.get("FRONTEND_URL")) and not frontend_url.startswith("https://"):
         problems.append(Problem("FRONTEND_URL", "https://로 시작해야 한다"))
+    # 없거나 빈 키는 위에서 알렸으므로 형식을 보지 않는다. 이유에는 값도, 값의 길이도 담지 않는다.
+    encryption_key = values.get(SPOTIFY_TOKEN_ENCRYPTION_KEY)
+    if encryption_key and not is_fernet_key(encryption_key):
+        problems.append(
+            Problem(
+                SPOTIFY_TOKEN_ENCRYPTION_KEY,
+                "Fernet의 키가 아니다. docs/CONFIGURATION.md 3.7절의 명령으로 만든 키를 넣는다",
+            )
+        )
     # 위에서 이미 틀린 키는 설정 클래스의 확인에서 다시 알리지 않는다.
     found = {problem.key for problem in problems}
     problems += [problem for problem in settings_problems(values) if problem.key not in found]
