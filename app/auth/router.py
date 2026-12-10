@@ -35,6 +35,7 @@ from app.auth.repository import AuthRepository, get_auth_repository
 from app.auth.schemas import MeResponse
 from app.auth.service import AuthService, LoginSucceeded
 from app.core.config import Settings, get_settings
+from app.core.cookies import set_cookie_header
 from app.core.gate import CurrentUser, require_user
 from app.core.ports import IdentityProvider
 
@@ -90,19 +91,6 @@ def _redirect(location: str) -> Response:
     return RedirectResponse(location, status_code=302)
 
 
-def _set_cookie_header(name: str, value: str, *, path: str, max_age: int, secure: bool) -> str:
-    """쿠키를 심는 Set-Cookie의 값. 속성은 docs/API.md 4.2절의 예시와 같은 표기로 적는다.
-
-    Secure는 FRONTEND_URL의 스킴으로만 정한다(settings.cookie_secure, ADR-027). 쿠키 이름에
-    `__Host-` 접두사는 붙이지 않는다(ADR-027이 받아들인 위험).
-    """
-    attributes = [f"{name}={value}", "HttpOnly", "SameSite=Lax", f"Path={path}"]
-    attributes.append(f"Max-Age={max_age}")
-    if secure:
-        attributes.append("Secure")
-    return "; ".join(attributes)
-
-
 @router.get("/auth/google/login", status_code=302, response_class=RedirectResponse)
 async def start_google_login(service: AuthServiceDependency) -> Response:
     """브라우저를 Google의 로그인 화면으로 보내고, state, nonce, code_verifier를 쿠키에 담는다."""
@@ -111,7 +99,7 @@ async def start_google_login(service: AuthServiceDependency) -> Response:
     response = _redirect(start.authorization_url)
     response.headers.append(
         "set-cookie",
-        _set_cookie_header(
+        set_cookie_header(
             OAUTH_STATE_COOKIE,
             start.state_cookie,
             path=OAUTH_STATE_COOKIE_PATH,
@@ -155,7 +143,7 @@ async def finish_google_login(request: Request, service: AuthServiceDependency) 
         response = _redirect(f"{settings.frontend_url}/")
         response.headers.append(
             "set-cookie",
-            _set_cookie_header(
+            set_cookie_header(
                 settings.login_cookie_name,
                 result.session_token,
                 path=SESSION_COOKIE_PATH,
@@ -185,7 +173,7 @@ async def logout(request: Request, service: AuthServiceDependency) -> Response:
     # 심을 때와 같은 이름, 경로, 속성으로 지운다. 브라우저는 이름과 경로가 모두 같은 쿠키만 지운다.
     response.headers.append(
         "set-cookie",
-        _set_cookie_header(
+        set_cookie_header(
             settings.login_cookie_name,
             "",
             path=SESSION_COOKIE_PATH,

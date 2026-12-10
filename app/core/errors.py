@@ -85,6 +85,16 @@ NOT_FOUND = ErrorKind(
     "요청한 대상을 찾을 수 없습니다.",
     when="요청한 대상이 없을 때",
 )
+# 백엔드가 바깥 서비스에 닿지 못했거나 그 서비스가 오류를 응답했을 때 기능 코드가 내는 502.
+# 공통 층의 오류이므로 문구에 서비스의 이름을 적지 않는다. message는 실패의 원인이나 바깥 서비스가
+# 준 값을 담지 않는 고정된 문장이다. 상태만으로 code가 정해지는 HTTP 예외 502도 이 값을 쓴다
+# (ADR-052, API.md 2.3절).
+BAD_GATEWAY = ErrorKind(
+    502,
+    "BAD_GATEWAY",
+    "바깥 서비스와 통신하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.",
+    when="백엔드가 바깥 서비스에 닿지 못했거나 그 서비스가 오류를 응답했을 때",
+)
 
 # docs/API.md 2.3절의 표에서 상태만으로 code가 하나로 정해지는 HTTP 예외의 code와 message.
 # 403은 NOT_ALLOWED, ADMIN_ONLY, ORIGIN_MISMATCH 여럿이라서 상태만으로 고를 수 없다. 그 오류를 내는
@@ -96,6 +106,7 @@ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
     404: (NOT_FOUND.code, NOT_FOUND.message),
     405: ("METHOD_NOT_ALLOWED", "이 경로에서는 쓸 수 없는 메서드입니다."),
     500: (INTERNAL_ERROR.code, INTERNAL_ERROR.message),
+    502: (BAD_GATEWAY.code, BAD_GATEWAY.message),
 }
 
 # OpenAPI 문서에 싣는 검증 실패 응답(400)의 스키마. 실제 응답과 같은 모양이다.
