@@ -19,7 +19,29 @@
    재생 중인 후보의 장면이 화면에 걸쳐 있기만 한 것으로는 Keep이 아니다. 저장소가 None으로
    알리면(없는 선곡 ID, 다른 사용자의 선곡 ID) 재생 중인 곡이 없는 것과 똑같이 다루며 오류를 올리지
    않는다. 옛 버전의 장면을 가리키는 기록은 고른 장면과 ID가 다르므로 Keep이 아니다.
-5. 새 후보 목록. 그 밖의 경우는 _play가 맡는다.
+5. 새 후보 목록. 그 밖의 경우는 _play가 아래의 순서로 고른 장면의 후보 목록을 만든다(API.md 4.7절의
+   그림, ADR-072).
+   1. 임베딩 모델. 이 요청에 쓸 모델의 이름을 _embedding_model_name 한 곳에서 정하고, 그 ID를
+      RecommendationStore.find_embedding_model_id로 찾는다. 등록되어 있지 않으면
+      EmbeddingModelNotRegisteredError를 올린다. 운영의 설정이 틀린 것이므로 공통 에러 처리가 스택과
+      함께 로그에 남기고 500 INTERNAL_ERROR로 응답한다. 지정 곡 후보가 있는 장면이어도 같다.
+   2. 지정 곡 후보. 고른 장면의 언급된 곡 가운데 designated_tracks가 고른 곡이며, 묶음에 적힌
+      순서대로 목록의 맨 앞에 둔다(ADR-069, D-70).
+   3. 장면의 벡터. SceneReader.get_scene_vector로 읽는다. 없으면 검색하지 않고 임베딩 후보는 0개다.
+   4. 벡터 검색. VectorSearch.search_segments에 그 벡터와 모델과 설정값의 k를 넘긴다. 지정 곡 후보는
+      k에 세지 않는다. 돌려받은 구간은 그 순서 그대로 임베딩 후보가 되며, 섞거나 한 곡의 구간을
+      하나로 줄이지 않는다(ADR-020).
+   5. 서명. 구간마다 그 순서로 ObjectStorage.sign_get_url을 부르고, 받은 주소와 만료 시각을 고치지
+      않고 그 후보에 담는다. 한 곡의 두 구간도 따로 서명한다.
+   6. 저장. 모든 서명이 끝난 뒤에, 후보가 하나 이상이면 응답에 담는 순서 그대로
+      RecommendationStore.save_candidates를 한 번 부르고, 돌려받은 선곡 ID를 같은 자리의 후보에
+      붙인다. 지정 곡의 후보도 같은 호출에 넘기므로 그 기록에도 모델이 남는다(ADR-071). 후보가
+      하나도 없으면 저장하지 않고 빈 후보 목록의 Play다. 서명이나 저장이 던진 예외는 잡지 않는다.
+      그래서 기록은 모두 남거나 하나도 남지 않는다(ADR-072).
+6. 로그. Keep이나 Play로 끝나면 한 줄을 남긴다. 책 ID, 사용자 ID, 응답의 종류, 고른 장면의 ID(겹치는
+   장면이 없었으면 없었다는 것)이고, Play이면 뽑힌 이유별 후보의 수와 임베딩 모델의 이름을 더한다.
+   곡의 제목과 아티스트, 서명된 주소, 음원의 키, 지정 곡의 곡 ID는 로그에도 예외의 문구에도 남기지
+   않는다(E6 "못 박을 것").
 
 지키는 것:
 
@@ -28,16 +50,23 @@
   폴더, app/adapters/, 이 폴더의 repository와 models를 모른다. 가짜 포트로 데이터베이스 없이
   시험하기 위해서다(ADR-070). 책 정보를 읽는 BookReader와 읽은 위치의 ReadingProgressStore는 받지
   않는다. 위치 알림은 읽은 위치를 읽거나 쓰지 않는다(ADR-072).
-- 포트의 기능마다 한 요청에 한 번까지만 부른다. 그래서 Keep인 요청이 보내는 SQL은 두 문장 이하다
-  (E6 "못 박을 것").
+- 포트의 기능마다 한 요청에 한 번까지만 부른다. 서명만 임베딩 후보의 수만큼 부르며, 서명은
+  네트워크에 요청하지 않는 동기 함수라 그대로 부른다. 그래서 Keep인 요청이 보내는 SQL은 두 문장
+  이하이고 Play인 요청은 여섯 문장 이하이며, 그 수는 장면과 구간의 수, k와 상관없다(E6 "못 박을
+  것").
 - Keep인 요청은 임베딩 모델을 찾지 않고, 장면의 벡터를 읽지 않으며, 벡터를 검색하지 않고, 음원
   주소를 서명하지 않고, 선곡 기록을 저장하지 않는다.
 - 상태를 담아 두지 않는다. 직전에 어느 장면의 곡을 냈는지 기억하지 않으며, 판단에 쓰는 것은 요청과
-  선곡 기록뿐이다. 서버는 여러 프로세스로 돌 수 있다.
-- 스트리밍 서비스의 이름을 모른다. 지정 곡은 쌍(StreamingTrackRef)으로만 다룬다(ADR-075).
+  선곡 기록뿐이다. 서버는 여러 프로세스로 돌 수 있다. 임베딩 모델의 ID와 서명된 주소도 담아 두지
+  않고 Play를 낼 때마다 찾고 서명한다.
+- 스트리밍 서비스의 이름을 모른다. 지정 곡은 쌍(StreamingTrackRef)으로만 다루고, 쌍을 값으로만
+  견주며, 등록표를 쓰지 않는다. 쌍을 응답의 필드와 선곡 기록의 열로 옮기는 일은 응답 형식과
+  저장소가 한다(ADR-075). 사용자가 스트리밍 서비스를 연결했는지도 보지 않으며, 지정 곡 후보는 모든
+  사용자에게 똑같이 낸다(ADR-069).
 """
 
-from collections.abc import Sequence
+import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -45,16 +74,23 @@ from uuid import UUID
 
 from app.core.errors import NOT_FOUND, FieldProblem, range_validation_error
 from app.core.ports import (
+    CandidateToStore,
     ChapterScenes,
+    DesignatedCandidate,
+    EmbeddingCandidate,
     MentionedTrack,
     ObjectStorage,
     RecommendationStore,
     SceneReader,
     SceneSpan,
+    SegmentMatch,
+    SignedUrl,
     StreamingTrackRef,
     VectorSearch,
 )
 from app.recommendation.scene_choice import choose_scene
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -118,12 +154,35 @@ PositionResult = Keep | Play
 
 
 class EmbeddingModelNotRegisteredError(Exception):
-    """이 요청에 쓸 임베딩 모델이 embedding_models에 등록되어 있지 않다."""
+    """이 요청에 쓸 임베딩 모델이 embedding_models에 등록되어 있지 않다.
+
+    운영의 설정(DEFAULT_EMBEDDING_MODEL)이 틀린 것이다. 공통 오류 형식으로 바꾸지 않으므로, 공통
+    에러 처리가 스택과 함께 로그에 남기고 500 INTERNAL_ERROR로 응답한다(ADR-072). 문구에는 모델의
+    이름만 담는다.
+    """
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"등록되지 않은 임베딩 모델입니다: {name}")
 
 
 def designated_tracks(mentioned: Sequence[MentionedTrack]) -> tuple[MentionedTrack, ...]:
-    """언급된 곡 가운데 지정 곡 후보가 되는 곡을 받은 순서 그대로 돌려준다."""
-    raise NotImplementedError
+    """언급된 곡 가운데 지정 곡 후보가 되는 곡을 받은 순서 그대로 돌려준다(ADR-069, D-70).
+
+    - 쌍이 하나라도 있는 곡만 후보가 된다.
+    - 곡의 쌍 가운데 하나라도 이미 후보로 둔 곡들의 쌍과 같으면(서비스와 곡 ID가 모두 같으면) 그
+      곡을 뺀다. 견주는 대상은 후보로 둔 곡의 쌍뿐이며, 빠진 곡의 쌍은 뒤의 곡을 빼는 데 쓰지
+      않는다.
+    - 순수 함수다. 받은 값을 바꾸지 않고 받은 곡 객체를 그대로 돌려준다. 서비스의 이름을 보지 않고
+      쌍을 값으로만 견준다.
+    """
+    chosen: list[MentionedTrack] = []
+    taken: set[StreamingTrackRef] = set()
+    for track in mentioned:
+        if not track.refs or not taken.isdisjoint(track.refs):
+            continue
+        chosen.append(track)
+        taken.update(track.refs)
+    return tuple(chosen)
 
 
 class PositionService:
@@ -159,10 +218,19 @@ class PositionService:
             raise range_validation_error(*problems)
         scene = choose_scene(chapter.scenes, first, last)
         if scene is None:
+            logger.info(
+                "위치 알림: 책 %s, 사용자 %s, 응답 keep, 겹치는 장면 없음", book_id, user_id
+            )
             return Keep()
         if await self._playing_scene_id(notice.current_recommendation_id, user_id) == scene.id:
+            logger.info(
+                "위치 알림: 책 %s, 사용자 %s, 응답 keep, 장면 %s(재생 중인 후보의 장면)",
+                book_id,
+                user_id,
+                scene.id,
+            )
             return Keep()
-        return await self._play(scene, user_id)
+        return await self._play(book_id, scene, user_id)
 
     async def _playing_scene_id(self, recommendation_id: UUID | None, user_id: UUID) -> UUID | None:
         """재생 중인 후보가 그 사용자에게 나온 장면의 ID. 재생 중인 곡이 없거나 기록이 없으면 None.
@@ -174,13 +242,125 @@ class PositionService:
             return None
         return await self._store.find_scene_id(recommendation_id, user_id)
 
-    async def _play(self, scene: SceneSpan, user_id: UUID) -> Play:
-        """고른 장면(scene)의 새 후보 목록을 user_id의 사용자에게 내는 자리.
+    def _embedding_model_name(self) -> str:
+        """이 요청에 쓸 임베딩 모델의 이름. 지금은 모든 사용자에게 설정값의 모델이다.
 
-        임베딩 모델 찾기, 지정 곡 후보, 벡터 검색, 서명, 선곡 기록의 저장은 아직 이 자리에 없으며,
-        지금은 빈 후보 목록을 돌려준다.
+        어느 모델을 쓸지는 이 메서드 한 곳에서만 정한다. 사용자의 선곡 설정이 생기면 이곳만 바꾼다
+        (ADR-072).
         """
-        return Play(candidates=())
+        return self._default_embedding_model
+
+    async def _play(self, book_id: str, scene: SceneSpan, user_id: UUID) -> Play:
+        """고른 장면(scene)의 새 후보 목록을 user_id의 사용자에게 낸다. 순서는 머리말의 5다."""
+        model_name = self._embedding_model_name()
+        model_id = await self._store.find_embedding_model_id(model_name)
+        if model_id is None:
+            raise EmbeddingModelNotRegisteredError(model_name)
+
+        designated = designated_tracks(scene.mentioned_tracks)
+        matches = await self._embedding_matches(scene, model_id)
+        # 서명은 모두 저장보다 먼저 한다. 실패하면 예외가 그대로 올라가고 저장하지 않는다.
+        urls = [self._storage.sign_get_url(match.audio_key) for match in matches]
+
+        to_store: list[CandidateToStore] = []
+        builders: list[Callable[[UUID], Candidate]] = []
+        for track in designated:
+            to_store.append(DesignatedCandidate(refs=track.refs))
+            builders.append(_designated_builder(track))
+        for match, url in zip(matches, urls, strict=True):
+            to_store.append(
+                EmbeddingCandidate(
+                    track_id=match.track_id,
+                    segment_id=match.segment_id,
+                    similarity=match.similarity,
+                )
+            )
+            builders.append(_embedding_builder(match, url))
+
+        recommendation_ids: list[UUID] = []
+        if to_store:
+            recommendation_ids = await self._store.save_candidates(
+                user_id=user_id,
+                scene_id=scene.id,
+                embedding_model_id=model_id,
+                candidates=to_store,
+            )
+        candidates = tuple(
+            build(recommendation_id)
+            for build, recommendation_id in zip(builders, recommendation_ids, strict=True)
+        )
+        logger.info(
+            "위치 알림: 책 %s, 사용자 %s, 응답 play, 장면 %s, 지정 곡 후보 %d개, 임베딩 후보 %d개, "
+            "임베딩 모델 %s",
+            book_id,
+            user_id,
+            scene.id,
+            len(designated),
+            len(matches),
+            model_name,
+        )
+        return Play(candidates=candidates)
+
+    async def _embedding_matches(self, scene: SceneSpan, model_id: int) -> list[SegmentMatch]:
+        """장면의 벡터와 가까운 구간(검색이 돌려준 순서 그대로). 벡터가 없으면 빈 목록이다."""
+        vector = await self._scenes.get_scene_vector(scene.id, model_id)
+        if vector is None:
+            return []
+        return await self._search.search_segments(vector, model_id, self._top_k)
+
+
+def _designated_builder(track: MentionedTrack) -> Callable[[UUID], Candidate]:
+    """선곡 ID를 받아 언급된 곡 track의 지정 곡 후보를 만드는 함수.
+
+    제목과 아티스트는 묶음에 적힌 값이고, refs는 그 곡의 쌍 전부(받은 순서)다. 우리 음악 목록의 곡이
+    아니므로 곡 ID, 음원 주소, 길이, 구간, 라이선스, 저작자 표기가 없다(ADR-069).
+    """
+
+    def build(recommendation_id: UUID) -> Candidate:
+        return Candidate(
+            recommendation_id=recommendation_id,
+            selection_reason="designated",
+            track_id=None,
+            title=track.title,
+            artist=track.artist,
+            refs=track.refs,
+            audio_url=None,
+            audio_url_expires_at=None,
+            duration_ms=None,
+            segment=None,
+            license=None,
+            attribution=None,
+            liked=False,
+        )
+
+    return build
+
+
+def _embedding_builder(match: SegmentMatch, url: SignedUrl) -> Callable[[UUID], Candidate]:
+    """선곡 ID를 받아 검색이 찾은 구간 match의 임베딩 후보를 만드는 함수.
+
+    곡의 정보는 검색이 돌려준 그 구간의 곡의 값이고, 주소와 만료 시각은 저장소가 그 구간을 위해
+    서명한 값 그대로다.
+    """
+
+    def build(recommendation_id: UUID) -> Candidate:
+        return Candidate(
+            recommendation_id=recommendation_id,
+            selection_reason="embedding",
+            track_id=match.track_id,
+            title=match.title,
+            artist=match.artist,
+            refs=(),
+            audio_url=url.url,
+            audio_url_expires_at=url.expires_at,
+            duration_ms=match.duration_ms,
+            segment=CandidateSegment(start_ms=match.start_ms, end_ms=match.end_ms),
+            license=match.license,
+            attribution=match.attribution,
+            liked=False,
+        )
+
+    return build
 
 
 def _range_problems(chapter: ChapterScenes, first: int, last: int) -> list[FieldProblem]:

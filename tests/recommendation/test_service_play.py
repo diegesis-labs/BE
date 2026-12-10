@@ -499,7 +499,9 @@ async def test_designated_candidates_are_not_counted_in_k(top_k: int) -> None:
 
     ids = last_ids(env)
     assert len(ids) == 2 + top_k
-    assert result == Play(candidates=(*s2_designated(ids[:2]), *s2_embeddings(ids[2:])))
+    assert result == Play(
+        candidates=(*s2_designated(ids[:2]), *s2_embeddings(ids[2:], S2_SIGNED[:top_k]))
+    )
     assert calls_named(env, "search_segments") == [search_call(env, S2_VECTOR, top_k)]
 
 
