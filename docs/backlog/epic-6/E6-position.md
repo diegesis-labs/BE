@@ -9,7 +9,7 @@ description: 위치 알림을 받아 장면을 고르고 후보 목록과 선곡
 
 | 항목        | 값                    |
 | --------- | -------------------- |
-| GitHub 이슈 | (이슈를 만든 뒤에 적습니다)     |
+| GitHub 이슈 | #29                  |
 | 마일스톤      | 4주차                  |
 | phase     | `phases/6-position/` |
 
@@ -36,8 +36,8 @@ description: 위치 알림을 받아 장면을 고르고 후보 목록과 선곡
   - Google 콘솔에 더한 돌아올 주소 `http://127.0.0.1:5173/api/auth/google/callback`과, 음원 버킷의 CORS 규칙에 더한 출처 `http://127.0.0.1:5173`
   - 로컬 `.env.local`의 `SPOTIFY_`로 시작하는 세 값과 `DEFAULT_EMBEDDING_MODEL=test-random`, 운영 `.env.prod`에 넣을 같은 값
   - 예시 책 묶음에 넣을 실제 Spotify 트랙 ID 두 개(Erik Satie의 `Gymnopédies: No. 1`, Claude Debussy의 `Clair de lune`). 사람이 Spotify에서 곡을 확인하고 고른 값이며(D-68), 예시 책 묶음을 고치는 step 파일에 적어 넘깁니다.
-    - `Gymnopédies: No. 1: 0hZBK2IS2uKdWVwEWXX1vB`
-    - `Clair de lune: 6Er8Fz6fuZNi5cvwQjv1ya`
+    - `Gymnopédies: No. 1`: `0hZBK2IS2uKdWVwEWXX1vB`
+    - `Clair de lune`: `6Er8Fz6fuZNi5cvwQjv1ya`
   - MANUAL 점검에 쓸 Premium인 Spotify 계정(앱을 만든 계정)
 
 ## 끝나는 조건
