@@ -5,7 +5,9 @@
     {
       "step": 0,
       "name": "api-detail-rule",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-10T15:45:18+0900",
+      "summary": "docs/API.md 4.7절의 두 400 항목에 범위 위반의 detail 규칙을 더함: POST …/position은 챕터의 범위를 벗어난 필드마다 first_sentence_idx, last_sentence_idx의 순서로 항목 하나씩이고 두 값이 범위 안인데 순서만 뒤바뀌면 last_sentence_idx 하나, PUT …/last-position은 first_sentence_idx 하나"
     },
     {
       "step": 1,
@@ -152,5 +154,6 @@
       "name": "readme-spotify",
       "status": "pending"
     }
-  ]
+  ],
+  "created_at": "2026-12-10T15:45:18+0900"
 }
