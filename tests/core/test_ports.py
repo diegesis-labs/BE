@@ -57,6 +57,8 @@ from app.core.ports import (
     SavedTrackVersion,
     SegmentToStore,
     SignedUrl,
+    StreamingService,
+    StreamingTrackRef,
     TrackInspector,
     TrackSort,
     TrackToStore,
@@ -912,3 +914,45 @@ def test_fake_track_inspector_satisfies_track_inspector_port() -> None:
         inspect.iscoroutinefunction(getattr(FakeTrackInspector, name))
         for name in public_methods(TrackInspector)
     )
+
+
+# --- 스트리밍 서비스 (ADR-075) ------------------------------------------------------------
+
+
+def test_streaming_service_takes_only_spotify() -> None:
+    # 이번에 붙이는 서비스는 Spotify 하나다. 쓰이지 않는 서비스의 이름을 미리 더하지 않는다.
+    assert get_origin(StreamingService) is Literal
+    assert get_args(StreamingService) == ("spotify",)
+
+
+# 서비스와 곡 ID의 쌍, 그리고 쌍의 목록을 담는 언급된 곡. 필드의 이름과 순서, 타입을 통째로 견준다.
+# refs는 등록표의 순서이며 바꿀 수 없는 튜플이다.
+_STREAMING_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        StreamingTrackRef(service="spotify", track_id="t"),
+        {"service": StreamingService, "track_id": str},
+    ),
+    (
+        MentionedTrack(title="t", artist=None),
+        {"title": str, "artist": str | None, "refs": tuple[StreamingTrackRef, ...]},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _STREAMING_RECORDS,
+    ids=[type(record).__name__ for record, _ in _STREAMING_RECORDS],
+)
+def test_streaming_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, next(iter(field_types)), "changed")
+
+
+def test_mentioned_track_without_refs_has_an_empty_tuple() -> None:
+    # 쌍을 넘기지 않고 제목과 아티스트만으로 만든 곡은 쌍이 없는 곡이다.
+    assert MentionedTrack(title="t", artist=None).refs == ()

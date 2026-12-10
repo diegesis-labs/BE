@@ -215,6 +215,26 @@ class BundleReader(Protocol):
         ...
 
 
+# --- 스트리밍 서비스 (ADR-075) ------------------------------------------------------------
+
+# 스트리밍 서비스의 이름. 타입 검사에만 쓰는 이름이며, 실행할 때에는 등록표(app/core/streaming.py)에
+# 있는 이름이면 쌍의 서비스로 받는다. 서비스를 더할 때 여기에 값 하나와 등록표에 한 줄을 더한다.
+StreamingService = Literal["spotify"]
+
+
+@dataclass(frozen=True)
+class StreamingTrackRef:
+    """스트리밍 서비스의 곡 하나를 가리키는 값. 서비스의 이름과 그 서비스의 곡 ID의 쌍이다(ADR-075).
+
+    이 값은 서비스의 이름이 붙은 필드를 알지 못한다. 서비스마다의 필드 이름과 곡 ID의 형식은 등록표
+    (app/core/streaming.py)에만 있으며, 묶음의 항목, 저장된 JSON, 응답, 선곡 기록의 열과 이 값
+    사이는 등록표의 기능으로 바꾼다. track_id는 형식을 지난 값을 받은 글자 그대로 담는다.
+    """
+
+    service: StreamingService
+    track_id: str
+
+
 # --- 책 저장 (ADR-048) ----------------------------------------------------------------
 
 
@@ -228,10 +248,16 @@ class EmbeddingModelInfo:
 
 @dataclass(frozen=True)
 class MentionedTrack:
-    """장면의 본문에 직접 언급된 곡 하나. 받은 문자열을 그대로 담는다(ADR-042)."""
+    """장면의 본문에 직접 언급된 곡 하나. 받은 문자열을 그대로 담는다(ADR-042).
+
+    refs는 그 곡을 스트리밍 서비스에서 가리키는 쌍의 목록이며 등록표(app/core/streaming.py)의
+    순서다. 쌍이 없는 곡은 빈 튜플이며, 쌍을 넘기지 않고 만들면 빈 튜플이 된다. 서비스마다의
+    필드는 등록표의 필드이고, 이 레코드는 그 이름을 알지 못한다(ADR-068, ADR-075).
+    """
 
     title: str
     artist: str | None
+    refs: tuple[StreamingTrackRef, ...] = ()
 
 
 @dataclass(frozen=True)
