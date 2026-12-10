@@ -70,7 +70,7 @@ description: 위치 알림을 받아 장면을 고르고 후보 목록과 선곡
 
 - 서비스와 곡 ID의 쌍(`StreamingTrackRef`)과 서비스 등록표(`app/core/streaming.py`)가 있고, 묶음 검증과 저장소와 위치 알림이 지정 곡을 이 쌍으로 다룹니다(S6.1, S6.4).
 - 포트 `ReadingProgressStore`, `SceneReader`, `VectorSearch`, `RecommendationStore`, `SpotifyProvider`, `TokenCipher`, `SpotifyConnectionStore`와 그 구현체가 있습니다(S6.2, S6.3, S6.4, S6.6, S6.7).
-- 설정 클래스가 `RECOMMENDATION_TOP_K`, `DEFAULT_EMBEDDING_MODEL`, `SPOTIFY_`로 시작하는 세 값을 읽고, `compose.yaml`이 이 값들을 서버에 넘기며, `scripts/prod_env.py`가 Spotify의 세 값을 필수로 검사합니다(S6.3, S6.6).
+- 설정 클래스가 `RECOMMENDATION_TOP_K`, `DEFAULT_EMBEDDING_MODEL`, `SPOTIFY_`로 시작하는 세 값을 읽고, `compose.yaml`이 이 값들을 서버에 넘기며, `scripts/prod_env.py`가 Spotify의 세 값을 필수로 검사하고 암호화 키가 Fernet의 키인지 검사합니다(S6.3, S6.6).
 - 예시 책 묶음의 언급된 곡 가운데 두 곡에 실제 Spotify 트랙 ID가 있습니다(S6.1).
 - README에 선곡 기록이 있을 때 예시 책과 예시 음악을 지우는 SQL, 로컬에서 위치 알림과 Spotify 연결을 쓰는 방법, 저장된 Spotify 연결을 지우는 SQL이 있고, 그 SQL이 위 스키마에서 동작합니다(S6.5, S6.9).
 - 실제 Spotify 계정으로 연결과 재생을 확인하는 점검 스크립트(`scripts/spotify_check.py`)가 있습니다(S6.9).
@@ -312,7 +312,7 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 
 | Task   | 내용                                                                                                                                                                                                                                                                                                                                                                                                                 | 산출물                                                                                             |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| T6.6.1 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_TOKEN_ENCRYPTION_KEY`를 설정 클래스에 추가합니다. `compose.yaml`의 `api` 서비스가 세 값을 넘겨받게 하고, `scripts/prod_env.py`가 `.env.prod`의 세 값을 필수 값으로 검사하게 합니다.                                                                                                                                                                                                                    | `app/core/config.py`, `compose.yaml`, `scripts/prod_env.py`                                     |
+| T6.6.1 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_TOKEN_ENCRYPTION_KEY`를 설정 클래스에 추가합니다. `compose.yaml`의 `api` 서비스가 세 값을 넘겨받게 하고, `scripts/prod_env.py`가 `.env.prod`의 세 값을 필수 값으로 검사하고 암호화 키가 Fernet의 키인지 검사하게 합니다.                                                                                                                                                                                                                    | `app/core/config.py`, `compose.yaml`, `scripts/prod_env.py`                                     |
 | T6.6.2 | 포트 `SpotifyProvider`와 `TokenCipher`, 그 레코드와 예외를 선언합니다. `SpotifyProvider`는 다섯 기능을 가집니다. 쓸 수 있는 상태인지 확인하는 기능(네트워크에 요청하지 않으며, 설정이 맞지 않으면 "설정이 없다"는 예외를 던집니다), `state`를 받아 동의 화면의 주소를 만드는 기능, 인가 코드를 access token, refresh token, 동의한 권한으로 바꾸는 기능, access token으로 그 계정이 앱에 등록되어 있는지 확인하는 기능, refresh token으로 access token과 유효 시간을 받고 새 refresh token이 왔으면 함께 돌려주는 기능입니다. `TokenCipher`는 문자열을 암호화하는 기능과 복호화하는 기능을 가집니다. 두 포트의 구현체를 앱에 넣고 꺼내는 함수도 공통 층에 둡니다. | `app/core/ports.py`, `app/core/spotify.py` |
 | T6.6.3 | httpx로 Spotify와 통신하는 어댑터를 만듭니다.                                                                                                                                                                                                                                                                                                                                                                                    | `app/adapters/spotify.py`                                                                       |
 | T6.6.4 | Fernet으로 암호화하는 어댑터를 만듭니다. `cryptography`는 의존성에 들어 있습니다. | `app/adapters/token_cipher.py`, `tests/infra/test_dependencies.py` |
@@ -336,7 +336,7 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 - 설정이 맞지 않을 때의 구현체는 어느 기능을 부르든 같은 예외를 던지고, 문제가 된 설정값의 이름을 로그에 남깁니다. 값은 남기지 않습니다. 세 값을 함께 보고 정하므로, 암호화 키만 틀려도 두 포트 모두 이 구현체입니다. 설정이 맞을 때의 어댑터에서 쓸 수 있는 상태인지 확인하는 기능은 아무 일도 하지 않습니다.
 - `app/` 안에서 `cryptography`는 `app/adapters/token_cipher.py`만 import하고, Spotify의 주소는 `app/adapters/spotify.py`에만 적습니다.
 - `SpotifyProvider`의 이름과 기능은 Spotify가 하는 일 그대로 짓습니다. 다른 서비스를 위한 매개변수나 공통 상위 인터페이스를 두지 않습니다. `TokenCipher`는 서비스를 모르는 이름과 시그니처로 둡니다(ADR-075).
-- `scripts/prod_env.py`는 세 값 가운데 하나라도 없거나 비어 있으면 운영의 리소스를 하나도 바꾸지 않고 멈춥니다.
+- `scripts/prod_env.py`는 세 값 가운데 하나라도 없거나 비어 있으면, 또는 `SPOTIFY_TOKEN_ENCRYPTION_KEY`가 Fernet의 키가 아니면, 운영의 리소스를 하나도 바꾸지 않고 멈춥니다. Fernet의 키인지는 `cryptography`의 `Fernet`이 그 값을 키로 받는지로 가르고, 길이나 정규식으로 직접 가리지 않습니다. 서버가 키를 받는지도 같은 `Fernet`이 정하기 때문입니다. 틀린 키의 이름과 이유만 알리고 값은 알리지 않습니다.
 - 자동 테스트는 `httpx.MockTransport`로 어댑터를 확인하며 Spotify에 요청하지 않습니다.
 
 ### S6.7 Spotify 연결의 저장
