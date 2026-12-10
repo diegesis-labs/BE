@@ -125,7 +125,9 @@
     {
       "step": 15,
       "name": "scene-choice",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-10T22:00:16+0900",
+      "summary": "새 app/recommendation/scene_choice.py의 choose_scene(scenes: Sequence[SceneSpan], first_sentence_idx: int, last_sentence_idx: int) -> SceneSpan | None(순수 함수, import는 collections.abc와 app.core.ports뿐, spotify 글자·등록표·설정·시각·난수 없음). 먼저 보이는 범위와 한 문장도 겹치지 않는 장면을 빼고(겹치는 문장 = max(0, min(end, last) - max(start, first) + 1), 범위와 장면의 양 끝 문장 모두 셈), 남은 장면 가운데 mentioned_tracks가 비어 있지 않은 장면이 있으면 그 가운데에서만(쌍 refs는 보지 않음), 없으면 남은 장면 전체에서 min(key=(-겹치는 문장 수, start_sentence_idx, id))로 하나를 골라 받은 객체 그대로 돌려줌(분량 → 먼저 시작 → 장면 ID가 작은 쪽, 입력 순서와 무관); 빈 목록이나 겹치는 장면이 남지 않으면 None(예외 없음), 겹치지 않는 직접 언급 장면은 고르지 않음, 받은 목록·장면을 바꾸지 않음. 새 tests/recommendation/test_scene_choice.py(unit, 59개): 장면을 만드는 도우미 scene_span(start, end, tracks=(), *, scene_id=None)(기본 ID는 UUID(int=ID_BASE - start), ID_BASE=1_000_000이라 먼저 시작할수록 ID가 뒤), 겹치는 문장을 집합의 교집합으로 세는 overlap(scene, first, last), 정상 상태 장면 상수 S1·S2(Song A+ID1, Song B, Song C+ID2)·S2_WITHOUT_REFS·S3, Case(scenes, first, last, overlaps, expected)와 CHOICE_CASES, ORDERS(그대로/뒤집어), in_order; TC-6.4.1~6.4.6(모든 경우를 그대로와 뒤집어, 겹치는 문장 수와 '먼저 시작하는 장면의 ID가 더 크다'를 전제로 단언, 결과는 is), 경계의 문장 두 경우, 한 문장만 겹치는 직접 언급 장면, 겹치지 않는 직접 언급 장면·겹치는 장면이 없으면 None, 받은 목록 불변, 튜플 입력, import가 표준 라이브러리와 app.core뿐이고 streaming·config·database·random 등이 없음, 파일에 spotify 없음. 반증 27가지(빈 목록에 min, 하나뿐이면 None, 언급 무시, 쌍 요구, 직접 언급 중 처음 것, 같으면 ID·뒤에 시작·먼저 만난 것, 장면 전체 길이, 앞쪽만·뒤쪽만 자름, 하나 적게, 장면 끝·범위 끝·범위 첫·장면 첫 문장 제외, 겹치지 않는 직접 언급·0개 장면 허용, 제자리 정렬, 새 객체, random·등록표·설정·sqlalchemy·app.books import, 독스트링의 Spotify)를 넣어 모두 빨강을 확인하고 되돌림. RED 커밋 145bee0. scripts/check.sh 통과(4167 passed)"
     },
     {
       "step": 16,

@@ -283,6 +283,27 @@ def test_only_scenes_outside_the_range_choose_nothing(reverse: bool) -> None:
     assert choose_scene(in_order(scenes, reverse), 10, 20) is None
 
 
+# 범위 (10, 20)과 한 문장만 겹치는 직접 언급 장면. 앞의 것은 범위의 첫 문장만, 뒤의 것은 범위의 끝
+# 문장만 덮는다. 겹치는 문장을 하나씩 적게 세면 0개가 되어 겹치지 않는 장면으로 빠진다.
+MENTION_ONE_AT_FIRST = scene_span(0, 10, (SONG_A,))
+MENTION_ONE_AT_LAST = scene_span(20, 40, (SONG_B,))
+PLAIN_MIDDLE = scene_span(11, 19)
+
+
+@pytest.mark.parametrize("reverse", ORDERS)
+@pytest.mark.parametrize(
+    "mention", [MENTION_ONE_AT_FIRST, MENTION_ONE_AT_LAST], ids=["범위의_첫_문장", "범위의_끝_문장"]
+)
+def test_a_single_overlapping_sentence_counts(mention: SceneSpan, reverse: bool) -> None:
+    """한 문장만 겹치는 장면도 겹치는 장면이다. 그 장면이 직접 언급 장면이면 겹치는 문장이 더 많은
+    일반 장면보다 먼저이고, 혼자 넘기면 그 장면이다."""
+    scenes = (mention, PLAIN_MIDDLE)
+    assert tuple(overlap(scene, 10, 20) for scene in scenes) == (1, 9)
+
+    assert choose_scene(in_order(scenes, reverse), 10, 20) is mention
+    assert choose_scene([mention], 10, 20) is mention
+
+
 def test_the_given_list_and_scenes_are_unchanged() -> None:
     """부른 뒤에도 넘긴 목록의 길이, 순서, 그 안의 장면 객체가 부르기 전과 같다.
 
