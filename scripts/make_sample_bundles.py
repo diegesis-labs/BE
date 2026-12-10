@@ -42,6 +42,10 @@
   개보다 적으면 만들지 않는다.
 - 캡션, 평가 라벨, 직접 언급된 곡은 AI_CONTRACT.md의 규칙을 지키는 고정된 자리 채움이다. 캡션은
   영어 문장이며 본문을 담지 않는다.
+- 직접 언급된 곡은 세 곡이다. 그 가운데 `Gymnopédies: No. 1`과 `Clair de lune`의 항목에는 사람이
+  Spotify에서 곡을 확인하고 고른 Spotify 트랙 ID(`spotify_track_id`)가 있다(D-68). 이 값을
+  지어내거나 고치지 않는다. `Arirang`에는 ID가 없으며, 그 항목에는 `spotify_track_id`의 키를 적지
+  않는다. ID가 없는 언급된 곡은 지정 곡 후보가 되지 않는다는 것을 이 묶음으로 보기 위해서다.
 - 벡터는 `test-random` 모델의 512차원이다. 실제 모델의 이름(`muq-mulan`)을 쓰지 않는다. 가짜
   벡터가 실제 음악 벡터와 비교되면 안 되기 때문이다(D-58). 값은 길이가 1이 되도록 정규화한 뒤 32비트
   실수로 담는다. 32비트로 바꾼 뒤에도 길이는 1에서 0.001 안에 있으므로, 백엔드는 "정규화했다"고
@@ -174,14 +178,33 @@ LABELS = (
 
 @dataclass(frozen=True)
 class Track:
+    """언급된 곡 하나. spotify_track_id는 사람이 Spotify에서 곡을 확인하고 고른 값이다(D-68).
+
+    값이 없는 곡의 항목에는 spotify_track_id의 키를 적지 않는다(docs/AI_CONTRACT.md 4.3절).
+    """
+
     title: str
     artist: str | None
+    spotify_track_id: str | None = None
 
+
+# 언급된 곡의 Spotify 트랙 ID를 적는 필드(docs/AI_CONTRACT.md 4.3절).
+SPOTIFY_TRACK_ID_FIELD = "spotify_track_id"
 
 MENTIONED_TRACKS = (
-    (Track(title="Gymnopédies: No. 1", artist="Erik Satie"),),
     (
-        Track(title="Clair de lune", artist="Claude Debussy"),
+        Track(
+            title="Gymnopédies: No. 1",
+            artist="Erik Satie",
+            spotify_track_id="0hZBK2IS2uKdWVwEWXX1vB",
+        ),
+    ),
+    (
+        Track(
+            title="Clair de lune",
+            artist="Claude Debussy",
+            spotify_track_id="6Er8Fz6fuZNi5cvwQjv1ya",
+        ),
         Track(title="Arirang", artist=None),
     ),
 )
@@ -454,8 +477,19 @@ def _scene_line(number: int, scene: SceneRange) -> dict[str, Any]:
         line["tags"] = list(labels.tags)
         line["gems"] = list(labels.gems)
     tracks = MENTIONED_TRACKS[turn % len(MENTIONED_TRACKS)] if kind == KIND_MENTIONED else ()
-    line["mentioned_tracks"] = [{"title": track.title, "artist": track.artist} for track in tracks]
+    line["mentioned_tracks"] = [_track_item(track) for track in tracks]
     return line
+
+
+def _track_item(track: Track) -> dict[str, Any]:
+    """언급된 곡의 항목 하나. 키의 순서는 docs/AI_CONTRACT.md 4.3절의 표와 같다.
+
+    Spotify 트랙 ID가 없는 곡에는 그 키를 적지 않는다.
+    """
+    item: dict[str, Any] = {"title": track.title, "artist": track.artist}
+    if track.spotify_track_id is not None:
+        item[SPOTIFY_TRACK_ID_FIELD] = track.spotify_track_id
+    return item
 
 
 def placeholder_vectors(seed: str, count: int) -> list[list[float]]:
