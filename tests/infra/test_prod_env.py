@@ -1,4 +1,5 @@
-"""`scripts/prod_env.py`의 테스트 (E2 S2.2, TC-2.2.1부터 TC-2.2.5, 그리고 E5의 TC-5.2.11).
+"""`scripts/prod_env.py`의 테스트 (E2 S2.2, TC-2.2.1부터 TC-2.2.5, E5의 TC-5.2.11, 그리고 E6의
+TC-6.6.1의 `prod_env.py` 부분).
 
 - TC-2.2.1: `.env.prod`가 틀리면 틀린 키의 이름을 알리고 2로 끝나며, 실행기를 한 번도 부르지 않는다.
   설정 클래스의 확인은 `.env.prod`의 값만 보고, 환경변수와 작업 폴더의 `.env.local`은 보지 않는다.
@@ -23,6 +24,11 @@
 - TC-5.2.11: `R2_`로 시작하는 네 값 가운데 하나라도 없거나 비어 있으면 그 키의 이름을 알리고 2로
   끝나며, 실행기를 한 번도 부르지 않는다. 네 값은 설정 클래스에서 필수가 아니지만 운영에는 있어야
   한다(ADR-064).
+- TC-6.6.1: `SPOTIFY_`로 시작하는 세 값 가운데 하나라도 없거나 비어 있으면, 또는
+  `SPOTIFY_TOKEN_ENCRYPTION_KEY`가 Fernet의 키가 아니면, 그 키의 이름만 알리고 2로 끝나며 실행기를
+  한 번도 부르지 않는다. 값은 출력하지 않는다. 세 값은 설정 클래스에서 필수가 아니지만 운영에는
+  있어야 하고, 암호화 키는 서버의 Fernet이 받는 키여야 한다(ADR-073). 세 값이 모두 맞으면 끝까지
+  반영한다.
 
 실제 gcloud는 부르지 않는다. `FakeGcloud`가 받은 명령의 인자와 표준 입력을 순서대로 기록하고,
 들고 있는 상태(시크릿마다 버전의 값, 서비스와 Job이 있는지)대로 응답한다. 바꾸는 명령은 gcloud의
@@ -32,6 +38,7 @@
 레포 최상위의 `.env.local`과 `.env.prod`는 읽지 않는다.
 """
 
+import base64
 import json
 import subprocess
 import sys
@@ -41,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography.fernet import Fernet
 
 from scripts import prod_env
 from scripts.prod_env import (
@@ -51,6 +59,8 @@ from scripts.prod_env import (
     SECRET_PREFIX,
     SERVICE,
     CommandResult,
+    Problem,
+    check_values,
     main,
     subprocess_runner,
 )
@@ -60,7 +70,12 @@ DB_PASSWORD = "s3cr3t-db-password"
 GOOGLE_SECRET = "s3cr3t-google"
 R2_SECRET = "s3cr3t-r2-secret-access-key"
 R2_ACCESS_KEY_ID = "test-r2-access-key-id"
-SECRET_VALUES = (DB_PASSWORD, GOOGLE_SECRET, R2_SECRET)
+SPOTIFY_CLIENT_ID = "0123456789abcdef0123456789abcdef"
+SPOTIFY_SECRET = "s3cr3t-spotify-client-secret"
+# 암호화 키는 진짜 Fernet의 키여야 검사를 지난다. 이 레포는 공개이므로 키를 글자로 적어 두지 않고,
+# 모듈을 읽을 때마다 새로 만든다.
+SPOTIFY_ENCRYPTION_KEY = Fernet.generate_key().decode()
+SECRET_VALUES = (DB_PASSWORD, GOOGLE_SECRET, R2_SECRET, SPOTIFY_SECRET, SPOTIFY_ENCRYPTION_KEY)
 DATABASE_URL = (
     f"postgresql+asyncpg://u:{DB_PASSWORD}@ep-x.ap-southeast-1.aws.neon.tech/neondb?ssl=require"
 )
@@ -72,13 +87,22 @@ R2_VALUES = {
     "R2_ACCESS_KEY_ID": R2_ACCESS_KEY_ID,
     "R2_SECRET_ACCESS_KEY": R2_SECRET,
 }
-# testcase.md S2.2의 "올바른 `.env.prod`"에 E5부터 필수인 R2의 네 값을 더한 것.
+# 운영에 있어야 하는 Spotify의 세 값(docs/CONFIGURATION.md 4.2절, ADR-073).
+# 설정 클래스에서는 필수가 아니다.
+SPOTIFY_VALUES = {
+    "SPOTIFY_CLIENT_ID": SPOTIFY_CLIENT_ID,
+    "SPOTIFY_CLIENT_SECRET": SPOTIFY_SECRET,
+    "SPOTIFY_TOKEN_ENCRYPTION_KEY": SPOTIFY_ENCRYPTION_KEY,
+}
+# testcase.md S2.2의 "올바른 `.env.prod`"에 E5부터 필수인 R2의 네 값과 E6부터 필수인 Spotify의 세
+# 값을 더한 것.
 VALID = {
     "DATABASE_URL": DATABASE_URL,
     "FRONTEND_URL": "https://localhost:5173",
     "GOOGLE_CLIENT_ID": "id.apps.googleusercontent.com",
     "GOOGLE_CLIENT_SECRET": GOOGLE_SECRET,
     **R2_VALUES,
+    **SPOTIFY_VALUES,
 }
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 # Cloud Run은 Docker Hub의 이미지를 Artifact Registry의 원격 저장소로 받는다(ADR-040).
@@ -590,6 +614,146 @@ def test_R2의_네_값이_모두_있으면_검사를_통과하고_서비스와_J
         assert not [arg for call in fake.calls for arg in call.args if value in arg]
 
 
+# --- TC-6.6.1: Spotify의 세 값 (docs/CONFIGURATION.md 3.7절, 4.2절, ADR-073) --------------
+
+ENCRYPTION_KEY = "SPOTIFY_TOKEN_ENCRYPTION_KEY"
+
+SPOTIFY_INVALID_FILES = [
+    pytest.param(_without(key), key, id=f"{key}이 없다") for key in SPOTIFY_VALUES
+] + [pytest.param(_with(key, ""), key, id=f"{key}의 값이 비었다") for key in SPOTIFY_VALUES]
+
+
+@pytest.mark.parametrize(("change", "bad_key"), SPOTIFY_INVALID_FILES)
+def test_Spotify의_값이_없거나_비었으면_그_키만_알리고_운영을_바꾸지_않는다(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: Callable[[dict[str, str]], dict[str, str]],
+    bad_key: str,
+) -> None:
+    env_file = write_env(tmp_path, change(VALID))
+    fake = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 2
+
+    captured = capsys.readouterr()
+    # 틀린 키 하나만, 한 번만 알린다. 맞는 Spotify의 키나 다른 키를 함께 알리지 않고, 빈 암호화
+    # 키를 "값이 비어 있다"와 "Fernet의 키가 아니다"로 두 번 알리지 않는다.
+    assert reported_keys(captured.err) == [bad_key]
+    # 운영을 바꾸는 명령도, 조회하는 명령도 받지 않았다. 확인은 gcloud보다 먼저 한다.
+    assert fake.calls == []
+    # 값은 출력하지 않고 이름만 출력한다.
+    output = captured.out + captured.err
+    for value in (*SECRET_VALUES, SPOTIFY_CLIENT_ID):
+        assert value not in output
+
+
+def test_빈_암호화_키는_값이_비었다는_문제_하나로만_알린다() -> None:
+    assert check_values({**VALID, ENCRYPTION_KEY: ""}) == [
+        Problem(ENCRYPTION_KEY, "값이 비어 있다")
+    ]
+    assert check_values(_without(ENCRYPTION_KEY)(VALID)) == [
+        Problem(ENCRYPTION_KEY, "필수 키가 없다")
+    ]
+
+
+# Fernet의 키가 아닌 값. 길이나 글자만 보는 검사로는 걸러지지 않는 값을 함께 둔다.
+NOT_FERNET_KEYS = [
+    pytest.param("not-a-fernet-key", id="not-a-fernet-key"),
+    pytest.param(base64.urlsafe_b64encode(bytes(range(16))).decode(), id="16바이트의 base64url"),
+    pytest.param("!" * 44, id="길이만 맞는 값"),
+    pytest.param("가나다라" * 11, id="ASCII가 아닌 글자"),
+    pytest.param(base64.b64encode(b"\xfb\xff" * 16).decode(), id="표준 base64의 32바이트"),
+]
+
+
+def fernet_error_message(value: str) -> str:
+    """`Fernet`이 그 값을 키로 받지 않을 때 올리는 예외의 문구."""
+    with pytest.raises(ValueError) as excinfo:
+        Fernet(value)
+    return str(excinfo.value)
+
+
+@pytest.mark.parametrize("value", NOT_FERNET_KEYS)
+def test_Fernet의_키가_아닌_암호화_키는_그_키만_알리고_운영을_바꾸지_않는다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    env_file = write_env(tmp_path, {**VALID, ENCRYPTION_KEY: value})
+    fake = FakeGcloud(secrets=existing_secrets(VALID), service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 2
+
+    captured = capsys.readouterr()
+    assert reported_keys(captured.err) == [ENCRYPTION_KEY]
+    assert fake.calls == []
+    # 넘긴 값은 짧아 다른 글자와 우연히 겹칠 수 있으므로 값 전체로 견준다. Fernet의 예외 문구도
+    # 옮기지 않는다.
+    output = captured.out + captured.err
+    for secret in (value, *SECRET_VALUES, SPOTIFY_CLIENT_ID, fernet_error_message(value)):
+        assert secret not in output
+
+
+def test_check_values는_Fernet의_키가_아닌_암호화_키에_값이_없는_문제_하나를_낸다() -> None:
+    assert check_values(VALID) == []
+
+    problems = check_values({**VALID, ENCRYPTION_KEY: "not-a-fernet-key"})
+
+    assert [problem.key for problem in problems] == [ENCRYPTION_KEY]
+    [problem] = problems
+    assert "not-a-fernet-key" not in problem.reason
+    assert fernet_error_message("not-a-fernet-key") not in problem.reason
+
+
+@pytest.mark.parametrize("source", ["환경변수", "작업 폴더의 .env.local"])
+def test_파일에_없는_SPOTIFY_CLIENT_SECRET을_다른_곳이_채워도_받지_않는다(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    isolated: Path,
+    source: str,
+) -> None:
+    if source == "환경변수":
+        monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", SPOTIFY_SECRET)
+    else:
+        (isolated / ".env.local").write_text(f"SPOTIFY_CLIENT_SECRET={SPOTIFY_SECRET}\n", "utf-8")
+    env_file = write_env(tmp_path, _without("SPOTIFY_CLIENT_SECRET")(VALID))
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 2
+
+    captured = capsys.readouterr()
+    assert reported_keys(captured.err) == ["SPOTIFY_CLIENT_SECRET"]
+    assert SPOTIFY_SECRET not in captured.out + captured.err
+    assert fake.calls == []
+
+
+def test_Spotify의_세_값이_모두_있으면_검사를_통과하고_서비스와_Job에_건다(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = write_env(tmp_path, VALID)
+    fake = FakeGcloud(service_exists=True, job_exists=True)
+
+    assert run(env_file, fake) == 0
+
+    for key, value in SPOTIFY_VALUES.items():
+        add = only(fake.calls_of("secrets", "versions", "add", secret_name(key)))
+        assert add.stdin == value
+    # 값을 넘기는 곳은 `versions add`의 표준 입력뿐이다.
+    for call in fake.calls:
+        if words(call.args)[:3] != ["secrets", "versions", "add"]:
+            assert call.stdin is None, call.args
+    for call in (
+        only(fake.calls_of("run", "services", "update")),
+        only(fake.calls_of("run", "jobs", "update")),
+    ):
+        refs = secret_refs(call)
+        for key in SPOTIFY_VALUES:
+            assert refs[key] == f"{secret_name(key)}:1"
+    output = output_of(capsys)
+    for value in SPOTIFY_VALUES.values():
+        assert value not in output
+        assert not [arg for call in fake.calls for arg in call.args if value in arg]
+
+
 # --- TC-2.2.2: 비밀값은 표준 입력으로만 ---------------------------------------------------
 
 
@@ -731,8 +895,9 @@ def test_서비스와_Job에_같은_숫자_버전의_참조를_걸고_이미지�
         "FRONTEND_URL": 2,
         "GOOGLE_CLIENT_ID": 3,
         "GOOGLE_CLIENT_SECRET": 2,
-        # R2의 네 값은 최신 버전(1)의 값이 같으므로 새 버전을 올리지 않는다.
+        # R2의 네 값과 Spotify의 세 값은 최신 버전(1)의 값이 같으므로 새 버전을 올리지 않는다.
         **dict.fromkeys(R2_VALUES, 1),
+        **dict.fromkeys(SPOTIFY_VALUES, 1),
         "LOG_LEVEL": 1,
     }
     assert secret_refs(service) == {

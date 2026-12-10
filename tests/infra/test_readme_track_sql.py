@@ -46,6 +46,9 @@ DELETE_SECTION = "곡 지우기"
 LOCAL_AUDIO_SECTION = "로컬에서 음원 기능 쓰기"
 PROD_ENV_SECTION = "운영의 환경변수 값을 바꾸기"
 
+# 로컬에서 음원 기능을 쓰려면 `.env.local`에 넣는 R2의 네 값(docs/CONFIGURATION.md 3.5절).
+R2_SETTING_NAMES = ("R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+
 KEPT_TRACK_ID = "keep_me"
 
 # 곡 하나를 저장하면 행이 생기는 네 테이블. 행마다 맨 앞에 그 행이 속한 곡의 ID를 붙여 읽는다.
@@ -448,7 +451,7 @@ def test_local_audio_section_names_the_r2_values_and_passes_them_to_compose() ->
         if line.strip().startswith("docker compose")
     ]
 
-    for key in PROD_REQUIRED_KEYS:
+    for key in R2_SETTING_NAMES:
         assert f"`{key}`" in text, key
     assert ".env.local" in text
     assert commands, "compose로 띄우는 명령이 없습니다."

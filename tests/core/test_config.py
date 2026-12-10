@@ -1,7 +1,7 @@
 """설정 클래스의 테스트.
 
 TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, TC-3.2.10, TC-3.5.12, TC-5.2.1,
-TC-5.4.21의 설정 부분, TC-6.3.1의 설정 부분, 그리고 로그인 설정값.
+TC-5.4.21의 설정 부분, TC-6.3.1의 설정 부분, TC-6.6.1의 설정 부분, 그리고 로그인 설정값.
 
 설정 클래스는 작업 경로의 `.env.local`을 읽는다. 테스트는 작업 경로를 임시 폴더로 옮겨서
 그 안의 `.env.local`만 보이게 하고, 관련 환경변수를 지운 상태에서 확인한다.
@@ -21,6 +21,7 @@ from tests.support.settings import (
     TEST_FRONTEND_URL,
     TEST_GOOGLE_CLIENT_ID,
     TEST_GOOGLE_CLIENT_SECRET,
+    TEST_SPOTIFY_CLIENT_ID,
     UNREACHABLE_DATABASE_URL,
 )
 
@@ -47,6 +48,9 @@ SETTING_FIELDS = {
     "audio_url_ttl_seconds",
     "recommendation_top_k",
     "default_embedding_model",
+    "spotify_client_id",
+    "spotify_client_secret",
+    "spotify_token_encryption_key",
 }
 
 # DATABASE_URL 말고 기본값이 없는 값. `.env.local`에 이 줄들을 함께 적으면 DATABASE_URL 하나만
@@ -176,6 +180,10 @@ def test_copy_of_env_example_is_read(isolated_env: Path) -> None:
     # 견본의 선곡 값은 설정 클래스의 기본값과 같다(docs/CONFIGURATION.md 3.4절).
     assert settings.recommendation_top_k == 10
     assert settings.default_embedding_model == "muq-mulan"
+    # 견본의 Spotify 값도 비어 있다. 빈 값으로도 서버는 뜨고, Spotify 연결만 실패한다(ADR-073).
+    assert settings.spotify_client_id == ""
+    assert settings.spotify_client_secret.get_secret_value() == ""
+    assert settings.spotify_token_encryption_key.get_secret_value() == ""
 
 
 # --- TC-0.1.3 ---------------------------------------------------------------
@@ -851,3 +859,124 @@ def test_selection_values_are_read_from_dotenv(isolated_env: Path) -> None:
 
     assert settings.recommendation_top_k == 5
     assert settings.default_embedding_model == "test-random"
+
+
+# --- TC-6.6.1: Spotify 연결의 설정값 (docs/CONFIGURATION.md 3.7절, ADR-073) ----------------
+#
+# Spotify의 세 값은 없거나 비어 있어도 설정이 만들어진다. 서버는 그 값 없이도 뜨고, Spotify 연결의
+# 경로만 실패한다(ADR-073). 암호화 키의 형식도 설정 클래스는 보지 않는다. 형식이 틀린 키를 가려
+# 부를 때마다 실패하는 구현체를 넣는 것은 어댑터를 설정에서 만드는 곳이 한다. 운영에서 값이 빠지거나
+# 키의 형식이 틀린 것은 scripts/prod_env.py가 막는다.
+
+SPOTIFY_SETTINGS = [
+    ("SPOTIFY_CLIENT_ID", "spotify_client_id"),
+    ("SPOTIFY_CLIENT_SECRET", "spotify_client_secret"),
+    ("SPOTIFY_TOKEN_ENCRYPTION_KEY", "spotify_token_encryption_key"),
+]
+# 출력에 비밀값이 남았는지 찾을 때 다른 문자열과 헷갈리지 않도록 고유한 값을 쓴다. 암호화 키의 값은
+# 설정 클래스가 형식을 보지 않으므로 Fernet의 키가 아니어도 된다.
+TEST_SPOTIFY_CLIENT_SECRET_VALUE = "test-spotify-client-secret-3b8d"
+TEST_SPOTIFY_TOKEN_ENCRYPTION_KEY = "test-spotify-token-encryption-key-91fa"
+TEST_SPOTIFY_VALUES = {
+    "SPOTIFY_CLIENT_ID": TEST_SPOTIFY_CLIENT_ID,
+    "SPOTIFY_CLIENT_SECRET": TEST_SPOTIFY_CLIENT_SECRET_VALUE,
+    "SPOTIFY_TOKEN_ENCRYPTION_KEY": TEST_SPOTIFY_TOKEN_ENCRYPTION_KEY,
+}
+
+
+def set_spotify_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in TEST_SPOTIFY_VALUES.items():
+        monkeypatch.setenv(name, value)
+
+
+def spotify_values(settings: Settings) -> dict[str, str]:
+    """설정의 Spotify 세 값. 비밀값도 꺼내서 함께 돌려준다."""
+    return {
+        "SPOTIFY_CLIENT_ID": settings.spotify_client_id,
+        "SPOTIFY_CLIENT_SECRET": settings.spotify_client_secret.get_secret_value(),
+        "SPOTIFY_TOKEN_ENCRYPTION_KEY": settings.spotify_token_encryption_key.get_secret_value(),
+    }
+
+
+def test_spotify_values_are_not_required_and_default_to_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """세 값이 환경변수에도 `.env.local`에도 없어도 설정이 만들어지고, 세 값은 빈 값이다."""
+    set_required_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == dict.fromkeys(TEST_SPOTIFY_VALUES, "")
+
+
+def test_spotify_values_accept_empty_strings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`.env.example`을 복사한 것처럼 세 값이 빈 값으로 있어도 설정이 만들어진다."""
+    set_required_env(monkeypatch)
+    for name, _ in SPOTIFY_SETTINGS:
+        monkeypatch.setenv(name, "")
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == dict.fromkeys(TEST_SPOTIFY_VALUES, "")
+
+
+@pytest.mark.parametrize(("name", "field"), SPOTIFY_SETTINGS)
+def test_each_spotify_value_can_be_missing_alone(
+    monkeypatch: pytest.MonkeyPatch, name: str, field: str
+) -> None:
+    """세 값 가운데 하나만 빠져도 설정이 만들어지고, 빠진 값만 빈 값이다."""
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+    monkeypatch.delenv(name)
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == {**TEST_SPOTIFY_VALUES, name: ""}
+
+
+def test_spotify_values_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+
+    assert spotify_values(get_settings()) == TEST_SPOTIFY_VALUES
+
+
+def test_spotify_values_are_read_from_dotenv(isolated_env: Path) -> None:
+    """세 값은 `.env.local`에서도 읽는다. 로컬에서 Spotify 연결을 쓸 때 그 파일에 넣는다."""
+    write_dotenv(
+        isolated_env,
+        "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
+        + OTHER_REQUIRED_DOTENV
+        + "".join(f"{name}={value}\n" for name, value in TEST_SPOTIFY_VALUES.items()),
+    )
+
+    assert spotify_values(get_settings()) == TEST_SPOTIFY_VALUES
+
+
+def test_spotify_token_encryption_key_format_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fernet의 키가 아닌 암호화 키로도 설정이 만들어진다. 값이 틀려도 서버는 시작해야 한다."""
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+    monkeypatch.setenv("SPOTIFY_TOKEN_ENCRYPTION_KEY", "not-a-fernet-key")
+
+    settings = get_settings()
+
+    assert settings.spotify_token_encryption_key.get_secret_value() == "not-a-fernet-key"
+
+
+def test_spotify_secrets_are_hidden_when_settings_are_printed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """설정 객체가 로그나 예외 메시지에 찍혀도 Spotify의 secret과 암호화 키는 드러나지 않는다."""
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == TEST_SPOTIFY_VALUES
+    for secret in (TEST_SPOTIFY_CLIENT_SECRET_VALUE, TEST_SPOTIFY_TOKEN_ENCRYPTION_KEY):
+        assert secret not in repr(settings)
+        assert secret not in str(settings)
+        assert secret not in str(settings.model_dump())

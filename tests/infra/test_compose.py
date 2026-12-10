@@ -1,5 +1,5 @@
 """`compose.yaml`의 테스트 (TC-0.5.4, E1 T1.7.3의 로그인 설정값, E5의 TC-5.2.12, 그리고 E6의
-TC-6.3.1의 compose 부분).
+TC-6.3.1과 TC-6.6.1의 compose 부분).
 
 데이터베이스 서비스(`db`)의 이미지는 tests/support/test_postgres.py와 통합 테스트가 다룬다.
 이 파일은 마이그레이션 서비스(`migrate`)와 서버 서비스(`api`)를 본다.
@@ -39,6 +39,14 @@ STORAGE_SETTING_DEFAULTS = {
 SELECTION_SETTING_DEFAULTS = {
     "RECOMMENDATION_TOP_K": "10",
     "DEFAULT_EMBEDDING_MODEL": "muq-mulan",
+}
+
+# Spotify 연결의 설정값 가운데 compose가 개발자의 `.env.local`에서 서버로 넘기는 것과 그 기본값
+# (docs/CONFIGURATION.md 3.7절). 설정 클래스에서 필수가 아니므로 값이 없어도 서버가 뜬다(ADR-073).
+SPOTIFY_SETTING_DEFAULTS = {
+    "SPOTIFY_CLIENT_ID": "",
+    "SPOTIFY_CLIENT_SECRET": "",
+    "SPOTIFY_TOKEN_ENCRYPTION_KEY": "",
 }
 
 # compose의 변수 치환 `${NAME:-기본값}`. 변수가 없거나 비어 있으면 기본값을 쓴다.
@@ -229,6 +237,36 @@ def test_migrate_does_not_get_selection_settings() -> None:
     # (docs/CONFIGURATION.md 2절).
     env = environment("migrate")
     assert [setting for setting in SELECTION_SETTING_DEFAULTS if setting in env] == []
+
+
+# --- TC-6.6.1: Spotify 연결의 설정값 (docs/CONFIGURATION.md 2절, 3.7절, ADR-073) -------------
+# 로컬에서 Spotify 연결을 쓰는 사람은 `.env.local`에 세 값을 넣는다. 그래서 그 값이 컨테이너의
+# 서버에 닿아야 한다. CI의 compose 스모크와 `.env.local`이 없는 사람은 이 값 없이 띄우므로, 넘겨받은
+# 값이 없어도 compose가 경고 없이 떠야 한다.
+
+
+@pytest.mark.parametrize("setting", list(SPOTIFY_SETTING_DEFAULTS))
+def test_api_gets_spotify_setting_from_same_named_variable(setting: str) -> None:
+    env = environment("api")
+    assert setting in env, f"api의 environment에 {setting}이 없다"
+    # 값을 파일에 적지 않고 같은 이름의 변수(개발자의 `.env.local`이나 환경변수)에서 받는다.
+    variable, _ = substitution(env[setting])
+    assert variable == setting, f"api의 {setting}이 다른 변수 {variable}을 읽는다"
+
+
+@pytest.mark.parametrize(("setting", "expected"), list(SPOTIFY_SETTING_DEFAULTS.items()))
+def test_api_spotify_setting_has_default(setting: str, expected: str) -> None:
+    # 기본값이 없으면(`${SPOTIFY_CLIENT_ID}`) 넘겨받은 값이 없을 때 compose가 경고를 낸다. 세 값은
+    # 빈 값이 기본값이어서 실제 값이 이 파일에 적히지 않는다.
+    _, default = substitution(environment("api")[setting])
+    assert default == expected
+
+
+def test_migrate_does_not_get_spotify_settings() -> None:
+    # 마이그레이션은 Spotify를 쓰지 않고, 이 값들은 설정 클래스에서 필수가 아니다
+    # (docs/CONFIGURATION.md 2절). 쓰지 않는 컨테이너에 Spotify의 비밀값을 넣지 않는다.
+    env = environment("migrate")
+    assert [setting for setting in SPOTIFY_SETTING_DEFAULTS if setting in env] == []
 
 
 # --- TC-0.5.4: 시작 순서 ----------------------------------------------------
