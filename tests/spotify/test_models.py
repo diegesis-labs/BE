@@ -178,15 +178,18 @@ async def test_the_constraints_are_the_primary_key_and_a_cascading_foreign_key(
 ) -> None:
     """제약은 기본 키와 users.id를 가리키는 외래 키 둘뿐이고, 외래 키는 ON DELETE CASCADE다.
 
-    CHECK나 유니크 제약을 더하지 않는다. confdeltype의 'c'가 CASCADE다.
+    CHECK나 유니크 제약을 더하지 않는다. PostgreSQL 18은 NOT NULL도 pg_constraint에 contype 'n'으로
+    싣는데, NOT NULL은 컬럼의 테스트가 보므로 여기에서는 뺀다.
     """
     async with db_engine.connect() as connection:
         constraints = {
             row.conname: (row.contype, row.definition)
             for row in await connection.execute(
                 text(
-                    "SELECT conname, contype, pg_get_constraintdef(oid) AS definition "
-                    "FROM pg_constraint WHERE conrelid = 'public.spotify_connections'::regclass"
+                    "SELECT conname, contype::text AS contype, "
+                    "pg_get_constraintdef(oid) AS definition "
+                    "FROM pg_constraint "
+                    "WHERE conrelid = 'public.spotify_connections'::regclass AND contype <> 'n'"
                 )
             )
         }
@@ -216,7 +219,7 @@ async def test_the_database_fills_created_at(
     assert row.updated_at == row.now
 
 
-def connection_row(user_id: uuid.UUID, **changes: object) -> dict[str, object]:
+def connection_row(user_id: uuid.UUID, /, **changes: object) -> dict[str, object]:
     """user_id의 맞는 행. changes의 열만 바꾼다.
 
     시각은 매개변수로 넘기는 고정한 값이다. 이 테스트들은 NULL을 받는지만 보므로 값에는 뜻이 없다.

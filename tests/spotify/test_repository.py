@@ -311,6 +311,7 @@ async def test_lock_connection_waits_for_the_holder_and_locks_only_that_users_ro
             second_read.cancel()
 
     assert second_result == SpotifyConnection("enc-new", "scope-1")
+    assert second_result is not None
     assert second_result.refresh_token_encrypted == "enc-new"
 
 
