@@ -1,0 +1,156 @@
+{
+  "project": "Diegesis BE",
+  "phase": "6-position",
+  "steps": [
+    {
+      "step": 0,
+      "name": "api-detail-rule",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "streaming-registry",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "bundle-validation-refs",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "books-repository-refs",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "admin-chapter-refs",
+      "status": "pending"
+    },
+    {
+      "step": 5,
+      "name": "sample-bundle-track-ids",
+      "status": "pending"
+    },
+    {
+      "step": 6,
+      "name": "reading-progress-core",
+      "status": "pending"
+    },
+    {
+      "step": 7,
+      "name": "reading-progress-repository",
+      "status": "pending"
+    },
+    {
+      "step": 8,
+      "name": "last-position-service",
+      "status": "pending"
+    },
+    {
+      "step": 9,
+      "name": "last-position-router",
+      "status": "pending"
+    },
+    {
+      "step": 10,
+      "name": "selection-settings",
+      "status": "pending"
+    },
+    {
+      "step": 11,
+      "name": "position-ports",
+      "status": "pending"
+    },
+    {
+      "step": 12,
+      "name": "scene-reader-repository",
+      "status": "pending"
+    },
+    {
+      "step": 13,
+      "name": "vector-search-repository",
+      "status": "pending"
+    },
+    {
+      "step": 14,
+      "name": "recommendation-repository",
+      "status": "pending"
+    },
+    {
+      "step": 15,
+      "name": "scene-choice",
+      "status": "pending"
+    },
+    {
+      "step": 16,
+      "name": "position-service-keep",
+      "status": "pending"
+    },
+    {
+      "step": 17,
+      "name": "position-service-play",
+      "status": "pending"
+    },
+    {
+      "step": 18,
+      "name": "position-router",
+      "status": "pending"
+    },
+    {
+      "step": 19,
+      "name": "readme-position",
+      "status": "pending"
+    },
+    {
+      "step": 20,
+      "name": "spotify-settings",
+      "status": "pending"
+    },
+    {
+      "step": 21,
+      "name": "spotify-ports",
+      "status": "pending"
+    },
+    {
+      "step": 22,
+      "name": "token-cipher-adapter",
+      "status": "pending"
+    },
+    {
+      "step": 23,
+      "name": "spotify-adapter",
+      "status": "pending"
+    },
+    {
+      "step": 24,
+      "name": "spotify-connection-repository",
+      "status": "pending"
+    },
+    {
+      "step": 25,
+      "name": "spotify-core-helpers",
+      "status": "pending"
+    },
+    {
+      "step": 26,
+      "name": "spotify-service",
+      "status": "pending"
+    },
+    {
+      "step": 27,
+      "name": "spotify-router",
+      "status": "pending"
+    },
+    {
+      "step": 28,
+      "name": "spotify-check-script",
+      "status": "pending"
+    },
+    {
+      "step": 29,
+      "name": "readme-spotify",
+      "status": "pending"
+    }
+  ]
+}

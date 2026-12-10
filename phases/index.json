@@ -29,6 +29,10 @@
       "dir": "5-music-bundle",
       "status": "completed",
       "completed_at": "2026-12-07T12:51:49+0900"
+    },
+    {
+      "dir": "6-position",
+      "status": "pending"
     }
   ]
 }
