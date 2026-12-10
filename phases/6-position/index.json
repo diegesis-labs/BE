@@ -40,7 +40,7 @@
       "status": "completed",
       "started_at": "2026-12-10T16:39:30+0900",
       "summary": "app/admin/books_schemas.py의 AdminMentionedTrack에 spotify_track_id: str | None를 기본값 없이 선언(OpenAPI 문서에 null이 될 수 있는 문자열로, required에 실림. 모듈 독스트링의 null로 담는 필드 목록에 더함). app/admin/books_router.py의 _scene이 언급된 곡마다 AdminMentionedTrack(title=..., artist=..., **fields_from_refs(track.refs))로 담아 등록표의 모든 필드를 쌍이 있으면 곡 ID, 없으면 null로 채움(순서와 수는 저장소가 준 그대로, 파일에 spotify라는 글자 없음, import는 app.core.streaming.fields_from_refs 하나 늚). 뒤의 step이 위치 알림의 응답에서 같은 방식(응답 형식에 이름을 적어 선언, 값은 **fields_from_refs(refs))을 쓴다. 고친 앞 Epic 테스트: tests/admin/test_books_router.py의 MENTIONED_TRACK_FIELDS에 spotify_track_id, test_chapter_scenes_carry_the_bundle_scene_id_and_nulls의 기대 항목과 Michelle 단언에 \"spotify_track_id\": None, test_exactly_the_contract_nullable_fields_are_documented_as_nullable의 AdminMentionedTrack에 spotify_track_id(문자열); tests/admin/test_books_router_integration.py의 scene_body()와 s2의 글자 그대로 단언 두 항목에 \"spotify_track_id\": None. 더한 테스트: unit은 TC-6.1.9 응답(가짜 저장소의 TC-6.1.4 장면 넷을 목록 통째로), 등록표의 필드가 모두 AdminMentionedTrack.model_fields에 있음, 경로 파일에 spotify(대소문자 무시)가 없음; integration은 적재에서 조회까지(Song A+ID1, Song B만 적은 곡 → 정확히 두 항목, mismatches로 문서 대조). 반증 9가지(exclude_none, 언제나 null, 빈 문자열, 순서 뒤집기, 같은 ID 줄이기, 계약에 없는 필드, = None 기본값, 경로가 필드 이름을 적음, 저장소가 쌍을 버림)를 실제로 넣어 모두 빨강을 확인하고 되돌림",
-      "completed_at": "2026-12-10T16:48:41+0900"
+      "completed_at": "2026-12-10T16:51:38+0900"
     },
     {
       "step": 5,
