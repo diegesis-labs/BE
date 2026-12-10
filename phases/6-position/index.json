@@ -181,7 +181,10 @@
     {
       "step": 22,
       "name": "token-cipher-adapter",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-11T00:52:53+0900",
+      "summary": "새 app/adapters/token_cipher.py(import는 cryptography.fernet의 Fernet·InvalidToken과 app.core.ports의 TokenDecryptError뿐, spotify·설정·logging·MultiFernet 없음): is_fernet_key(value: str) -> bool은 Fernet(value)가 받으면 True이고 어떤 문자열에도 예외를 올리지 않음(빈 값, not-a-fernet-key, 16바이트 base64url, ! 44자, 가 44자, 짝이 없는 서로게이트, 표준 base64 32바이트는 False); FernetTokenCipher(key: str)는 키가 Fernet의 키가 아니면 ValueError('Fernet의 키가 아니다', 값 없음), encrypt(plaintext: str) -> str는 UTF-8로 바꿔 Fernet 토큰(gAAAA…)을 문자열로 돌려주고 UTF-8로 바꿀 수 없는 평문(짝이 없는 서로게이트)은 값 없는 ValueError, decrypt(ciphertext: str) -> str는 ttl 없이 복호화해 UTF-8로 되돌리며 다른 키·글자를 바꾼 값·빈 문자열·평문 그대로·ASCII가 아닌 글자·짝이 없는 서로게이트·UTF-8이 아닌 평문은 모두 TokenDecryptError 하나(InvalidToken·ValueError·UnicodeError를 그대로 올리지 않음). 바깥 예외는 도우미가 None으로 바꾸고 except 블록 밖에서 던져 __context__에 값이 남지 않음(Fernet의 UnicodeEncodeError는 repr에 값을 담음). 새 tests/adapters/test_token_cipher.py(TC-6.6.8, 키는 Fernet.generate_key()로 그때 만듦, exception_texts는 test_google에서 import): 두 번 암호화가 서로 다르고 평문 없음·gAAAA·Fernet으로 직접 복호화, 다른 키로 복호화 안 됨, 한글 평문, 한 해 전 encrypt_at_time, 실패 여섯 경우(전제로 Fernet도 거부)는 type이 정확히 TokenDecryptError이고 평문·암호문·키가 예외와 원인의 문구에 없음, UTF-8이 아닌 평문, is_fernet_key, 틀린 키의 ValueError에 값 없음, 포트 대입, import·글자 검사. tests/infra/test_dependencies.py: RUNTIME_PACKAGES에 cryptography(이유 주석), CRYPTOGRAPHY_IMPORTERS와 test_only_token_cipher_adapter_imports_cryptography(같음으로 견줌), test_cryptography_import_detector, 머리 독스트링 한 문단과 ADR-073·TC-6.6.10. pyproject.toml·uv.lock 그대로. 반증 22가지와 app/core/config.py·storage 어댑터·app/spotify/가 cryptography를 import하는 경우를 넣어 모두 빨강을 확인하고 되돌림. RED 커밋 7e6904b. scripts/check.sh 통과(4593 passed)",
+      "completed_at": "2026-12-11T01:02:34+0900"
     },
     {
       "step": 23,
