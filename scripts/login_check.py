@@ -458,10 +458,13 @@ class _StandInServer(ThreadingHTTPServer):
         *,
         tls: ssl.SSLContext | None,
         backend_tls: ssl.SSLContext | None,
+        page: Callable[[str], str] = _stand_in_page,
     ) -> None:
         super().__init__(address, _StandInHandler)
         self.backend = backend
         self.observe = observe
+        # `/api` 밖의 경로에 낼 화면. 요청의 경로와 쿼리를 받아 HTML을 돌려준다.
+        self.page = page
         # 서버 쪽 TLS 설정. 있으면 HTTPS로, 없으면 HTTP로 받는다.
         self.tls = tls
         # https의 백엔드로 넘길 때 백엔드의 인증서를 확인하는 클라이언트 쪽 컨텍스트.
@@ -636,9 +639,12 @@ class _StandInHandler(BaseHTTPRequestHandler):
             self.wfile.write(content)
 
     def _page(self) -> None:
-        """지금의 주소(경로와 쿼리)와 세 버튼이 있는 대역의 화면."""
+        """대역의 화면. 기본값은 지금의 주소(경로와 쿼리)와 세 버튼이 있는 로그인 점검의
+        화면이다."""
+        server = self.server
+        assert isinstance(server, _StandInServer)
         self._record(200)
-        self._send(200, "text/html; charset=utf-8", _stand_in_page(self.path))
+        self._send(200, "text/html; charset=utf-8", server.page(self.path))
 
     def _plain(self, status: int, message: str) -> None:
         self._record(status)
@@ -664,6 +670,10 @@ class FrontendStandIn:
     `backend_url`은 `https://호스트[:포트]`여야 하고 백엔드로 HTTPS로 넘기며, 거짓이면
     `http://호스트:포트`여야 한다. https의 백엔드는 `backend_tls`(기본값은 `_verifying_context()`)로
     인증서와 호스트 이름을 확인하며, 확인하지 못하면 넘기지 않고 502를 돌려준다.
+
+    `page`를 주면 `/api` 밖의 경로에 그 함수가 돌려준 HTML을 낸다. 함수는 요청의 경로와 쿼리를
+    받는다. 주지 않으면 로그인 점검의 화면을 낸다. Spotify 점검(scripts/spotify_check.py)이 넘기는
+    코드는 그대로 쓰고 화면만 바꿔 넣는 데 쓴다(E6 S6.9).
     """
 
     def __init__(
@@ -676,6 +686,7 @@ class FrontendStandIn:
         tls: ssl.SSLContext | None = None,
         backend_https: bool = False,
         backend_tls: ssl.SSLContext | None = None,
+        page: Callable[[str], str] | None = None,
     ) -> None:
         if backend_tls is not None and not backend_https:
             raise ValueError("backend_tls는 https의 백엔드(backend_https=True)에만 쓴다.")
@@ -686,6 +697,7 @@ class FrontendStandIn:
         self._backend_tls: ssl.SSLContext | None = None
         if backend_https:
             self._backend_tls = backend_tls if backend_tls is not None else _verifying_context()
+        self._page = page if page is not None else _stand_in_page
         self._server: _StandInServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -699,6 +711,7 @@ class FrontendStandIn:
             self._observe,
             tls=self._tls,
             backend_tls=self._backend_tls,
+            page=self._page,
         )
         thread = threading.Thread(
             target=server.serve_forever,

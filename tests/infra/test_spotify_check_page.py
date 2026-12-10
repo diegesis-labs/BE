@@ -189,7 +189,17 @@ class TestPage:
         assert "Arirang" not in page
 
     def test_page_reads_the_error_code(self) -> None:
-        assert ".code" in check_page("/")
+        page = check_page("/")
+
+        # 응답의 본문을 JSON으로 읽고, 그 본문의 code를 상태 코드 옆에 둔다(API.md 2.3절).
+        assert "body = await response.json();" in page
+        [line] = [line for line in page.splitlines() if "body.code" in line]
+        assert "!response.ok" in line
+        assert "${body.code}" in line
+        [shown] = [
+            line for line in page.splitlines() if "log(`${method} ${path} → ${response" in line
+        ]
+        assert shown.strip() == "log(`${method} ${path} → ${response.status}${code}`);"
 
     @pytest.mark.parametrize("result", RESULTS)
     def test_spotify_query_is_shown_in_its_own_element(self, result: str) -> None:
@@ -261,6 +271,26 @@ class TestPage:
     def test_page_keeps_tokens_out_of_storage_console_and_embeds(self, forbidden: str) -> None:
         for address in ("/", "/?spotify=connected"):
             assert forbidden not in check_page(address)
+
+    def test_page_never_writes_the_token_or_the_consent_url_as_text(self) -> None:
+        # 화면에 글자를 쓰는 자리(textContent, log)에 access token과 동의 화면의 주소가 없다. 그
+        # 둘은 스크립트의 변수와 화면을 옮기는 자리(window.location.href)에만 쓰인다.
+        page = check_page("/")
+        lines = page.splitlines()
+
+        assert "innerHTML" not in page
+        assert "outerHTML" not in page
+        assert "document.write" not in page
+        writing = [line for line in lines if "textContent" in line or "log(" in line]
+        assert writing
+        for line in writing:
+            for name in ("accessToken", "access_token", "authorization_url", "${token}", "body)"):
+                assert name not in line, line
+        consent = [line.strip() for line in lines if "authorization_url" in line]
+        assert consent == [
+            "if (result && result.ok && body && typeof body.authorization_url === 'string') {",
+            "window.location.href = body.authorization_url;",
+        ]
 
     def test_page_shows_browser_time_next_to_the_expiry(self) -> None:
         elements = parse(check_page("/")).texts
