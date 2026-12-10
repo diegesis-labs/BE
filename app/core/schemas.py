@@ -1,14 +1,22 @@
 """여러 기능 폴더가 함께 쓰는 요청과 응답의 타입(ADR-059).
 
-응답의 시각(UtcDateTime), 경로의 번호(PathInt), 챕터 본문의 문단과 문장(Paragraph, Sentence)을
-여기에 하나만 둔다. 한 기능 폴더만 쓰는 응답 형식은 그 폴더의 schemas.py에 둔다.
+응답의 시각(UtcDateTime), 경로의 번호(PathInt), 요청 본문의 정수(BodyInt), 챕터 본문의 문단과
+문장(Paragraph, Sentence)을 여기에 하나만 둔다. 한 기능 폴더만 쓰는 응답 형식은 그 폴더의
+schemas.py에 둔다.
 """
 
 import re
 from datetime import UTC, datetime
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, BeforeValidator, PlainSerializer, WithJsonSchema
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    PlainSerializer,
+    WithJsonSchema,
+)
 
 
 def _utc_seconds(value: datetime) -> str:
@@ -59,7 +67,13 @@ def _parse_path_int(value: object) -> object:
 # 정수다.
 PathInt = Annotated[int, BeforeValidator(_parse_path_int)]
 
-BodyInt = int
+# 요청 본문의 정수(E6의 "못 박을 것"). JSON이 이미 정수로 적은 값만 받는다. 문자열 "1", true,
+# false, 1.5, 1.0, 1e2, null은 검증 실패이며, 형 변환으로 받아들이지 않는다(Pydantic의 엄격한
+# 정수). PathInt와 다르다. PathInt는 주소의 글자를 정수로 읽고, BodyInt는 글자를 읽지 않는다.
+# 범위의 제약은 두지 않는다. 0, 음수, 32비트나 64비트를 넘는 수도 정수이며, 없는 챕터의 번호는
+# 400이 아니라 404이고 그것을 가리는 곳은 service다(ADR-072). OpenAPI 문서에서는 minimum과
+# maximum이 없는 정수다.
+BodyInt = Annotated[int, Field(strict=True)]
 
 
 class Sentence(BaseModel):

@@ -21,6 +21,7 @@ from app.books.router import router as books_router
 from app.core.database import database_lifespan
 from app.core.errors import document_app_errors, register_error_handlers
 from app.core.gate import set_login_lookup_factory
+from app.core.json_body import document_json_bodies
 from app.core.origin import ORIGIN_MISMATCH, OriginCheckMiddleware, checks_origin
 from app.core.storage import set_object_storage_factory
 from app.health.router import router as health_router
@@ -41,6 +42,10 @@ def create_app() -> FastAPI:
     )
     # 모든 에러 응답을 {code, message, detail} 형식으로 바꾼다(docs/API.md 2.3절).
     register_error_handlers(app)
+    # JSON 본문은 경로 함수의 매개변수가 아니라 json_body 의존성으로 관문 뒤에 읽으므로(ADR-076),
+    # FastAPI가 그 형식의 스키마를 OpenAPI 문서에 싣지 않는다. 그 스키마를 components에 싣게 한다.
+    # 프론트엔드가 이 문서에서 타입을 만들기 때문이다(docs/API.md 1절).
+    document_json_bodies(app)
     # 상태를 바꾸는 모든 요청의 출처를 확인한다(docs/API.md 2.4절, ADR-027). 경로마다 걸지 않고
     # 앱 전체에 한 번 건다. 등록되지 않은 경로, 공개 경로, 이후에 더할 경로까지 빠짐없이 걸리게 하기
     # 위해서다. 설정은 요청을 받았을 때 읽는다.

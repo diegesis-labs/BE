@@ -158,7 +158,21 @@ class FieldProblem:
 
 
 def range_validation_error(*problems: FieldProblem) -> AppError:
-    raise NotImplementedError
+    """본문의 값이 형식에는 맞지만 범위를 벗어났을 때의 400 VALIDATION_ERROR를 만든다.
+
+    만들어 돌려주기만 하고 던지지 않는다. 부르는 쪽이 `raise range_validation_error(...)`로 쓴다.
+    응답은 형식 검사의 실패(_handle_validation_error)와 같은 status, code, message이고, detail은
+    받은 순서대로의 {field, reason} 목록이다(API.md 2.3절). 필드의 이름이나 범위의 규칙은 이 함수가
+    알지 않는다. 범위 위반의 400을 만드는 함수는 이것 하나다(E6 S6.2).
+
+    이 오류를 위한 ErrorKind는 두지 않고 raises로 적지도 않는다. 문서의 400은 본문을 받는 경로에
+    이미 실린다(app/core/json_body.py). 같은 상태 코드를 raises로 또 적으면 문서를 만드는 코드가
+    실패한다(_add_documented_errors).
+    """
+    if not problems:
+        raise ValueError("범위 위반의 오류에는 어긋난 필드가 하나 이상 있어야 한다.")
+    detail = [{"field": problem.field, "reason": problem.reason} for problem in problems]
+    return AppError(400, "VALIDATION_ERROR", _VALIDATION_ERROR_MESSAGE, detail)
 
 
 def register_error_handlers(app: FastAPI) -> None:
