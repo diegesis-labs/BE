@@ -76,6 +76,10 @@ from app.core.ports import (
     VectorSearch,
 )
 from app.music.repository import MusicRepository, get_music_repository
+from app.recommendation.repository import (
+    RecommendationRepository,
+    get_recommendation_repository,
+)
 from tests.support.books import FakeBookInspector, FakeBookReader
 from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
 from tests.support.reading_progress import FakeReadingProgressStore
@@ -1333,5 +1337,25 @@ def test_fake_recommendation_store_satisfies_recommendation_store_port() -> None
     assert isinstance(store, FakeRecommendationStore)
     assert all(
         inspect.iscoroutinefunction(getattr(FakeRecommendationStore, name))
+        for name in public_methods(RecommendationStore)
+    )
+
+
+def test_recommendation_repository_satisfies_recommendation_store_port() -> None:
+    """RecommendationRepository는 위치 알림 service의 RecommendationStore를 만족하고, 의존성 함수가
+    그것을 만든다(ADR-033, ADR-070).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이
+    포트와 어긋나면 검사가 실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    session = cast(AsyncSession, object())
+    repository = RecommendationRepository(session)
+    store: RecommendationStore = repository
+    from_dependency: RecommendationStore = get_recommendation_repository(session)
+
+    assert store is repository
+    assert isinstance(from_dependency, RecommendationRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(RecommendationRepository, name))
         for name in public_methods(RecommendationStore)
     )

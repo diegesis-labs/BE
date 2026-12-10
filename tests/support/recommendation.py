@@ -16,6 +16,9 @@
   곡은 저장 기능(MusicRepository.save_track_versions)으로 넣고, 모델과 현재 버전의 구간을
   testcase.md의 이름으로 찾을 수 있게 StoredTracks로 돌려준다. 책의 도우미와 어느 쪽을 먼저 불러도,
   둘 다 불러도 된다.
+- add_normal_users(): "정상 상태"의 두 사용자(reader, other)를 실제 데이터베이스의 users에 넣는다.
+  ID는 READER_ID, OTHER_ID이므로 가짜를 쓰는 테스트와 실제 데이터베이스를 쓰는 테스트가 같은 사용자
+  ID를 쓴다.
 - M4, OTHER4, NORMAL_MODELS, READER_ID, OTHER_ID: testcase.md의 모델과 사용자. 책 ID(BOOK_A,
   BOOK_B)와 Spotify 트랙 ID(ID1, ID2)는 tests/support/reading_progress.py와
   tests/support/streaming.py에서 가져온 것이며, 여기에서 가져다 써도 된다.
@@ -699,3 +702,34 @@ def store_normal_tracks(url: str, tracks: Sequence[TrackToStore] | None = None) 
             await engine.dispose()
 
     return asyncio.run(run())
+
+
+# testcase.md의 사용자 이름 → (ID, 이메일, google_sub). google_sub는 서로 다른 아무 값이다.
+_NORMAL_USERS = {
+    "reader": (READER_ID, "reader@example.com", "sub-reader"),
+    "other": (OTHER_ID, "other@example.com", "sub-other"),
+}
+
+
+async def add_normal_users(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, UUID]:
+    """testcase.md의 "정상 상태"의 두 사용자를 users에 SQL로 넣고 커밋한다.
+
+    돌려주는 값은 {"reader": READER_ID, "other": OTHER_ID}다.
+
+    reader는 ID가 READER_ID, 이메일이 reader@example.com이고, other는 ID가 OTHER_ID, 이메일이
+    other@example.com이다. 이미 있는 ID는 넣지 않으므로 두 번 불러도 오류가 없고 같은 값이다. 허용
+    목록(allowed_emails)과 로그인 상태는 넣지 않는다. 경로를 부르는 테스트가 필요할 때 더한다.
+    """
+    async with session_factory() as session:
+        await session.execute(
+            text(
+                "INSERT INTO users (id, email, google_sub) VALUES (:id, :email, :google_sub) "
+                "ON CONFLICT (id) DO NOTHING"
+            ),
+            [
+                {"id": user_id, "email": email, "google_sub": google_sub}
+                for user_id, email, google_sub in _NORMAL_USERS.values()
+            ],
+        )
+        await session.commit()
+    return {name: user_id for name, (user_id, _, _) in _NORMAL_USERS.items()}

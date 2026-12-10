@@ -10,9 +10,10 @@
 상태를 전제로 쓴 케이스가 엉뚱한 값으로 초록이 된다. 그래서 값을 testcase.md의 글자 그대로
 견준다. 데이터베이스와 네트워크 없이 본다.
 
-"정상 상태"의 책과 곡을 데이터베이스에 만드는 도우미(add_embedding_models, save_normal_books,
-store_normal_books, save_normal_tracks, store_normal_tracks)는 실제 데이터베이스로 본다. 이
-테스트들에만 integration 표시가 있다. 저장된 상태는 도우미를 거치지 않고 SQL로 읽는다.
+"정상 상태"의 책과 곡과 사용자를 데이터베이스에 만드는 도우미(add_embedding_models,
+save_normal_books, store_normal_books, save_normal_tracks, store_normal_tracks, add_normal_users)는
+실제 데이터베이스로 본다. 이 테스트들에만 integration 표시가 있다. 저장된 상태는 도우미를 거치지
+않고 SQL로 읽는다.
 """
 
 import ast
@@ -59,6 +60,7 @@ from tests.support.recommendation import (
     StoredBooks,
     StoredTracks,
     add_embedding_models,
+    add_normal_users,
     fake_scene_id,
     fake_segment_id,
     normal_fakes,
@@ -1267,3 +1269,32 @@ def test_store_normal_tracks_stores_the_normal_state_with_its_own_engine(clean_d
     assert dict(stored.segment_ids) == state["current_segments"]
     assert set(stored.segment_ids) == NORMAL_SEGMENT_NAMES
     assert dict(stored.model_ids) == {M4: state["models"][M4], OTHER4: state["models"][OTHER4]}
+
+
+@pytest.mark.integration
+async def test_add_normal_users_adds_reader_and_other_with_fixed_ids(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """reader와 other를 정해 둔 ID와 이메일로 넣고 커밋한다. 두 번 불러도 오류 없이 같은 값이다.
+
+    다른 연결에서 보이면 커밋한 것이다. 허용 목록과 로그인 상태는 넣지 않는다.
+    """
+    first = await add_normal_users(db_session_factory)
+    second = await add_normal_users(db_session_factory)
+
+    async with db_engine.connect() as connection:
+        users = (
+            await connection.execute(text("SELECT id, email, google_sub FROM users ORDER BY email"))
+        ).all()
+        allowed = await connection.scalar(text("SELECT count(*) FROM allowed_emails"))
+        logins = await connection.scalar(text("SELECT count(*) FROM login_sessions"))
+
+    assert first == {"reader": READER_ID, "other": OTHER_ID}
+    assert list(first) == ["reader", "other"]
+    assert second == first
+    assert [(row.id, row.email) for row in users] == [
+        (OTHER_ID, "other@example.com"),
+        (READER_ID, "reader@example.com"),
+    ]
+    assert users[0].google_sub != users[1].google_sub
+    assert (allowed, logins) == (0, 0)
