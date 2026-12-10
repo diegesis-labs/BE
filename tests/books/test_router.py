@@ -291,7 +291,10 @@ def test_only_allowed_people_read_and_user_and_admin_get_the_same_response(
 
 
 def test_responses_carry_null_rather_than_dropping_fields(client: TestClient) -> None:
-    """author가 없는 책은 author가 null이고, last_position은 언제나 null이다. 필드를 빼지 않는다."""
+    """author가 없는 책은 author가 null이고, last_position은 저장한 위치가 없으면 null이다.
+
+    필드를 빼지 않는다.
+    """
     [_, another] = get(client, LIST_PATH).json()["books"]
     book = get(client, BOOK_URL).json()
 
@@ -420,8 +423,7 @@ def test_last_position_is_documented_as_a_position_object_or_null(
 ) -> None:
     """TC-4.3.8. last_position은 chapter_no와 first_sentence_idx(정수)를 가진 객체이거나 null이다.
 
-    값은 언제나 null이지만, 타입을 정해 두어 프론트엔드가 위치 알림 Epic(E6)에서 타입을 다시 만들지
-    않게 한다. null만이거나 아무 값이나 받는 타입이면 실패한다.
+    저장한 위치가 없으면 null이다. null만이거나 아무 값이나 받는 타입이면 실패한다.
     """
     book = ok_schema(document, BOOK_PATH)
 

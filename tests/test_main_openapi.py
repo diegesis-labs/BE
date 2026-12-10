@@ -65,6 +65,12 @@ EXPECTED_ERRORS: dict[tuple[str, str], dict[int, set[str]]] = {
         400: {"VALIDATION_ERROR"},
         404: {"NOT_FOUND"},
     },
+    ("PUT", "/api/books/{book_id}/last-position"): {
+        **USER_GATE_ERRORS,
+        400: {"VALIDATION_ERROR"},
+        403: {"NOT_ALLOWED", "ORIGIN_MISMATCH"},
+        404: {"NOT_FOUND"},
+    },
     # 관리자용 책 조회(API.md 4.11절). 400은 version_no를 받는 두 경로에만 있다(ADR-057).
     ("GET", "/api/admin/books"): ADMIN_GATE_ERRORS,
     ("GET", "/api/admin/books/{book_id}"): {**ADMIN_GATE_ERRORS, 404: {"NOT_FOUND"}},
