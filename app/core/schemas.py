@@ -59,6 +59,8 @@ def _parse_path_int(value: object) -> object:
 # 정수다.
 PathInt = Annotated[int, BeforeValidator(_parse_path_int)]
 
+BodyInt = int
+
 
 class Sentence(BaseModel):
     """챕터 본문의 문장 하나. idx는 책 전체의 문장 인덱스다(docs/API.md 4.6절)."""

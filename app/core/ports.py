@@ -5,8 +5,8 @@
 
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
 로그인 service의 AuthStore, 묶음 적재 service의 BookStore와 MusicStore, 독자용 조회 service의
-BookReader, 관리자용 조회 service의 BookInspector와 TrackInspector)과 그 약속이 주고받는 레코드도
-포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
+BookReader와 ReadingProgressStore, 관리자용 조회 service의 BookInspector와 TrackInspector)과 그
+약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
@@ -582,6 +582,43 @@ class BookReader(Protocol):
 
         그런 책이 없거나 그 책의 최신 버전에 chapter_no의 챕터가 없으면 None이다. 본문은 저장된
         chapters.content의 paragraphs 그대로이며, 문단이나 문장을 다시 나누지 않는다(ADR-012).
+        """
+        ...
+
+
+# --- 읽은 위치 (ADR-070, ADR-072) -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReadingPosition:
+    """사용자가 책 한 권에서 마지막으로 본 페이지의 챕터 번호와 첫 문장 인덱스."""
+
+    chapter_no: int
+    first_sentence_idx: int
+
+
+class ReadingProgressStore(Protocol):
+    """독자용 service(app/books/service.py)가 읽은 위치를 저장하고 읽는 곳(ADR-070, ADR-072).
+
+    app/books/repository.py의 저장소가 BookStore, BookReader, BookInspector와 함께 구조적으로
+    만족한다. 그래서 메서드의 이름은 그 세 포트의 것과 겹치지 않는다.
+
+    - 읽은 위치는 사용자와 책의 쌍마다 하나다. 다른 사용자나 다른 책의 값을 건드리지 않는다.
+    - 검증을 마친 값만 받는다. 책이나 챕터가 있는지, 문장 인덱스가 범위 안인지를 이 포트가 다시
+      확인하지 않는다. 검증은 service의 일이다.
+    - 커밋하지 않는다. 트랜잭션은 요청마다의 데이터베이스 세션이 끝낸다.
+    - 책을 읽는 포트 BookReader와 따로다. BookReader에는 쓰는 기능을 더하지 않는다(ADR-070).
+    """
+
+    async def save_position(self, user_id: UUID, book_id: str, position: ReadingPosition) -> None:
+        """그 사용자와 책의 쌍에 읽은 위치를 저장한다. 값이 없으면 넣고, 있으면 바꾼다."""
+        ...
+
+    async def get_position(self, user_id: UUID, book_id: str) -> ReadingPosition | None:
+        """그 사용자와 책의 쌍에 저장된 읽은 위치. 저장한 적이 없으면 None이다.
+
+        예외를 던지지 않는다. 저장된 값을 그대로 돌려주며, 그 값이 책의 최신 버전의 범위 안인지는
+        가리지 않는다. 가리는 일은 service가 한다.
         """
         ...
 

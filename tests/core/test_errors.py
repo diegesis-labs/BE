@@ -24,8 +24,10 @@ from app.core.errors import (
     AppError,
     DetailItems,
     ErrorKind,
+    FieldProblem,
     document_app_errors,
     raises,
+    range_validation_error,
     register_error_handlers,
     validation_error_openapi_response,
 )
@@ -974,3 +976,77 @@ def test_route_that_cannot_fail_but_documents_its_own_400_keeps_it() -> None:
     assert responses["400"] == validation_error_openapi_response()
     assert "422" not in responses
     assert "ValidationErrorResponse" in document["components"]["schemas"]
+
+
+# --- 범위 위반의 400 (T6.2.3) ------------------------------------------------------------
+
+
+def test_range_validation_error_builds_a_400_validation_error_with_the_problem() -> None:
+    error = range_validation_error(FieldProblem("first_sentence_idx", "이유"))
+
+    assert isinstance(error, AppError)
+    assert error.status_code == 400
+    assert error.code == "VALIDATION_ERROR"
+    assert error.message == "요청 형식이 올바르지 않습니다."
+    assert error.detail == [{"field": "first_sentence_idx", "reason": "이유"}]
+
+
+def test_range_validation_error_keeps_the_problems_in_the_order_given() -> None:
+    error = range_validation_error(
+        FieldProblem("last_sentence_idx", "뒤의 이유"),
+        FieldProblem("first_sentence_idx", "앞의 이유"),
+    )
+
+    assert error.detail == [
+        {"field": "last_sentence_idx", "reason": "뒤의 이유"},
+        {"field": "first_sentence_idx", "reason": "앞의 이유"},
+    ]
+
+
+def test_range_validation_error_without_a_problem_is_refused() -> None:
+    # detail이 빈 검증 오류는 내지 않는다.
+    with pytest.raises(ValueError):
+        range_validation_error()
+
+
+RANGE_ERROR_ROUTE = "/api/_test/range-error"
+FORMAT_ERROR_ROUTE = "/api/_test/format-error"
+
+
+def build_range_app() -> FastAPI:
+    """create_app()에 범위 위반을 던지는 경로와, 정수 쿼리 매개변수를 받는 경로를 붙인다."""
+    app = create_app()
+
+    @app.get(RANGE_ERROR_ROUTE)
+    def raise_range_error() -> None:
+        raise range_validation_error(
+            FieldProblem("first_sentence_idx", "챕터의 범위를 벗어났습니다.")
+        )
+
+    @app.get(FORMAT_ERROR_ROUTE)
+    def take_an_integer(limit: int) -> dict[str, int]:
+        return {"limit": limit}
+
+    return app
+
+
+def test_range_validation_error_answers_like_the_format_check() -> None:
+    with TestClient(build_range_app(), headers=SAME_ORIGIN) as client:
+        range_response = client.get(RANGE_ERROR_ROUTE)
+        format_response = client.get(FORMAT_ERROR_ROUTE, params={"limit": "not-a-number"})
+
+    assert range_response.status_code == format_response.status_code == 400
+    range_body = range_response.json()
+    format_body = format_response.json()
+    for body in (range_body, format_body):
+        assert set(body) == {"code", "message", "detail"}
+        assert isinstance(body["detail"], list) and body["detail"]
+        for item in body["detail"]:
+            assert set(item) == {"field", "reason"}
+            assert isinstance(item["field"], str)
+            assert isinstance(item["reason"], str)
+    assert range_body["code"] == format_body["code"] == "VALIDATION_ERROR"
+    assert range_body["message"] == format_body["message"]
+    assert range_body["detail"] == [
+        {"field": "first_sentence_idx", "reason": "챕터의 범위를 벗어났습니다."}
+    ]

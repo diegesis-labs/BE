@@ -149,6 +149,18 @@ class AppError(Exception):
         self.detail = detail
 
 
+@dataclass(frozen=True)
+class FieldProblem:
+    """범위를 벗어난 요청 필드 하나. 검증 오류의 detail 항목 하나가 된다(API.md 2.3절)."""
+
+    field: str  # 어긋난 요청 필드의 이름. 예: "first_sentence_idx"
+    reason: str  # 사람이 읽는 이유
+
+
+def range_validation_error(*problems: FieldProblem) -> AppError:
+    raise NotImplementedError
+
+
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _handle_app_error)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)

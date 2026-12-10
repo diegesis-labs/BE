@@ -54,6 +54,8 @@ from app.core.ports import (
     MusicStore,
     ObjectStorage,
     ObjectStorageError,
+    ReadingPosition,
+    ReadingProgressStore,
     SavedTrackVersion,
     SegmentToStore,
     SignedUrl,
@@ -66,6 +68,7 @@ from app.core.ports import (
 from app.music.repository import MusicRepository, get_music_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
 from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
+from tests.support.reading_progress import FakeReadingProgressStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -118,6 +121,7 @@ def test_ports_module_declares_store_ports() -> None:
         "MusicStore",
         "ObjectStorage",
         "TrackInspector",
+        "ReadingProgressStore",
     } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
@@ -956,3 +960,49 @@ def test_streaming_records_are_frozen_and_carry_the_declared_fields(
 def test_mentioned_track_without_refs_has_an_empty_tuple() -> None:
     # 쌍을 넘기지 않고 제목과 아티스트만으로 만든 곡은 쌍이 없는 곡이다.
     assert MentionedTrack(title="t", artist=None).refs == ()
+
+
+# --- 읽은 위치 (ADR-070, ADR-072) ---------------------------------------------------------
+
+
+def test_reading_progress_store_has_the_save_and_get_methods() -> None:
+    """읽은 위치의 포트는 저장과 읽기 둘만 가지며, 둘 다 코루틴 함수다(T6.2.2)."""
+    assert public_methods(ReadingProgressStore) == {
+        "save_position": ["self", "user_id", "book_id", "position"],
+        "get_position": ["self", "user_id", "book_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(ReadingProgressStore, name))
+        for name in ("save_position", "get_position")
+    )
+
+
+def test_reading_progress_store_method_names_differ_from_the_other_book_ports() -> None:
+    # 책 저장소 하나가 BookStore, BookReader, BookInspector와 함께 이 포트를 만족하므로 이름이
+    # 겹치면 안 된다.
+    names = set(public_methods(ReadingProgressStore))
+    for other in (BookStore, BookReader, BookInspector):
+        assert names.isdisjoint(public_methods(other)), other.__name__
+
+
+def test_reading_position_is_frozen_and_carries_the_chapter_and_first_sentence() -> None:
+    position = ReadingPosition(chapter_no=1, first_sentence_idx=50)
+
+    assert [field.name for field in dataclasses.fields(position)] == [
+        "chapter_no",
+        "first_sentence_idx",
+    ]
+    assert get_type_hints(ReadingPosition) == {"chapter_no": int, "first_sentence_idx": int}
+    for name in ("chapter_no", "first_sentence_idx"):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(position, name, 2)
+
+
+def test_fake_reading_progress_store_satisfies_reading_progress_store_port() -> None:
+    """FakeReadingProgressStore(tests/support/reading_progress.py)는 포트를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    """
+    store: ReadingProgressStore = FakeReadingProgressStore()
+
+    assert isinstance(store, FakeReadingProgressStore)
