@@ -1,8 +1,11 @@
-"""검증을 마친 곡들을 저장하고, 등록된 임베딩 모델과 적재된 곡을 읽는 repository.
+"""검증을 마친 곡들을 저장하고, 등록된 임베딩 모델과 적재된 곡을 읽고, 장면의 벡터와 가까운 구간을
+찾는 repository.
 
 스키마는 docs/ARCHITECTURE.md 6절의 음악 영역에, 저장의 순서는 docs/API.md 4.9절의 동작 순서(음악
-묶음)에, 관리자용 읽기의 대상과 순서는 docs/API.md 4.12절에 있다. 곡마다 버전으로 쌓는 이유는
-docs/ADR.md의 ADR-060에 있다. 이 모듈이 지키는 것은 다음과 같다.
+묶음)에, 관리자용 읽기의 대상과 순서는 docs/API.md 4.12절에, 위치 알림용 검색의 약속은
+app/core/ports.py의 VectorSearch와 docs/ARCHITECTURE.md 4절에 있다. 곡마다 버전으로 쌓는 이유는
+docs/ADR.md의 ADR-060에, 벡터 검색을 이 저장소가 맡는 이유는 ADR-070에 있다. 이 모듈이 지키는 것은
+다음과 같다.
 
 - 커밋하지 않는다. 트랜잭션의 경계는 get_db_session(app/core/database.py)이 정한다. 묶음에 든 모든
   곡의 정보, 새 버전, 구간, 벡터가 한 트랜잭션이어야 저장 중에 문제가 생겼을 때 전부 되돌려진다
@@ -22,14 +25,20 @@ docs/ADR.md의 ADR-060에 있다. 이 모듈이 지키는 것은 다음과 같�
   마지막 방어선이다. 그 제약의 위반은 삼키지 않고 그대로 올린다.
 - 관리자용 읽기는 SELECT만 보내고 행을 잠그지 않으며, 옛 버전까지 읽는다(ADR-063). 한 기능이 보내는
   문장의 수는 곡과 구간의 수와 상관없이 같다. 읽은 결과를 담아 두지 않는다.
-- 벡터의 값(segment_embeddings.embedding)은 읽지 않는다. 벡터에 관해 읽는 것은 어느 구간에 어느
-  모델의 행이 있는지뿐이다. 그래서 ORM 객체를 통째로 읽지 않고 필요한 컬럼만 고른다(ADR-063).
+- 위치 알림용 검색(search_segments)은 SELECT 한 문장만 보내고 행을 잠그지 않으며, 곡마다 현재
+  버전의 구간만 읽고 is_excluded인 곡을 뺀다(ADR-060, D-62). k와 구간의 수와 상관없이 한 문장이고,
+  곡의 정보를 같은 문장으로 읽는다. 거리가 같은 구간의 순서는 묶음의 구간 ID가 아니라 데이터베이스의
+  구간 ID(track_segments.id)의 순서다. 읽은 결과를 담아 두지 않는다.
+- 벡터의 값(segment_embeddings.embedding)은 파이썬으로 읽지 않는다. 관리자용 읽기가 벡터에 관해
+  읽는 것은 어느 구간에 어느 모델의 행이 있는지뿐이고(ADR-063), 검색은 거리의 계산, 정렬, 자르기를
+  데이터베이스 안에서 하고 거리만 읽는다(ADR-002, ADR-019). 그래서 ORM 객체를 통째로 읽지 않고
+  필요한 컬럼만 고른다.
 - 곡 ID, 구간 ID, 모델 이름의 순서는 코드 포인트 순서(COLLATE "C")다. 데이터베이스의 로캘이 문장
   부호를 건너뛰고 비교하면 운영과 테스트의 순서가 달라지기 때문이다. 책 조회와 같다.
 - 데이터베이스가 담을 수 없는 값(U+0000이나 짝이 없는 서로게이트가 든 문자열, 32비트를 넘는 버전
-  번호, 64비트를 넘는 건너뛸 수)은 문장을 보내기 전에 가려 "없음"이나 빈 쪽으로 다룬다. 질의의
-  예외를 잡아 바꾸지 않는다. 실패한 문장은 그 트랜잭션의 뒤 문장을 모두 실패시키기 때문이다
-  (ADR-054).
+  번호와 모델 ID, 64비트를 넘는 건너뛸 수)은 문장을 보내기 전에 가려 "없음"이나 빈 쪽으로 다룬다.
+  검색의 k는 32비트의 상한으로 좁혀 보낸다. 질의의 예외를 잡아 바꾸지 않는다. 실패한 문장은 그
+  트랜잭션의 뒤 문장을 모두 실패시키기 때문이다(ADR-054).
 
 ORM 객체가 아니라 문장을 실행하고, 포트의 레코드(app/core/ports.py)를 받고 돌려준다(ADR-029).
 """
@@ -78,6 +87,7 @@ from app.core.ports import (
     InspectedTrackVersionEntry,
     LoadedTrack,
     SavedTrackVersion,
+    SegmentMatch,
     SegmentToStore,
     TrackSort,
     TrackToStore,
@@ -131,11 +141,12 @@ _CURRENT_VERSION_OF_TRACK = and_(
 
 
 class MusicRepository:
-    """MusicStore와 TrackInspector(app/core/ports.py)를 구조적으로 만족한다.
+    """MusicStore, TrackInspector, VectorSearch(app/core/ports.py)를 구조적으로 만족한다.
 
     곡이나 버전을 지우고 is_excluded를 바꾸고 임베딩 모델을 넣고 빼는 메서드는 두지 않는다. 그 일은
-    SQL로만 한다(ADR-043, D-62). 검색의 후보처럼 is_excluded인 곡을 빼고 읽는 독자용 읽기는 두지
-    않는다. 관리자용 읽기는 is_excluded인 곡도 읽는다.
+    SQL로만 한다(ADR-043, D-62). is_excluded인 곡을 빼고 읽는 것은 위치 알림용 검색
+    (search_segments) 하나다. 관리자용 읽기는 is_excluded인 곡도 읽는다. 벡터 검색의 어댑터를 따로
+    두지 않고 이 저장소가 구현한다(ADR-070).
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -480,6 +491,77 @@ class MusicRepository:
             ),
             segments=segments,
         )
+
+    async def search_segments(
+        self, vector: Sequence[float], embedding_model_id: int, k: int
+    ) -> list[SegmentMatch]:
+        """vector와 코사인 거리가 가까운 순서로, 그 모델의 벡터가 있는 구간을 k개까지 돌려준다.
+
+        포트의 약속은 app/core/ports.py의 VectorSearch에 있다. SELECT 한 문장으로 끝난다.
+
+        - 대상은 곡마다 현재 버전(is_current)의 구간 가운데 그 모델의 벡터가 있는 것이다.
+          is_excluded인 곡의 구간은 나오지 않는다(ADR-060, D-62).
+        - 코사인 거리(pgvector의 <=>)의 계산, 정렬, 자르기는 데이터베이스가 한다. 벡터 인덱스 없이
+          모든 구간과 정확하게 비교한다(ADR-002, ADR-019). 거리가 같으면 구간 ID
+          (track_segments.id)의 순서다.
+        - 모델의 조건은 WHERE에 두고 거리의 식은 SELECT와 ORDER BY에만 쓴다. 벡터의 열은 차원을
+          고정하지 않아 차원이 다른 모델의 벡터가 섞여 있으므로, 모델로 거른 행에만 거리를 계산해야
+          차원이 다르다는 오류가 나지 않는다.
+        - 곡의 정보는 검색과 같은 문장으로 읽는다. 한 곡의 여러 구간을 걸러 내지 않는다.
+        - similarity는 1 − 코사인 거리이며 파이썬에서 계산한다(ADR-071).
+        - 32비트를 벗어나는 모델 ID나 0 이하의 k를 받으면 문장을 보내지 않고 빈 목록이다. 32비트의
+          상한을 넘는 k는 그 상한으로 좁혀 보낸다. 설정 RECOMMENDATION_TOP_K에 상한이 없기 때문이다
+          (ADR-054).
+
+        행을 잠그거나 커밋하지 않고, 읽은 결과를 담아 두지 않는다. 사용자를 받지 않으므로 싫어요한
+        구간을 빼는 조건은 없다.
+        """
+        if not _storable_integer(embedding_model_id) or k <= 0:
+            return []
+        # VECTOR는 list와 numpy 배열만 묶으므로, 포트가 받은 Sequence를 list로 바꾼다.
+        distance = SegmentEmbeddingModel.embedding.cosine_distance(list(vector))
+        rows = await self._session.execute(
+            select(
+                TrackModel.id,
+                TrackModel.title,
+                TrackModel.artist,
+                TrackModel.duration_ms,
+                TrackModel.license,
+                TrackModel.attribution,
+                TrackModel.storage_key,
+                TrackSegmentModel.id.label("segment_id"),
+                TrackSegmentModel.start_ms,
+                TrackSegmentModel.end_ms,
+                distance.label("distance"),
+            )
+            .select_from(SegmentEmbeddingModel)
+            .join(TrackSegmentModel, TrackSegmentModel.id == SegmentEmbeddingModel.segment_id)
+            .join(TrackVersionModel, TrackVersionModel.id == TrackSegmentModel.track_version_id)
+            .join(TrackModel, TrackModel.id == TrackVersionModel.track_id)
+            .where(
+                SegmentEmbeddingModel.embedding_model_id == embedding_model_id,
+                TrackVersionModel.is_current.is_(True),
+                TrackModel.is_excluded.is_(False),
+            )
+            .order_by(distance, TrackSegmentModel.id)
+            .limit(min(k, _INTEGER_MAX))
+        )
+        return [
+            SegmentMatch(
+                track_id=row.id,
+                title=row.title,
+                artist=row.artist,
+                duration_ms=row.duration_ms,
+                license=row.license,
+                attribution=row.attribution,
+                audio_key=row.storage_key,
+                segment_id=row.segment_id,
+                start_ms=row.start_ms,
+                end_ms=row.end_ms,
+                similarity=1.0 - float(row.distance),
+            )
+            for row in rows
+        ]
 
     async def _upsert_and_lock_tracks(self, ordered: Sequence[TrackToStore]) -> None:
         """tracks에 행을 넣거나, 이미 있으면 곡 정보와 updated_at을 새 값으로 덮어쓴다.
