@@ -2,10 +2,10 @@
 
 - 필드의 이름과 타입은 계약의 예시 그대로이며, 계약에 없는 필드를 두지 않는다. 벡터의 값은 담지
   않는다. 장면의 embedding_models는 모델 이름의 목록이다(ADR-053).
-- author, 평가 라벨 네 필드(valence, arousal, tags, gems), 언급된 곡의 artist는 값이 없으면 필드를
-  빼지 않고 null로 담는다. 그래서 어느 필드에도 기본값을 두지 않는다. 기본값이 있으면 OpenAPI
-  문서에서 없어도 되는 필드가 되어, 프론트엔드가 문서로 만든 타입에서 undefined가 될 수 있기
-  때문이다. mentioned_tracks, scenes, embedding_models는 없으면 빈 목록이다.
+- author, 평가 라벨 네 필드(valence, arousal, tags, gems), 언급된 곡의 artist와 spotify_track_id는
+  값이 없으면 필드를 빼지 않고 null로 담는다. 그래서 어느 필드에도 기본값을 두지 않는다. 기본값이
+  있으면 OpenAPI 문서에서 없어도 되는 필드가 되어, 프론트엔드가 문서로 만든 타입에서 undefined가 될
+  수 있기 때문이다. mentioned_tracks, scenes, embedding_models는 없으면 빈 목록이다.
 - 시각은 app/core/schemas.py의 UtcDateTime으로 담는다. UTC의 초 단위이며 Z로 끝난다(ADR-055).
 - 챕터 본문의 문단과 문장은 app/core/schemas.py의 Paragraph를 쓰고, 여기에 다시 선언하지 않는다.
   독자용 챕터 본문과 같은 타입이다(ADR-059). app/books/schemas.py에서 가져오지 않는다(ADR-056).
@@ -101,10 +101,15 @@ class AdminVersionResponse(BaseModel):
 
 
 class AdminMentionedTrack(BaseModel):
-    """장면의 본문에 언급된 곡 하나. 아티스트가 없으면 artist는 null이다."""
+    """장면의 본문에 언급된 곡 하나. 아티스트가 없으면 artist는 null이다.
+
+    spotify_track_id는 그 곡의 Spotify 트랙 ID이며, 없으면 null이다. 필드의 이름은 여기에 적어
+    선언하고, 값은 등록표(app/core/streaming.py)로 쌍에서 꺼낸다(ADR-068, ADR-075).
+    """
 
     title: str
     artist: str | None
+    spotify_track_id: str | None
 
 
 class AdminScene(BaseModel):

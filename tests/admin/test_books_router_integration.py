@@ -41,6 +41,7 @@ from tests.support.books import (
 )
 from tests.support.bundles import normal_bundle, to_zip_bytes
 from tests.support.openapi import mismatches, operation, response_schema
+from tests.support.streaming import ID1
 
 pytestmark = pytest.mark.integration
 
@@ -185,7 +186,8 @@ def scene_body(scene: SceneToStore) -> dict[str, Any]:
         "tags": None if scene.tags is None else list(scene.tags),
         "gems": None if scene.gems is None else list(scene.gems),
         "mentioned_tracks": [
-            {"title": track.title, "artist": track.artist} for track in scene.mentioned_tracks
+            {"title": track.title, "artist": track.artist, "spotify_track_id": None}
+            for track in scene.mentioned_tracks
         ],
         "embedding_models": sorted(scene.embeddings),
     }
@@ -532,8 +534,12 @@ def test_scene_labels_tracks_and_models_are_stored_values_with_nulls_and_no_vect
     for label in ("valence", "arousal", "tags", "gems"):
         assert label in s2 and s2[label] is None, label
     assert s2["mentioned_tracks"] == [
-        {"title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles"},
-        {"title": "Michelle", "artist": None},
+        {
+            "title": "Norwegian Wood (This Bird Has Flown)",
+            "artist": "The Beatles",
+            "spotify_track_id": None,
+        },
+        {"title": "Michelle", "artist": None, "spotify_track_id": None},
     ]
     assert number_lists_of_length(body, VECTOR_DIM) == []
     assert "embedding" not in keys_of(body)
@@ -736,3 +742,42 @@ def test_actual_responses_match_the_documented_schemas(clean_db: str, client: Te
         (VERSION_PATH, 400),
         (CHAPTER_PATH, 400),
     }
+
+
+# --- TC-6.1.9 (적재에서 조회까지) ---------------------------------------------------------
+
+
+def test_uploaded_track_ids_come_back_in_the_admin_chapter_with_nulls(
+    clean_db: str, client: TestClient
+) -> None:
+    """TC-6.1.9. 적재 경로로 올린 곡 ID가 저장소를 거쳐 관리자용 챕터 조회에 그대로 나온다.
+
+    가짜 저장소를 끼운 단위 테스트(tests/admin/test_books_router.py)는 저장소가 쌍을 돌려주지 않아도
+    초록이다. 여기서는 적재, 저장, 읽기, 응답을 한 번에 지난다. 적지 않은 artist와 곡 ID는 빼지 않고
+    null이며, 응답은 문서의 스키마와 맞는다.
+    """
+    document = client.get(OPENAPI_PATH).json()
+    token = add_admin_login(clean_db)
+    draft = normal_bundle()
+    # 1챕터에 걸치는 장면 s2다.
+    assert draft.scenes[1]["id"] == "s2"
+    draft.scenes[1]["mentioned_tracks"] = [
+        {"title": "Song A", "artist": "Artist A", "spotify_track_id": ID1},
+        {"title": "Song B"},
+    ]
+
+    loaded = upload(client, token, to_zip_bytes(draft))
+
+    assert loaded.status_code == 200, loaded.text
+    book_id = loaded.json()["book"]["id"]
+    version_no = loaded.json()["book"]["version_no"]
+    response = get(client, token, f"/api/admin/books/{book_id}/versions/{version_no}/chapters/1")
+
+    assert response.status_code == 200, response.text
+    scenes = {scene["id"]: scene for scene in response.json()["scenes"]}
+    assert scenes["s2"]["mentioned_tracks"] == [
+        {"title": "Song A", "artist": "Artist A", "spotify_track_id": ID1},
+        {"title": "Song B", "artist": None, "spotify_track_id": None},
+    ]
+    assert scenes["s1"]["mentioned_tracks"] == []
+    assert documented_mismatches(document, CHAPTER_PATH, response) == []

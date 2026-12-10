@@ -19,6 +19,7 @@
   없다고 알리지 않으므로 적지 않는다.
 - 응답의 어디에도 벡터의 값을 담지 않는다. 장면의 embedding_models는 모델 이름의 목록이다
   (ADR-053). 장면의 id는 묶음의 장면 ID(InspectedScene.external_id)다.
+- 언급된 곡의 스트리밍 서비스 필드의 값은 등록표(app/core/streaming.py)로 쌍에서 꺼낸다(ADR-075).
 - 저장소는 app/books/의 의존성 함수 get_books_repository로 받는다(ADR-033, ADR-056). app/admin/에서
   app/books/를 가져오는 것은 이 파일과 묶음 적재의 router.py가 가져오는 그 의존성뿐이다. 테스트는
   app.dependency_overrides[get_books_repository]로 가짜를 끼운다. 어댑터를 import하지 않는다.
@@ -52,6 +53,7 @@ from app.core.errors import NOT_FOUND, raises
 from app.core.gate import require_admin
 from app.core.ports import InspectedScene
 from app.core.schemas import Paragraph, PathInt
+from app.core.streaming import fields_from_refs
 
 router = APIRouter(prefix="/api/admin/books", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -172,7 +174,11 @@ async def get_chapter(
 
 
 def _scene(scene: InspectedScene) -> AdminScene:
-    """저장소가 읽은 장면을 응답의 장면으로 담는다. id는 묶음의 장면 ID이고, None은 null로 둔다."""
+    """저장소가 읽은 장면을 응답의 장면으로 담는다. id는 묶음의 장면 ID이고, None은 null로 둔다.
+
+    언급된 곡은 저장소가 준 순서와 수 그대로 담는다. 곡의 쌍은 등록표의 기능으로 필드와 값으로
+    바꾸며, 쌍이 없는 서비스의 필드는 None, 곧 null이다.
+    """
     return AdminScene(
         id=scene.external_id,
         start_sentence_idx=scene.start_sentence_idx,
@@ -183,7 +189,9 @@ def _scene(scene: InspectedScene) -> AdminScene:
         tags=None if scene.tags is None else list(scene.tags),
         gems=None if scene.gems is None else list(scene.gems),
         mentioned_tracks=[
-            AdminMentionedTrack(title=track.title, artist=track.artist)
+            AdminMentionedTrack(
+                title=track.title, artist=track.artist, **fields_from_refs(track.refs)
+            )
             for track in scene.mentioned_tracks
         ],
         embedding_models=list(scene.embedding_models),
