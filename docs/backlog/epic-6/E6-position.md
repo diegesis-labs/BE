@@ -365,8 +365,8 @@ Story의 순서가 실행하는 순서입니다. 일정이 밀려 줄일 때에�
 | Task   | 내용                                                                              | 산출물                                                                                                                         |
 | ------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | T6.8.1 | Google 로그인의 쿠키 헤더를 만드는 함수를 공통 층으로 옮기고, Google 로그인이 그것을 쓰게 합니다. 오류 코드 `BAD_GATEWAY`를 공통 층에 둡니다. | `app/core/cookies.py`, `app/core/errors.py`, `app/auth/router.py` |
-| T6.8.2 | Spotify 연결의 `service`를 만듭니다. 연결을 시작하고, 콜백의 결과를 판단해 연결을 저장하고, 토큰을 내주고, 연결을 끊습니다. 오류 코드 `SPOTIFY_NOT_CONNECTED`를 여기에 둡니다. | `app/spotify/service.py`                                                                                                    |
-| T6.8.3 | 네 경로와 응답 형식을 만들어 앱에 등록합니다.        | `app/spotify/router.py`, `app/spotify/schemas.py`, `app/main.py`, `tests/test_main_routes.py`, `tests/test_main_openapi.py` |
+| T6.8.2 | Spotify 연결의 `service`를 만듭니다. 연결을 시작하고, 콜백의 결과를 판단해 연결을 저장하고, 토큰을 내주고, 연결을 끊습니다. | `app/spotify/service.py`                                                                                                    |
+| T6.8.3 | 네 경로와 응답 형식을 만들어 앱에 등록합니다. 오류 코드 `SPOTIFY_NOT_CONNECTED`와 `diegesis_spotify_state` 쿠키의 이름, 경로, 수명을 경로 파일에 둡니다. | `app/spotify/router.py`, `app/spotify/schemas.py`, `app/main.py`, `tests/test_main_routes.py`, `tests/test_main_openapi.py` |
 
 
 **대응**: API.md 2.2절, 2.3절, 2.4절, 4.13절, ARCHITECTURE.md 6절과 8절, CONFIGURATION.md 3.7절, ADR-027, ADR-030, ADR-052, ADR-055, ADR-057, ADR-073, ADR-074, ADR-075, D-67, D-69
