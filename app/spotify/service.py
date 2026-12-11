@@ -41,7 +41,7 @@ from typing import Literal
 from uuid import UUID
 
 from app.core import security
-from app.core.errors import BAD_GATEWAY, ErrorKind
+from app.core.errors import BAD_GATEWAY
 from app.core.ports import (
     SpotifyAccessToken,
     SpotifyConnectionStore,
@@ -53,21 +53,6 @@ from app.core.ports import (
 )
 
 logger = logging.getLogger(__name__)
-
-# 연결을 시작한 브라우저와 사용자를 콜백에서 확인하는 쿠키(docs/API.md 4.13절). 경로가 심고 지울 때
-# 이 세 값을 쓴다. 지우는 헤더의 Path는 심을 때와 같아야 한다.
-SPOTIFY_STATE_COOKIE = "diegesis_spotify_state"
-SPOTIFY_STATE_COOKIE_PATH = "/api/spotify"
-SPOTIFY_STATE_MAX_AGE_SECONDS = 600
-
-# 토큰을 요청한 사용자에게 연결이 없을 때 경로가 응답하는 404(docs/API.md 2.3절). 이 오류를 내는
-# 경로가 raises로 적는다. service는 이 오류를 던지지 않는다(모듈 독스트링의 "토큰 발급").
-SPOTIFY_NOT_CONNECTED = ErrorKind(
-    404,
-    "SPOTIFY_NOT_CONNECTED",
-    "Spotify가 연결되어 있지 않습니다.",
-    when="Spotify를 연결하지 않은 사용자가 Spotify의 토큰을 요청했을 때",
-)
 
 # diegesis_spotify_state 쿠키는 "{state}.{user_id}"다. state는 base64url 문자만 쓰고 UUID의 표준
 # 표기에는 `.`이 없으므로 `.`으로 나눌 수 있다(docs/API.md 4.13절).

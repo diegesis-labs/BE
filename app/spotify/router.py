@@ -44,18 +44,27 @@ from fastapi.responses import RedirectResponse, Response
 
 from app.core.config import get_settings
 from app.core.cookies import set_cookie_header
-from app.core.errors import BAD_GATEWAY, INTERNAL_ERROR, raises
+from app.core.errors import BAD_GATEWAY, INTERNAL_ERROR, ErrorKind, raises
 from app.core.gate import CurrentUser, require_user
 from app.core.ports import SpotifyNotConfiguredError, SpotifyProvider, TokenCipher
 from app.core.spotify import get_spotify_provider, get_token_cipher
 from app.spotify.repository import SpotifyRepository, get_spotify_repository
 from app.spotify.schemas import SpotifyConnectResponse, SpotifyTokenResponse
-from app.spotify.service import (
-    SPOTIFY_NOT_CONNECTED,
-    SPOTIFY_STATE_COOKIE,
-    SPOTIFY_STATE_COOKIE_PATH,
-    SPOTIFY_STATE_MAX_AGE_SECONDS,
-    SpotifyService,
+from app.spotify.service import SpotifyService
+
+# 연결을 시작한 브라우저와 사용자를 콜백에서 확인하는 쿠키(docs/API.md 4.13절). 심고 지울 때 이 세
+# 값을 쓴다. 지우는 헤더의 Path는 심을 때와 같아야 한다. 쿠키의 값은 service가 만든다.
+SPOTIFY_STATE_COOKIE = "diegesis_spotify_state"
+SPOTIFY_STATE_COOKIE_PATH = "/api/spotify"
+SPOTIFY_STATE_MAX_AGE_SECONDS = 600
+
+# 토큰을 요청한 사용자에게 연결이 없을 때 응답하는 404(docs/API.md 2.3절). 이 오류를 내는 곳은 토큰
+# 경로이며, service는 연결이 없음을 None으로 알리고 이 오류를 던지지 않는다(모듈의 설명).
+SPOTIFY_NOT_CONNECTED = ErrorKind(
+    404,
+    "SPOTIFY_NOT_CONNECTED",
+    "Spotify가 연결되어 있지 않습니다.",
+    when="Spotify를 연결하지 않은 사용자가 Spotify의 토큰을 요청했을 때",
 )
 
 

@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.default_embedding_model import check_default_embedding_model
 from app.core.frontend_url import check_frontend_url, uses_https
 
 
@@ -89,12 +90,9 @@ class Settings(BaseSettings):
     def check_default_embedding_model(cls, value: str) -> str:
         """DEFAULT_EMBEDDING_MODEL이 빈 값이거나 공백만 있는 값이면 거부한다.
 
-        길이만 보면 공백만 있는 값을 받으므로 공백을 걷어 낸 뒤에 본다. 받은 값은 고치지 않고
-        그대로 돌려준다.
+        판정은 app/core/default_embedding_model.py가 한다.
         """
-        if not value.strip():
-            raise ValueError("DEFAULT_EMBEDDING_MODEL은 비어 있거나 공백만 있으면 안 된다")
-        return value
+        return check_default_embedding_model(value)
 
     @property
     def cookie_secure(self) -> bool:
