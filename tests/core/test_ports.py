@@ -12,10 +12,12 @@
 import ast
 import dataclasses
 import inspect
+import itertools
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast, get_args, get_origin, get_type_hints
+from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,8 +33,12 @@ from app.core.ports import (
     BookReader,
     BookStore,
     BundleReader,
+    CandidateToStore,
     ChapterBody,
     ChapterOutline,
+    ChapterScenes,
+    DesignatedCandidate,
+    EmbeddingCandidate,
     InspectedBook,
     InspectedBookEntry,
     InspectedChapter,
@@ -54,16 +60,51 @@ from app.core.ports import (
     MusicStore,
     ObjectStorage,
     ObjectStorageError,
+    ReadingPosition,
+    ReadingProgressStore,
+    RecommendationStore,
     SavedTrackVersion,
+    SceneReader,
+    SceneSpan,
+    SegmentMatch,
     SegmentToStore,
     SignedUrl,
+    SpotifyAccessToken,
+    SpotifyConnection,
+    SpotifyConnectionStore,
+    SpotifyError,
+    SpotifyGrantRevokedError,
+    SpotifyNotConfiguredError,
+    SpotifyProvider,
+    SpotifyTokens,
+    StreamingService,
+    StreamingTrackRef,
+    TokenCipher,
+    TokenDecryptError,
     TrackInspector,
     TrackSort,
     TrackToStore,
+    VectorSearch,
 )
 from app.music.repository import MusicRepository, get_music_repository
+from app.recommendation.repository import (
+    RecommendationRepository,
+    get_recommendation_repository,
+)
+from app.spotify.repository import SpotifyRepository, get_spotify_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
 from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
+from tests.support.reading_progress import FakeReadingProgressStore
+from tests.support.recommendation import (
+    FakeRecommendationStore,
+    FakeSceneReader,
+    FakeVectorSearch,
+)
+from tests.support.spotify import (
+    FakeSpotifyConnectionStore,
+    FakeSpotifyProvider,
+    FakeTokenCipher,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = REPO_ROOT / "app"
@@ -116,6 +157,13 @@ def test_ports_module_declares_store_ports() -> None:
         "MusicStore",
         "ObjectStorage",
         "TrackInspector",
+        "ReadingProgressStore",
+        "SceneReader",
+        "VectorSearch",
+        "RecommendationStore",
+        "SpotifyProvider",
+        "TokenCipher",
+        "SpotifyConnectionStore",
     } <= set(protocol_classes(PORTS_PATH.read_text(encoding="utf-8")))
 
 
@@ -911,4 +959,741 @@ def test_fake_track_inspector_satisfies_track_inspector_port() -> None:
     assert all(
         inspect.iscoroutinefunction(getattr(FakeTrackInspector, name))
         for name in public_methods(TrackInspector)
+    )
+
+
+# --- 스트리밍 서비스 (ADR-075) ------------------------------------------------------------
+
+
+def test_streaming_service_takes_only_spotify() -> None:
+    # 이번에 붙이는 서비스는 Spotify 하나다. 쓰이지 않는 서비스의 이름을 미리 더하지 않는다.
+    assert get_origin(StreamingService) is Literal
+    assert get_args(StreamingService) == ("spotify",)
+
+
+# 서비스와 곡 ID의 쌍, 그리고 쌍의 목록을 담는 언급된 곡. 필드의 이름과 순서, 타입을 통째로 견준다.
+# refs는 등록표의 순서이며 바꿀 수 없는 튜플이다.
+_STREAMING_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        StreamingTrackRef(service="spotify", track_id="t"),
+        {"service": StreamingService, "track_id": str},
+    ),
+    (
+        MentionedTrack(title="t", artist=None),
+        {"title": str, "artist": str | None, "refs": tuple[StreamingTrackRef, ...]},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _STREAMING_RECORDS,
+    ids=[type(record).__name__ for record, _ in _STREAMING_RECORDS],
+)
+def test_streaming_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(record, next(iter(field_types)), "changed")
+
+
+def test_mentioned_track_without_refs_has_an_empty_tuple() -> None:
+    # 쌍을 넘기지 않고 제목과 아티스트만으로 만든 곡은 쌍이 없는 곡이다.
+    assert MentionedTrack(title="t", artist=None).refs == ()
+
+
+# --- 읽은 위치 (ADR-070, ADR-072) ---------------------------------------------------------
+
+
+def test_reading_progress_store_has_the_save_and_get_methods() -> None:
+    """읽은 위치의 포트는 저장과 읽기 둘만 가지며, 둘 다 코루틴 함수다(T6.2.2)."""
+    assert public_methods(ReadingProgressStore) == {
+        "save_position": ["self", "user_id", "book_id", "position"],
+        "get_position": ["self", "user_id", "book_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(ReadingProgressStore, name))
+        for name in ("save_position", "get_position")
+    )
+
+
+def test_reading_progress_store_method_names_differ_from_the_other_book_ports() -> None:
+    # 책 저장소 하나가 BookStore, BookReader, BookInspector와 함께 이 포트를 만족하므로 이름이
+    # 겹치면 안 된다.
+    names = set(public_methods(ReadingProgressStore))
+    for other in (BookStore, BookReader, BookInspector):
+        assert names.isdisjoint(public_methods(other)), other.__name__
+
+
+def test_reading_position_is_frozen_and_carries_the_chapter_and_first_sentence() -> None:
+    position = ReadingPosition(chapter_no=1, first_sentence_idx=50)
+
+    assert [field.name for field in dataclasses.fields(position)] == [
+        "chapter_no",
+        "first_sentence_idx",
+    ]
+    assert get_type_hints(ReadingPosition) == {"chapter_no": int, "first_sentence_idx": int}
+    for name in ("chapter_no", "first_sentence_idx"):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(position, name, 2)
+
+
+def test_fake_reading_progress_store_satisfies_reading_progress_store_port() -> None:
+    """FakeReadingProgressStore(tests/support/reading_progress.py)는 포트를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    """
+    store: ReadingProgressStore = FakeReadingProgressStore()
+
+    assert isinstance(store, FakeReadingProgressStore)
+
+
+def test_books_repository_satisfies_reading_progress_store_port() -> None:
+    """BooksRepository는 독자용 service의 ReadingProgressStore를 만족하고, 의존성 함수가 만든다.
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 두 메서드가 코루틴 함수인지 본다. 같은 repository가 BookReader도 만족한다.
+    """
+    session = cast(AsyncSession, object())
+    repository = BooksRepository(session)
+    store: ReadingProgressStore = repository
+    reader: BookReader = repository
+    from_dependency: ReadingProgressStore = get_books_repository(session)
+
+    assert store is reader
+    assert isinstance(from_dependency, BooksRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(BooksRepository, name))
+        for name in public_methods(ReadingProgressStore)
+    )
+
+
+# --- 위치 알림 (ADR-070, ADR-071, ADR-072, ADR-075) ---------------------------------------
+
+
+def test_scene_reader_has_the_scene_and_vector_methods() -> None:
+    """장면을 읽는 포트는 겹치는 장면과 장면의 벡터 둘을 가지며, 둘 다 코루틴 함수다(T6.3.2)."""
+    assert public_methods(SceneReader) == {
+        "find_scenes": [
+            "self",
+            "book_id",
+            "chapter_no",
+            "first_sentence_idx",
+            "last_sentence_idx",
+        ],
+        "get_scene_vector": ["self", "scene_id", "embedding_model_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(SceneReader, name))
+        for name in public_methods(SceneReader)
+    )
+
+
+def test_vector_search_has_only_the_search_method() -> None:
+    """벡터 검색의 포트는 검색 하나만 가지며 코루틴 함수다(T6.3.3)."""
+    assert public_methods(VectorSearch) == {
+        "search_segments": ["self", "vector", "embedding_model_id", "k"],
+    }
+    assert inspect.iscoroutinefunction(VectorSearch.search_segments)
+
+
+def test_recommendation_store_has_the_three_record_methods() -> None:
+    """선곡 기록의 포트는 모델 찾기, 후보들의 저장, 기록의 장면 찾기 셋을 가진다(T6.4.2).
+
+    셋 다 코루틴 함수다. 저장은 사용자, 장면, 모델, 후보를 이름으로만 받는다. 같은 타입(UUID)인
+    사용자와 장면을 자리로 받으면 뒤바꿔 넘겨도 타입 검사가 잡지 못한다.
+    """
+    assert public_methods(RecommendationStore) == {
+        "find_embedding_model_id": ["self", "name"],
+        "save_candidates": ["self", "user_id", "scene_id", "embedding_model_id", "candidates"],
+        "find_scene_id": ["self", "recommendation_id", "user_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(RecommendationStore, name))
+        for name in public_methods(RecommendationStore)
+    )
+    save_parameters = inspect.signature(RecommendationStore.save_candidates).parameters
+    assert all(
+        save_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("user_id", "scene_id", "embedding_model_id", "candidates")
+    )
+
+
+def test_position_port_methods_take_and_return_the_declared_types() -> None:
+    # 인자와 반환의 타입을 통째로 견준다. 없는 대상은 예외가 아니라 None으로 알리고(ADR-054,
+    # ADR-072), 저장은 선곡 ID를 받은 후보의 순서대로 돌려준다(ADR-071).
+    assert get_type_hints(SceneReader.find_scenes) == {
+        "book_id": str,
+        "chapter_no": int,
+        "first_sentence_idx": int,
+        "last_sentence_idx": int,
+        "return": ChapterScenes | None,
+    }
+    assert get_type_hints(SceneReader.get_scene_vector) == {
+        "scene_id": UUID,
+        "embedding_model_id": int,
+        "return": Sequence[float] | None,
+    }
+    assert get_type_hints(VectorSearch.search_segments) == {
+        "vector": Sequence[float],
+        "embedding_model_id": int,
+        "k": int,
+        "return": list[SegmentMatch],
+    }
+    assert get_type_hints(RecommendationStore.find_embedding_model_id) == {
+        "name": str,
+        "return": int | None,
+    }
+    assert get_type_hints(RecommendationStore.save_candidates) == {
+        "user_id": UUID,
+        "scene_id": UUID,
+        "embedding_model_id": int,
+        "candidates": Sequence[CandidateToStore],
+        "return": list[UUID],
+    }
+    assert get_type_hints(RecommendationStore.find_scene_id) == {
+        "recommendation_id": UUID,
+        "user_id": UUID,
+        "return": UUID | None,
+    }
+
+
+def test_vector_search_and_scene_reader_take_no_user_and_there_is_no_pgvector_adapter() -> None:
+    """TC-6.3.14: 벡터 검색은 음악 저장소가 구현하고, 장면과 구간의 포트는 사용자를 받지 않는다.
+
+    싫어요한 구간을 빼는 조건은 반응 기록 Epic이 포트를 고치며 넣는다. 벡터 검색의 어댑터를
+    app/adapters/에 따로 두지 않는다(ADR-070).
+    """
+    for port in (VectorSearch, SceneReader):
+        for name, parameters in public_methods(port).items():
+            assert not [p for p in parameters if "user" in p], f"{port.__name__}.{name}"
+
+    adapters = APP_DIR / "adapters"
+    assert adapters.is_dir()  # 전제: 아래 검사가 없는 폴더를 보고 초록이 되지 않는다.
+    assert not (adapters / "pgvector.py").exists()
+    assert [p.name for p in adapters.rglob("*.py") if "pgvector" in p.name.lower()] == []
+
+
+def test_candidate_to_store_is_either_a_designated_or_an_embedding_candidate() -> None:
+    # 저장할 후보는 지정 곡과 임베딩의 두 갈래뿐이다(ADR-071의 selection_reason).
+    assert get_args(CandidateToStore) == (DesignatedCandidate, EmbeddingCandidate)
+
+
+_SCENE_ID = UUID("00000000-0000-4000-8000-00000000000a")
+_SEGMENT_ID = UUID("00000000-0000-4000-8000-00000000000b")
+
+# 위치 알림의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다. 지정 곡은 쌍만
+# 알고 서비스의 이름이 붙은 필드를 갖지 않는다(ADR-075). 곡의 아티스트, 라이선스, 저작자 표기는
+# tracks에서 NOT NULL인 열이라 None이 될 수 없다.
+_POSITION_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        SceneSpan(id=_SCENE_ID, start_sentence_idx=10, end_sentence_idx=29, mentioned_tracks=()),
+        {
+            "id": UUID,
+            "start_sentence_idx": int,
+            "end_sentence_idx": int,
+            "mentioned_tracks": tuple[MentionedTrack, ...],
+        },
+    ),
+    (
+        ChapterScenes(first_sentence_idx=0, last_sentence_idx=99, scenes=()),
+        {
+            "first_sentence_idx": int,
+            "last_sentence_idx": int,
+            "scenes": tuple[SceneSpan, ...],
+        },
+    ),
+    (
+        SegmentMatch(
+            track_id="track_a",
+            title="t",
+            artist="a",
+            duration_ms=1,
+            license="CC-BY-4.0",
+            attribution="a",
+            audio_key="audio/track_a.mp3",
+            segment_id=_SEGMENT_ID,
+            start_ms=0,
+            end_ms=1,
+            similarity=1.0,
+        ),
+        {
+            "track_id": str,
+            "title": str,
+            "artist": str,
+            "duration_ms": int,
+            "license": str,
+            "attribution": str,
+            "audio_key": str,
+            "segment_id": UUID,
+            "start_ms": int,
+            "end_ms": int,
+            "similarity": float,
+        },
+    ),
+    (
+        DesignatedCandidate(refs=(StreamingTrackRef(service="spotify", track_id="t"),)),
+        {"refs": tuple[StreamingTrackRef, ...]},
+    ),
+    (
+        EmbeddingCandidate(track_id="track_a", segment_id=_SEGMENT_ID, similarity=0.6),
+        {"track_id": str, "segment_id": UUID, "similarity": float},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _POSITION_RECORDS,
+    ids=[type(record).__name__ for record, _ in _POSITION_RECORDS],
+)
+def test_position_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    for name in field_types:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(record, name, "changed")
+
+
+def test_scene_reader_method_names_differ_from_the_other_book_ports() -> None:
+    # 책 저장소 하나가 BookStore, BookReader, BookInspector, ReadingProgressStore와 함께 이 포트를
+    # 만족하므로 이름이 겹치면 안 된다(ADR-070).
+    names = set(public_methods(SceneReader))
+    for other in (BookStore, BookReader, BookInspector, ReadingProgressStore):
+        assert names.isdisjoint(public_methods(other)), other.__name__
+
+
+def test_vector_search_method_names_differ_from_the_other_music_ports() -> None:
+    # 음악 저장소 하나가 MusicStore, TrackInspector와 함께 이 포트를 만족하므로 이름이 겹치면 안
+    # 된다(ADR-070).
+    names = set(public_methods(VectorSearch))
+    for other in (MusicStore, TrackInspector):
+        assert names.isdisjoint(public_methods(other)), other.__name__
+
+
+def test_books_repository_satisfies_scene_reader_port() -> None:
+    """BooksRepository는 위치 알림 service의 SceneReader를 만족하고, 의존성 함수가 만든다(ADR-070).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 두 메서드가 코루틴 함수인지 본다. 같은 repository가 BookReader와
+    BookInspector도 만족한다.
+    """
+    session = cast(AsyncSession, object())
+    repository = BooksRepository(session)
+    scenes: SceneReader = repository
+    reader: BookReader = repository
+    inspector: BookInspector = repository
+    from_dependency: SceneReader = get_books_repository(session)
+
+    assert scenes is reader is inspector
+    assert isinstance(from_dependency, BooksRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(BooksRepository, name))
+        for name in public_methods(SceneReader)
+    )
+
+
+def test_fake_scene_reader_satisfies_scene_reader_port() -> None:
+    """TC-6.3.14: FakeSceneReader(tests/support/recommendation.py)는 SceneReader를 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 두 메서드가 코루틴 함수인지 본다.
+    """
+    reader: SceneReader = FakeSceneReader()
+
+    assert isinstance(reader, FakeSceneReader)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeSceneReader, name))
+        for name in public_methods(SceneReader)
+    )
+
+
+def test_music_repository_satisfies_vector_search_port() -> None:
+    """MusicRepository는 위치 알림 service의 VectorSearch를 만족하고, 의존성 함수가 만든다(ADR-070).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 검색이 코루틴 함수인지 본다. 같은 repository가 MusicStore와
+    TrackInspector도 만족한다.
+    """
+    session = cast(AsyncSession, object())
+    repository = MusicRepository(session)
+    search: VectorSearch = repository
+    store: MusicStore = repository
+    inspector: TrackInspector = repository
+    from_dependency: VectorSearch = get_music_repository(session)
+
+    assert search is store is inspector
+    assert isinstance(from_dependency, MusicRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(MusicRepository, name))
+        for name in public_methods(VectorSearch)
+    )
+
+
+def test_fake_vector_search_satisfies_vector_search_port() -> None:
+    """TC-6.3.14: FakeVectorSearch(tests/support/recommendation.py)는 VectorSearch를 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 검색이 코루틴 함수인지 본다.
+    """
+    search: VectorSearch = FakeVectorSearch()
+
+    assert isinstance(search, FakeVectorSearch)
+    assert inspect.iscoroutinefunction(FakeVectorSearch.search_segments)
+
+
+def test_fake_recommendation_store_satisfies_recommendation_store_port() -> None:
+    """FakeRecommendationStore(tests/support/recommendation.py)는 RecommendationStore를 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이 포트와
+    어긋나면 검사가 실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    store: RecommendationStore = FakeRecommendationStore()
+
+    assert isinstance(store, FakeRecommendationStore)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeRecommendationStore, name))
+        for name in public_methods(RecommendationStore)
+    )
+
+
+def test_recommendation_repository_satisfies_recommendation_store_port() -> None:
+    """RecommendationRepository는 위치 알림 service의 RecommendationStore를 만족하고, 의존성 함수가
+    그것을 만든다(ADR-033, ADR-070).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이
+    포트와 어긋나면 검사가 실패한다. 실행에서는 세 메서드가 코루틴 함수인지 본다.
+    """
+    session = cast(AsyncSession, object())
+    repository = RecommendationRepository(session)
+    store: RecommendationStore = repository
+    from_dependency: RecommendationStore = get_recommendation_repository(session)
+
+    assert store is repository
+    assert isinstance(from_dependency, RecommendationRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(RecommendationRepository, name))
+        for name in public_methods(RecommendationStore)
+    )
+
+
+# --- Spotify 연결 (ADR-073, ADR-075) --------------------------------------------------
+
+
+def test_spotify_provider_has_exactly_the_five_spotify_methods() -> None:
+    """Spotify와 통신하는 포트는 Spotify가 하는 일 다섯을 그대로 가진다(T6.6.2, ADR-075).
+
+    쓸 수 있는 상태의 확인과 동의 화면의 주소는 네트워크에 요청하지 않으므로 동기 함수이고,
+    나머지 셋은 코루틴 함수다. 서비스의 이름을 받는 매개변수, 재생이나 검색이나 프로필을 돌려주는
+    기능이 없다(ADR-073). 동의 화면의 state는 이름으로만 받는다.
+    """
+    assert public_methods(SpotifyProvider) == {
+        "ensure_configured": ["self"],
+        "authorization_url": ["self", "state"],
+        "exchange_code": ["self", "code"],
+        "is_registered": ["self", "access_token"],
+        "refresh_access_token": ["self", "refresh_token"],
+    }
+    synchronous = {"ensure_configured", "authorization_url"}
+    for name in public_methods(SpotifyProvider):
+        assert inspect.iscoroutinefunction(getattr(SpotifyProvider, name)) is (
+            name not in synchronous
+        ), name
+    state = inspect.signature(SpotifyProvider.authorization_url).parameters["state"]
+    assert state.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_token_cipher_has_only_the_sync_encrypt_and_decrypt_and_knows_no_service() -> None:
+    """암호화 포트는 문자열을 바꾸는 두 기능만 가지며 서비스를 모른다(T6.6.2, ADR-075).
+
+    두 기능은 네트워크에 요청하지 않으므로 동기 함수다. 메서드와 매개변수의 이름에 서비스의 이름이
+    없다. Spotify 말고 다른 서비스의 토큰도 같은 포트로 암호화하기 때문이다.
+    """
+    assert public_methods(TokenCipher) == {
+        "encrypt": ["self", "plaintext"],
+        "decrypt": ["self", "ciphertext"],
+    }
+    assert not any(
+        inspect.iscoroutinefunction(getattr(TokenCipher, name))
+        for name in public_methods(TokenCipher)
+    )
+    names = [
+        name
+        for method, parameters in public_methods(TokenCipher).items()
+        for name in (method, *parameters)
+    ]
+    assert not [name for name in names if "spotify" in name.lower()]
+
+
+def test_spotify_connection_store_takes_only_the_user_the_ciphertext_and_the_scope() -> None:
+    """TC-6.7.5(포트 쪽): 연결의 저장소가 받는 것은 사용자의 ID, 암호문, 권한뿐이다.
+
+    ADR-073, ADR-075.
+
+    네 기능은 모두 코루틴 함수다. 넣거나 바꾸는 기능은 같은 타입(str)인 암호문과 권한을 이름으로만
+    받는다. 자리로 받으면 뒤바꿔 넘겨도 타입 검사가 잡지 못한다. 평문의 토큰이나 서비스의 이름을
+    받는 매개변수가 없으므로, 저장소가 평문을 받아 스스로 암호화할 길이 없다.
+    """
+    methods = public_methods(SpotifyConnectionStore)
+    assert methods == {
+        "lock_connection": ["self", "user_id"],
+        "upsert_connection": ["self", "user_id", "refresh_token_encrypted", "scope"],
+        "update_refresh_token": ["self", "user_id", "refresh_token_encrypted"],
+        "delete_connection": ["self", "user_id"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(SpotifyConnectionStore, name)) for name in methods
+    )
+    upsert = inspect.signature(SpotifyConnectionStore.upsert_connection).parameters
+    assert all(
+        upsert[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("refresh_token_encrypted", "scope")
+    )
+    forbidden = {"service", "provider", "refresh_token", "plaintext"}
+    for name, parameters in methods.items():
+        assert forbidden.isdisjoint(parameters), name
+
+
+def test_spotify_port_methods_take_and_return_the_declared_types() -> None:
+    # 인자와 반환의 타입을 통째로 견준다. 저장소가 주고받는 토큰은 암호문(str) 하나뿐이고, 새
+    # refresh token이 없으면 None으로 알린다(ADR-073).
+    assert get_type_hints(SpotifyProvider.ensure_configured) == {"return": type(None)}
+    assert get_type_hints(SpotifyProvider.authorization_url) == {"state": str, "return": str}
+    assert get_type_hints(SpotifyProvider.exchange_code) == {
+        "code": str,
+        "return": SpotifyTokens,
+    }
+    assert get_type_hints(SpotifyProvider.is_registered) == {
+        "access_token": str,
+        "return": bool,
+    }
+    assert get_type_hints(SpotifyProvider.refresh_access_token) == {
+        "refresh_token": str,
+        "return": SpotifyAccessToken,
+    }
+    assert get_type_hints(TokenCipher.encrypt) == {"plaintext": str, "return": str}
+    assert get_type_hints(TokenCipher.decrypt) == {"ciphertext": str, "return": str}
+    assert get_type_hints(SpotifyConnectionStore.lock_connection) == {
+        "user_id": UUID,
+        "return": SpotifyConnection | None,
+    }
+    assert get_type_hints(SpotifyConnectionStore.upsert_connection) == {
+        "user_id": UUID,
+        "refresh_token_encrypted": str,
+        "scope": str,
+        "return": type(None),
+    }
+    assert get_type_hints(SpotifyConnectionStore.update_refresh_token) == {
+        "user_id": UUID,
+        "refresh_token_encrypted": str,
+        "return": type(None),
+    }
+    assert get_type_hints(SpotifyConnectionStore.delete_connection) == {
+        "user_id": UUID,
+        "return": type(None),
+    }
+
+
+_SPOTIFY_ERRORS = (
+    SpotifyError,
+    SpotifyGrantRevokedError,
+    SpotifyNotConfiguredError,
+    TokenDecryptError,
+)
+
+
+@pytest.mark.parametrize("error", _SPOTIFY_ERRORS, ids=lambda error: error.__name__)
+def test_spotify_errors_inherit_exception_directly(error: type[Exception]) -> None:
+    # 뒤의 service가 "그 연결을 더는 받지 않는다"(연결을 지운다)와 "일반 실패"(연결을 둔다)를
+    # 타입으로 가른다. 한쪽이 다른 쪽의 하위 클래스이면 잡는 순서에 따라 연결이 잘못 지워지거나
+    # 남는다(ADR-073).
+    assert error.__bases__ == (Exception,)
+
+
+@pytest.mark.parametrize(
+    ("error", "other"),
+    list(itertools.permutations(_SPOTIFY_ERRORS, 2)),
+    ids=lambda error: error.__name__,
+)
+def test_spotify_errors_are_not_subclasses_of_each_other(
+    error: type[Exception], other: type[Exception]
+) -> None:
+    assert not issubclass(error, other)
+
+
+# Spotify 연결의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다.
+_SPOTIFY_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        SpotifyTokens(access_token="access-x", refresh_token="refresh-x", scope="streaming"),
+        {"access_token": str, "refresh_token": str, "scope": str},
+    ),
+    (
+        SpotifyAccessToken(
+            access_token="access-x", expires_in_seconds=1800, refresh_token="refresh-x"
+        ),
+        {"access_token": str, "expires_in_seconds": int, "refresh_token": str | None},
+    ),
+    (
+        SpotifyConnection(refresh_token_encrypted="enc(refresh-x)", scope="streaming"),
+        {"refresh_token_encrypted": str, "scope": str},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _SPOTIFY_RECORDS,
+    ids=[type(record).__name__ for record, _ in _SPOTIFY_RECORDS],
+)
+def test_spotify_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    for name in field_types:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(record, name, "changed")
+
+
+# 토큰을 담은 레코드와 그 토큰의 값. 레코드가 로그나 예외의 문구에 찍혀도 값이 남지 않아야 한다
+# (E6 못 박을 것 (Epic 전역)의 로그 항목).
+_RECORDS_WITH_TOKENS: list[tuple[Any, tuple[str, ...], str]] = [
+    (
+        SpotifyTokens(
+            access_token="access-secret-1",
+            refresh_token="refresh-secret-1",
+            scope="scope-visible-1",
+        ),
+        ("access-secret-1", "refresh-secret-1"),
+        "scope-visible-1",
+    ),
+    (
+        SpotifyAccessToken(
+            access_token="access-secret-2",
+            expires_in_seconds=1800,
+            refresh_token="refresh-secret-2",
+        ),
+        ("access-secret-2", "refresh-secret-2"),
+        "1800",
+    ),
+    (
+        SpotifyConnection(refresh_token_encrypted="enc-secret-3", scope="scope-visible-3"),
+        ("enc-secret-3",),
+        "scope-visible-3",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "secrets", "visible"),
+    _RECORDS_WITH_TOKENS,
+    ids=[type(record).__name__ for record, _, _ in _RECORDS_WITH_TOKENS],
+)
+def test_spotify_records_hide_their_tokens_from_repr(
+    record: Any, secrets: tuple[str, ...], visible: str
+) -> None:
+    # 전제: 토큰이 아닌 값은 보인다. 그래야 아래가 "repr이 아무것도 보여 주지 않는다"로 초록이
+    # 되지 않는다.
+    assert visible in repr(record)
+    for secret in secrets:
+        assert secret not in repr(record)
+        assert secret not in str(record)
+        assert secret not in repr([record])
+
+
+@pytest.mark.parametrize(
+    ("record", "different"),
+    [
+        (
+            SpotifyTokens(access_token="a", refresh_token="r", scope="s"),
+            SpotifyTokens(access_token="b", refresh_token="r", scope="s"),
+        ),
+        (
+            SpotifyTokens(access_token="a", refresh_token="r", scope="s"),
+            SpotifyTokens(access_token="a", refresh_token="q", scope="s"),
+        ),
+        (
+            SpotifyAccessToken(access_token="a", expires_in_seconds=1, refresh_token="r"),
+            SpotifyAccessToken(access_token="b", expires_in_seconds=1, refresh_token="r"),
+        ),
+        (
+            SpotifyAccessToken(access_token="a", expires_in_seconds=1, refresh_token="r"),
+            SpotifyAccessToken(access_token="a", expires_in_seconds=1, refresh_token=None),
+        ),
+        (
+            SpotifyConnection(refresh_token_encrypted="e", scope="s"),
+            SpotifyConnection(refresh_token_encrypted="f", scope="s"),
+        ),
+    ],
+)
+def test_spotify_records_still_compare_their_tokens(record: Any, different: Any) -> None:
+    # repr에서 숨기는 것이 같음의 비교에서 빼는 것이 되면, 테스트가 다른 토큰을 같다고 본다.
+    assert record != different
+    assert record == dataclasses.replace(record)
+
+
+def test_fake_spotify_provider_satisfies_spotify_provider_port() -> None:
+    """FakeSpotifyProvider(tests/support/spotify.py)는 SpotifyProvider를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이 포트와
+    어긋나면 검사가 실패한다. 실행에서는 동기와 코루틴의 구별이 포트와 같은지 본다.
+    """
+    provider: SpotifyProvider = FakeSpotifyProvider()
+
+    assert isinstance(provider, FakeSpotifyProvider)
+    for name in public_methods(SpotifyProvider):
+        assert inspect.iscoroutinefunction(
+            getattr(FakeSpotifyProvider, name)
+        ) is inspect.iscoroutinefunction(getattr(SpotifyProvider, name)), name
+
+
+def test_fake_token_cipher_satisfies_token_cipher_port() -> None:
+    """FakeTokenCipher(tests/support/spotify.py)는 TokenCipher를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 실행에서는 두 메서드가 코루틴 함수가 아닌지 본다.
+    """
+    cipher: TokenCipher = FakeTokenCipher()
+
+    assert isinstance(cipher, FakeTokenCipher)
+    assert not any(
+        inspect.iscoroutinefunction(getattr(FakeTokenCipher, name))
+        for name in public_methods(TokenCipher)
+    )
+
+
+def test_fake_spotify_connection_store_satisfies_spotify_connection_store_port() -> None:
+    """FakeSpotifyConnectionStore(tests/support/spotify.py)는 SpotifyConnectionStore를 만족한다.
+
+    대입은 pyright가 확인한다. 실행에서는 네 메서드가 코루틴 함수인지 본다.
+    """
+    store: SpotifyConnectionStore = FakeSpotifyConnectionStore()
+
+    assert isinstance(store, FakeSpotifyConnectionStore)
+    assert all(
+        inspect.iscoroutinefunction(getattr(FakeSpotifyConnectionStore, name))
+        for name in public_methods(SpotifyConnectionStore)
+    )
+
+
+def test_spotify_repository_satisfies_spotify_connection_store_port() -> None:
+    """SpotifyRepository는 Spotify 연결 service의 SpotifyConnectionStore를 만족하고, 의존성 함수가
+    그것을 만든다(ADR-033, ADR-073).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이
+    포트와 어긋나면 검사가 실패한다. 실행에서는 네 메서드가 코루틴 함수인지 본다.
+    """
+    session = cast(AsyncSession, object())
+    repository = SpotifyRepository(session)
+    store: SpotifyConnectionStore = repository
+    from_dependency: SpotifyConnectionStore = get_spotify_repository(session)
+
+    assert store is repository
+    assert isinstance(from_dependency, SpotifyRepository)
+    assert all(
+        inspect.iscoroutinefunction(getattr(SpotifyRepository, name))
+        for name in public_methods(SpotifyConnectionStore)
     )

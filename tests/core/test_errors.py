@@ -8,6 +8,7 @@
 테스트용 경로가 `app/` 아래에 있으면 실제 서버에도 열린다.
 """
 
+import json
 import logging
 import re
 from collections.abc import Iterator
@@ -20,12 +21,15 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.errors import (
+    BAD_GATEWAY,
     NOT_FOUND,
     AppError,
     DetailItems,
     ErrorKind,
+    FieldProblem,
     document_app_errors,
     raises,
+    range_validation_error,
     register_error_handlers,
     validation_error_openapi_response,
 )
@@ -974,3 +978,131 @@ def test_route_that_cannot_fail_but_documents_its_own_400_keeps_it() -> None:
     assert responses["400"] == validation_error_openapi_response()
     assert "422" not in responses
     assert "ValidationErrorResponse" in document["components"]["schemas"]
+
+
+# --- 범위 위반의 400 (T6.2.3) ------------------------------------------------------------
+
+
+def test_range_validation_error_builds_a_400_validation_error_with_the_problem() -> None:
+    error = range_validation_error(FieldProblem("first_sentence_idx", "이유"))
+
+    assert isinstance(error, AppError)
+    assert error.status_code == 400
+    assert error.code == "VALIDATION_ERROR"
+    assert error.message == "요청 형식이 올바르지 않습니다."
+    assert error.detail == [{"field": "first_sentence_idx", "reason": "이유"}]
+
+
+def test_range_validation_error_keeps_the_problems_in_the_order_given() -> None:
+    error = range_validation_error(
+        FieldProblem("last_sentence_idx", "뒤의 이유"),
+        FieldProblem("first_sentence_idx", "앞의 이유"),
+    )
+
+    assert error.detail == [
+        {"field": "last_sentence_idx", "reason": "뒤의 이유"},
+        {"field": "first_sentence_idx", "reason": "앞의 이유"},
+    ]
+
+
+def test_range_validation_error_without_a_problem_is_refused() -> None:
+    # detail이 빈 검증 오류는 내지 않는다.
+    with pytest.raises(ValueError):
+        range_validation_error()
+
+
+RANGE_ERROR_ROUTE = "/api/_test/range-error"
+FORMAT_ERROR_ROUTE = "/api/_test/format-error"
+
+
+def build_range_app() -> FastAPI:
+    """create_app()에 범위 위반을 던지는 경로와, 정수 쿼리 매개변수를 받는 경로를 붙인다."""
+    app = create_app()
+
+    @app.get(RANGE_ERROR_ROUTE)
+    def raise_range_error() -> None:
+        raise range_validation_error(
+            FieldProblem("first_sentence_idx", "챕터의 범위를 벗어났습니다.")
+        )
+
+    @app.get(FORMAT_ERROR_ROUTE)
+    def take_an_integer(limit: int) -> dict[str, int]:
+        return {"limit": limit}
+
+    return app
+
+
+def test_range_validation_error_answers_like_the_format_check() -> None:
+    with TestClient(build_range_app(), headers=SAME_ORIGIN) as client:
+        range_response = client.get(RANGE_ERROR_ROUTE)
+        format_response = client.get(FORMAT_ERROR_ROUTE, params={"limit": "not-a-number"})
+
+    assert range_response.status_code == format_response.status_code == 400
+    range_body = range_response.json()
+    format_body = format_response.json()
+    for body in (range_body, format_body):
+        assert set(body) == {"code", "message", "detail"}
+        assert isinstance(body["detail"], list) and body["detail"]
+        for item in body["detail"]:
+            assert set(item) == {"field", "reason"}
+            assert isinstance(item["field"], str)
+            assert isinstance(item["reason"], str)
+    assert range_body["code"] == format_body["code"] == "VALIDATION_ERROR"
+    assert range_body["message"] == format_body["message"]
+    assert range_body["detail"] == [
+        {"field": "first_sentence_idx", "reason": "챕터의 범위를 벗어났습니다."}
+    ]
+
+
+# --- 바깥 서비스의 실패 (T6.8.1) ---------------------------------------------------------
+# 백엔드가 바깥 서비스에 닿지 못했거나 그 서비스가 오류를 응답했을 때의 502. 공통 층의 오류이므로
+# 문구에 서비스의 이름을 적지 않는다. 같은 code는 앱 전체에서 ErrorKind 하나로 정의하므로,
+# 상태만으로 code가 정해지는 HTTP 예외 502도 이 ErrorKind의 code와 message를 쓴다(ADR-052,
+# API.md 2.3절).
+
+BAD_GATEWAY_ROUTE = "/api/_test/bad-gateway"
+
+
+def bad_gateway_app() -> FastAPI:
+    app = create_app()
+
+    @app.get(BAD_GATEWAY_ROUTE)
+    def unreachable() -> dict[str, str]:
+        raise BAD_GATEWAY.error()
+
+    return app
+
+
+def test_bad_gateway_is_a_502_with_its_own_code_and_a_fixed_korean_sentence() -> None:
+    assert (BAD_GATEWAY.status_code, BAD_GATEWAY.code) == (502, "BAD_GATEWAY")
+    assert BAD_GATEWAY.detail_items is None
+    assert_korean_sentence(BAD_GATEWAY.message)
+    assert_korean_sentence(BAD_GATEWAY.when)
+    # 공통 층의 오류다. 서비스의 이름은 문구 어디에도 없다.
+    for text in (BAD_GATEWAY.message, BAD_GATEWAY.when):
+        assert "spotify" not in text.lower()
+
+
+def test_bad_gateway_raised_by_a_route_answers_with_code_and_message_only() -> None:
+    with TestClient(bad_gateway_app()) as client:
+        raised = client.get(BAD_GATEWAY_ROUTE)
+    built = BAD_GATEWAY.response()
+
+    expected = {"code": "BAD_GATEWAY", "message": BAD_GATEWAY.message}
+    assert raised.status_code == built.status_code == 502
+    assert raised.json() == expected
+    assert json.loads(bytes(built.body)) == expected
+
+
+@pytest.mark.parametrize("source", ["fastapi-http", "starlette-http"])
+def test_http_502_takes_code_and_message_from_the_bad_gateway_error_kind(
+    server_error_client: TestClient, source: str
+) -> None:
+    response = server_error_client.get(f"/test/{source}/502")
+    # 표에 없는 상태의 문구. 502가 표에 없으면 이 문구로 나가므로 BAD_GATEWAY의 문구와 달라야 한다.
+    other = server_error_client.get(f"/test/{source}/409")
+
+    assert response.status_code == 502
+    assert response.json() == {"code": BAD_GATEWAY.code, "message": BAD_GATEWAY.message}
+    assert BAD_GATEWAY.message != other.json()["message"]
+    assert RAW_HTTP_DETAIL not in response.text

@@ -590,6 +590,8 @@ flowchart TD
 
 Spotify 연결의 경로, `service`, 모델, 저장소는 `app/spotify/`에 둡니다. `service`는 Spotify와 통신하는 `SpotifyProvider`, refresh token을 암호화하는 `TokenCipher`, 연결을 저장하는 `SpotifyConnectionStore`에만 기댑니다. Spotify와 통신하는 코드는 `app/adapters/spotify.py`에만 두고, `cryptography`를 import하는 곳은 `app/adapters/token_cipher.py`뿐입니다. 저장소는 `TokenCipher`가 만든 암호문만 받으므로, 평문의 토큰이 데이터베이스로 가는 길이 없습니다. Spotify의 설정값이 비어 있으면 부를 때마다 실패하는 구현체를 넣습니다([ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)).
 
+스트리밍 서비스에 따라 달라지는 것은 가장자리에만 둡니다. 묶음의 검증, 책의 저장과 읽기, 위치 알림의 `service`는 지정 곡을 서비스의 이름과 곡 ID의 쌍(`app/core/ports.py`의 `StreamingTrackRef`)으로만 다루고, 서비스의 이름이 붙은 필드를 알지 못합니다. 서비스마다의 필드 이름(`spotify_track_id`)과 ID의 형식은 [등록표](GLOSSARY.md#시스템과-관련된-용어) `app/core/streaming.py`에 한 번만 적으며, 묶음을 검증하는 곳, 장면을 저장하고 읽는 곳, 응답과 선곡 기록으로 옮기는 곳이 이 표로 쌍과 필드를 서로 바꿉니다. 인증은 서비스마다 따로 둔 모듈(`app/spotify/`)이 맡고, 서비스들의 인증을 공통 인터페이스로 묶지 않습니다. `app/core/`, `app/books/`, `app/admin/`, `app/recommendation/`은 `app/spotify/`와 `app/adapters/spotify.py`를 import하지 않으며, `app/spotify/`도 `app/recommendation/`을 import하지 않습니다. 그래서 스트리밍 서비스를 더할 때에는 등록표에 한 줄을 더하고 그 서비스의 모듈을 새로 만들며, 위치 알림과 Spotify 연결의 코드는 고치지 않습니다([ADR-075](ADR.md#adr-075-스트리밍-서비스를-더할-수-있는-구조)).
+
 
 폴더 구조는 다음과 같습니다.
 

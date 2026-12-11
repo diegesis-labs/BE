@@ -72,6 +72,18 @@ services:
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       AUDIO_URL_TTL_SECONDS: ${AUDIO_URL_TTL_SECONDS:-3600}
+      # 선곡(docs/CONFIGURATION.md 3.4절). 예시 묶음만 적재한 환경에서는 `.env.local`에
+      # DEFAULT_EMBEDDING_MODEL=test-random을 둔다. 기본값은 설정 클래스의 기본값과 같다. 마이그레이션은
+      # 선곡을 하지 않으므로 migrate에는 넘기지 않는다.
+      RECOMMENDATION_TOP_K: ${RECOMMENDATION_TOP_K:-10}
+      DEFAULT_EMBEDDING_MODEL: ${DEFAULT_EMBEDDING_MODEL:-muq-mulan}
+      # Spotify 연결(docs/CONFIGURATION.md 3.7절, docs/ADR.md의 ADR-073). 로컬에서 Spotify 연결을 쓸 때
+      # `.env.local`에 넣은 값을 R2의 값과 같은 방법으로 받는다. 그 파일 없이 띄우면 세 값이 비어 있고,
+      # 서버는 뜨되 Spotify 연결의 경로만 실패한다. 마이그레이션은 Spotify를 쓰지 않으므로 migrate에는
+      # 넘기지 않는다.
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+      SPOTIFY_TOKEN_ENCRYPTION_KEY: ${SPOTIFY_TOKEN_ENCRYPTION_KEY:-}
     ports:
       # 8080을 다른 프로그램이 쓰고 있으면 API_PORT로 바꾼다. 이 컴퓨터(127.0.0.1)에만 연다.
       - "127.0.0.1:${API_PORT:-8080}:8080"

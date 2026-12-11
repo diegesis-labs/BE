@@ -1,6 +1,7 @@
-"""책, 버전, 챕터, 장면, 장면의 벡터의 테이블 선언. 판정하는 로직은 두지 않는다.
+"""책, 버전, 챕터, 장면, 장면의 벡터, 읽은 위치의 테이블 선언. 판정하는 로직은 두지 않는다.
 
-스키마는 docs/ARCHITECTURE.md 6절에 있고, 제약을 그렇게 정한 이유는 docs/ADR.md의 ADR-047에 있다.
+스키마는 docs/ARCHITECTURE.md 6절에 있고, 제약을 그렇게 정한 이유는 docs/ADR.md의 ADR-047(책 영역)과
+ADR-071(읽은 위치)에 있다.
 
 - 책 영역 안의 외래 키는 모두 ON DELETE CASCADE다. 예시 묶음의 책을 `DELETE FROM books` 한 줄로
   지우기 위해서다. 장면의 벡터에서 임베딩 모델로 가는 외래 키에는 걸지 않는다. 벡터가 남아 있는
@@ -143,3 +144,34 @@ class SceneEmbeddingModel(Base):
     )
     # 차원을 고정하지 않는다. 모델마다 차원이 다를 수 있다.
     embedding: Mapped[list[float]] = mapped_column(VECTOR())
+
+
+class ReadingProgressModel(Base):
+    """사용자와 책의 쌍마다 마지막으로 읽은 위치 한 줄(docs/ADR.md의 ADR-071).
+
+    - 두 외래 키는 ON DELETE CASCADE다. 사용자나 책이 없어지면 가리킬 곳이 없으므로 함께 지운다.
+    - users.id는 테이블의 이름으로 가리키고 app/auth/를 import하지 않는다. 기능 폴더는 서로
+      import하지 않기 때문이다(docs/ARCHITECTURE.md 8절). user_id의 타입을 직접 적어, users의 모델을
+      불러오지 않은 채로도 이 모델로 문장을 만들 수 있게 한다.
+    - 책의 버전을 가리키지 않는다. 책을 다시 적재해도 이 행은 그대로 남고, 저장된 위치가 최신 버전의
+      범위 안인지는 응답할 때 service가 가린다(ADR-072).
+    - updated_at에는 데이터베이스의 기본값을 두지 않는다. 저장소가 넣을 때와 바꿀 때 모두 now()를
+      적는다. books.updated_at과 같다.
+    - 인덱스는 기본 키가 만드는 것 하나뿐이다. 읽기와 저장이 모두 기본 키로 찾는다.
+    """
+
+    __tablename__ = "reading_progress"
+    __table_args__ = (
+        CheckConstraint("chapter_no >= 1", name="chapter_no_positive"),
+        CheckConstraint("first_sentence_idx >= 0", name="first_sentence_idx_nonnegative"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    book_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("books.id", ondelete="CASCADE"), primary_key=True
+    )
+    chapter_no: Mapped[int] = mapped_column(Integer)
+    first_sentence_idx: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

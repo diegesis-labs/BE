@@ -1,4 +1,4 @@
-"""의존성의 테스트 (ADR-028, ADR-031, ADR-046, TC-3.2.11).
+"""의존성의 테스트 (ADR-028, ADR-031, ADR-046, ADR-073, TC-3.2.11, TC-6.6.10).
 
 서버의 이미지는 `uv sync --locked --no-dev`로 운영 의존성만 설치한다(Dockerfile). 그래서 서버가
 import하는 패키지가 개발 의존성에만 있으면, 테스트는 초록인데 운영 서버는 import에서 죽는다.
@@ -14,6 +14,10 @@ pandas와 numpy는 의존성에 직접 넣지 않는다(ADR-046). service와 검
 음원 저장소(Cloudflare R2)와는 boto3로 통신하고, boto3와 botocore는 `app/` 안에서 음원 저장소
 어댑터만 import한다. 그 어댑터는 버킷에 쓰거나 버킷에서 지우는 호출을 갖지 않는다(ADR-062, ADR-064,
 ADR-066, TC-5.2.10).
+
+저장할 refresh token은 `cryptography`의 Fernet으로 암호화하고, `cryptography`는 `app/` 안에서 토큰을
+암호화하는 어댑터만 import한다. service와 저장소는 TokenCipher 포트에만 기대고 암호화 도구를
+모른다(ADR-073, TC-6.6.10).
 """
 
 import ast
@@ -106,6 +110,9 @@ RUNTIME_PACKAGES = [
     "python-multipart",
     # 음원 저장소 어댑터(app/adapters/storage.py)가 Cloudflare R2와 통신한다(ADR-062).
     "boto3",
+    # 토큰을 암호화하는 어댑터(app/adapters/token_cipher.py)가 저장할 refresh token을 Fernet으로
+    # 암호화하고 복호화한다(ADR-073).
+    "cryptography",
 ]
 
 
@@ -283,3 +290,75 @@ def test_storage_adapter_has_no_bucket_write_call() -> None:
 
     assert [name for name in BUCKET_WRITE_CALLS if name in source] == []
     assert BUCKET_WRITE_METHODS.findall(source) == []
+
+
+# --- ADR-073, TC-6.6.10: cryptography를 import하는 곳 ------------------------------------
+
+# `app/` 안에서 cryptography를 import할 수 있는 파일. 토큰을 암호화하는 어댑터 하나뿐이다.
+CRYPTOGRAPHY_IMPORTERS = frozenset({"app/adapters/token_cipher.py"})
+
+
+def test_only_token_cipher_adapter_imports_cryptography() -> None:
+    """TC-6.6.10: `app/` 안에서 cryptography를 import하는 파일은 토큰을 암호화하는 어댑터뿐이다.
+
+    부분집합이 아니라 같음으로 확인한다. service, 저장소, 공통 층(app/core/)은 TokenCipher 포트에만
+    기대고 암호화 도구를 모른다(ADR-073, ADR-075).
+    """
+    assert app_files_importing("cryptography") == CRYPTOGRAPHY_IMPORTERS
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("import cryptography", True),
+        ("from cryptography.fernet import Fernet", True),
+        ("from cryptography.hazmat.primitives import hashes", True),
+        ("def make():\n    from cryptography import fernet\n", True),
+        ("import cryptography_helpers", False),
+        ("text = 'from cryptography.fernet import Fernet'", False),
+    ],
+)
+def test_cryptography_import_detector(source: str, found: bool) -> None:
+    assert ("cryptography" in imported_packages(source)) is found
+
+
+# --- ADR-073, TC-6.6.10: Spotify의 주소를 아는 곳 -----------------------------------------
+
+SPOTIFY_ADAPTER = "app/adapters/spotify.py"
+SPOTIFY_HOSTS = ("accounts.spotify.com", "api.spotify.com")
+# 어댑터가 부르는 주소는 이 셋뿐이다(동의 화면의 주소는 만들기만 한다).
+SPOTIFY_ADDRESSES = (
+    "https://accounts.spotify.com/authorize",
+    "https://accounts.spotify.com/api/token",
+    "https://api.spotify.com/v1/me",
+)
+# 백엔드는 Spotify의 재생 API와 검색 API를 부르지 않는다(ADR-073).
+SPOTIFY_UNUSED_APIS = ("/v1/me/player", "/v1/search")
+
+
+def app_files_containing(text: str) -> set[str]:
+    """`app/` 아래에서 내용(주석과 독스트링 포함)에 그 글자가 든 파일의 경로(레포 최상위 기준)."""
+    return {
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in sorted(APP_DIR.rglob("*.py"))
+        if text in path.read_text(encoding="utf-8")
+    }
+
+
+def test_spotify_adapter_has_the_three_addresses_and_no_playback_or_search_api() -> None:
+    """TC-6.6.10: 어댑터의 주소는 셋이고, 재생 API와 검색 API의 주소는 어디에도 없다."""
+    source = (REPO_ROOT / SPOTIFY_ADAPTER).read_text(encoding="utf-8")
+    # 전제: 읽은 것이 어댑터의 내용이다. 비어 있거나 다른 파일이면 아래 검사는 언제나 초록이다.
+    assert [address for address in SPOTIFY_ADDRESSES if address not in source] == []
+
+    assert [api for api in SPOTIFY_UNUSED_APIS if api in source] == []
+
+
+def test_only_spotify_adapter_knows_spotify_addresses() -> None:
+    """TC-6.6.10: `app/` 안에서 Spotify의 주소가 든 파일은 Spotify 어댑터 하나뿐이다.
+
+    부분집합이 아니라 같음으로 확인한다. service, 저장소, 공통 층(app/core/)은 SpotifyProvider
+    포트에만 기대고 Spotify의 주소를 모른다(ADR-073, ADR-075).
+    """
+    for host in SPOTIFY_HOSTS:
+        assert app_files_containing(host) == {SPOTIFY_ADAPTER}, host

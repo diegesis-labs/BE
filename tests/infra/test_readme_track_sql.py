@@ -46,6 +46,9 @@ DELETE_SECTION = "곡 지우기"
 LOCAL_AUDIO_SECTION = "로컬에서 음원 기능 쓰기"
 PROD_ENV_SECTION = "운영의 환경변수 값을 바꾸기"
 
+# 로컬에서 음원 기능을 쓰려면 `.env.local`에 넣는 R2의 네 값(docs/CONFIGURATION.md 3.5절).
+R2_SETTING_NAMES = ("R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+
 KEPT_TRACK_ID = "keep_me"
 
 # 곡 하나를 저장하면 행이 생기는 네 테이블. 행마다 맨 앞에 그 행이 속한 곡의 ID를 붙여 읽는다.
@@ -378,6 +381,26 @@ def test_delete_track_section_tells_how_to_delete_the_audio_file() -> None:
         assert re.fullmatch(r"\w+:[a-z0-9-]+/audio/[a-z0-9_.-]+", words[2]), words
 
 
+def test_delete_track_section_tells_that_a_recorded_track_is_excluded_instead() -> None:
+    """선곡 기록이 가리키는 곡은 지워지지 않는다(ADR-071). 그 절은 그런 곡을 지우지 않고 검색에서
+    빼기로 다룬다고 안내하며, 이유는 옮겨 적지 않고 ADR-071로 링크한다(E6 S6.5, TC-6.5.2).
+
+    그 SQL이 실제로 실패하는지는 test_readme_bundle_sql.py의 TC-6.5.2가 본다.
+    """
+    lines = section_lines(read_readme(), DELETE_SECTION)
+    text = "\n".join(lines)
+
+    assert "선곡 기록" in text
+    assert "(#곡을-검색에서-빼고-되돌리기)" in text
+    # 안내는 한 문단 안에서 선곡 기록, 검색에서 빼는 절, ADR-071을 함께 말한다.
+    assert any(
+        "선곡 기록" in line
+        and "(#곡을-검색에서-빼고-되돌리기)" in line
+        and "(docs/ADR.md#adr-071-" in line
+        for line in lines
+    ), lines
+
+
 # --- README에 실제 값이 없는지 ----------------------------------------------------------------
 
 # Cloudflare의 계정 ID와 R2 토큰의 액세스 키 ID는 32자리, 비밀값은 64자리의 16진수다. README에는
@@ -428,7 +451,7 @@ def test_local_audio_section_names_the_r2_values_and_passes_them_to_compose() ->
         if line.strip().startswith("docker compose")
     ]
 
-    for key in PROD_REQUIRED_KEYS:
+    for key in R2_SETTING_NAMES:
         assert f"`{key}`" in text, key
     assert ".env.local" in text
     assert commands, "compose로 띄우는 명령이 없습니다."

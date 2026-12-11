@@ -34,6 +34,7 @@ from app.core.ports import (
     InspectedTrackVersion,
     InspectedTrackVersionEntry,
     LoadedTrack,
+    ObjectStorageError,
     SavedTrackVersion,
     SegmentToStore,
     SignedUrl,
@@ -115,8 +116,13 @@ class FakeObjectStorage:
       이고, 순번은 1부터 센다.
     - error: 있으면 두 기능 모두 호출을 기록한 뒤 그 예외를 던진다. 저장소에 닿지 못한 경우를
       흉내 낸다.
+    - sign_error_at: (n, 예외)이면 n번째(1부터 센다) sign_get_url만 호출을 기록한 뒤 그 예외를
+      던지고, 다른 호출은 평소대로 답한다. 실패한 호출도 순번을 하나 쓴다. 여러 구간을 차례로
+      서명하다 중간에 실패하는 경우를 흉내 낸다. 없으면 지금처럼 실패하지 않는다.
     - calls: 불린 기능과 받은 인자를 부른 순서대로 남긴다. ("find_missing_keys", keys)와
-      ("sign_get_url", key)의 모양이며, 받은 목록은 튜플로 바꿔 남긴다.
+      ("sign_get_url", key)의 모양이며, 받은 목록은 튜플로 바꿔 남긴다. 생성자에 목록을 넘기면 그
+      목록에 남기고, 넘기지 않으면 새 목록이다. 다른 가짜와 같은 목록을 넘기면 가짜들에 걸친 호출의
+      순서를 한 목록에서 볼 수 있다.
     - threads: 기능이 불린 스레드의 식별자(threading.get_ident())를 부른 순서대로 남긴다. service가
       저장소를 이벤트 루프의 스레드가 아닌 곳에서 부르는지를 이것으로 본다.
     """
@@ -127,11 +133,14 @@ class FakeObjectStorage:
         *,
         error: Exception | None = None,
         signed: Sequence[SignedUrl] | None = None,
+        sign_error_at: tuple[int, ObjectStorageError] | None = None,
+        calls: list[tuple[object, ...]] | None = None,
     ) -> None:
         self.keys: set[str] = set(keys)
         self.error = error
         self.signed: list[SignedUrl] | None = None if signed is None else list(signed)
-        self.calls: list[tuple[object, ...]] = []
+        self.sign_error_at = sign_error_at
+        self.calls: list[tuple[object, ...]] = [] if calls is None else calls
         self.threads: list[int] = []
         self._signed_count = 0
 
@@ -142,6 +151,8 @@ class FakeObjectStorage:
     def sign_get_url(self, key: str) -> SignedUrl:
         self._record(("sign_get_url", key))
         self._signed_count += 1
+        if self.sign_error_at is not None and self._signed_count == self.sign_error_at[0]:
+            raise self.sign_error_at[1]
         if self.signed is not None:
             assert self._signed_count <= len(self.signed), (
                 f"signed에 준 주소 {len(self.signed)}개를 다 썼다"

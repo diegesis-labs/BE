@@ -1,0 +1,1080 @@
+{
+  "info": {
+    "name": "Diegesis BE · Epic 6 MANUAL 점검",
+    "description": "phases/6-position/MANUAL.md의 요청(TC-6.4.37)을 표의 번호대로 담은 컬렉션이다. 준비(.env.local의 값, 서버, 예시 묶음, 로그인 상태)는 MANUAL.md의 준비 1~4번대로 먼저 한다. 요청마다 Tests 스크립트가 상태 코드와 본문의 기대값을 확인하므로, 사람은 Test Results가 모두 통과인지 본다. 스크립트가 보지 않는 것(음원이 들리는지)은 MANUAL.md에 있다. P1은 받은 선곡 ID와 audio_url을 컬렉션 변수에 담는다. 변수에 서명된 주소가 남으므로 이 컬렉션을 다시 내보내 커밋하지 않는다. 요청의 이름 끝은 기대하는 상태 코드다.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "origin",
+      "value": "http://127.0.0.1:5173",
+      "type": "string"
+    },
+    {
+      "key": "admin",
+      "value": "manual-admin-token",
+      "type": "string"
+    },
+    {
+      "key": "reader",
+      "value": "manual-reader-token",
+      "type": "string"
+    },
+    {
+      "key": "rec_designated",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "audio_url",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. 적재 (U1~U2)",
+      "item": [
+        {
+          "name": "U1 · unsu-joeun-nal.zip 올리기 → 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/unsu-joeun-nal.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "예시 책 묶음. bundle_type은 book, book.id는 unsu-joeun-nal이다. ignored_fields가 []이면 spotify_track_id를 규격에 있는 필드로 읽은 것이다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"상태 코드가 200이고 책 unsu-joeun-nal을 적재했다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.bundle_type).to.eql(\"book\");",
+                  "  pm.expect(body.book.id).to.eql(\"unsu-joeun-nal\");",
+                  "});",
+                  "pm.test(\"무시한 필드와 정규화한 벡터가 없다\", function () {",
+                  "  pm.expect(body.ignored_fields).to.eql([]);",
+                  "  pm.expect(body.normalized_embeddings).to.eql([]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "U2 · sample-music.zip 올리기 → 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "예시 음악 묶음. 곡은 sample_moonlight_sonata 하나이고 구간은 10개다. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"상태 코드가 200이고 곡 sample_moonlight_sonata의 구간 10개를 적재했다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.bundle_type).to.eql(\"music\");",
+                  "  pm.expect(body.music.tracks.map((t) => t.id)).to.eql([\"sample_moonlight_sonata\"]);",
+                  "  pm.expect(body.music.segment_count).to.eql(10);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. 읽은 위치 (L1~L4)",
+      "item": [
+        {
+          "name": "L1 · 읽은 위치 저장 (2장, 문장 80) → 204",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 2,\n  \"first_sentence_idx\": 80\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/last-position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "last-position"
+              ]
+            },
+            "description": "본문이 없다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "L2 · 책 정보 → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal"
+              ]
+            },
+            "description": "last_position이 L1에서 저장한 값이다. 챕터의 문장 범위는 1장 0~68, 2장 69~111, 3장 112~172, 4장 173~203이다. 이 범위가 다르면 예시 책의 본문이 바뀐 것이므로 MANUAL.md의 문장 범위를 다시 정한다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"상태 코드가 200이고 last_position이 L1에서 저장한 값이다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.last_position).to.eql({ chapter_no: 2, first_sentence_idx: 80 });",
+                  "});",
+                  "pm.test(\"챕터의 문장 범위가 점검표에 적힌 값과 같다\", function () {",
+                  "  const ranges = body.chapters.map((c) => [c.chapter_no, c.first_sentence_idx, c.last_sentence_idx]);",
+                  "  pm.expect(ranges).to.eql([[1, 0, 68], [2, 69, 111], [3, 112, 172], [4, 173, 203]]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "L3 · 읽은 위치 저장 (1장, 문장 69) → 400",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 69\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/last-position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "last-position"
+              ]
+            },
+            "description": "VALIDATION_ERROR. 문장 69는 2장의 첫 문장이므로 1장의 범위 밖이다. detail의 field는 first_sentence_idx다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 400이고 code가 VALIDATION_ERROR다\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"VALIDATION_ERROR\");",
+                  "});",
+                  "pm.test(\"detail이 가리키는 필드가 first_sentence_idx뿐이다\", function () {",
+                  "  const detail = pm.response.json().detail || [];",
+                  "  pm.expect(detail.map((d) => d.field)).to.eql([\"first_sentence_idx\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "L4 · 책 정보 (실패한 저장 뒤) → 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal"
+              ]
+            },
+            "description": "L3이 실패했으므로 last_position은 L1에서 저장한 값 그대로다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"상태 코드가 200이고 last_position이 L1에서 저장한 값이다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.last_position).to.eql({ chapter_no: 2, first_sentence_idx: 80 });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. 위치 알림 (P1~P5)",
+      "item": [
+        {
+          "name": "P1 · 지정 곡이 있는 장면 (1장, 문장 1~11) → 200 play",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 1,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "맨 앞의 후보가 designated이고 Gymnopédies: No. 1(Erik Satie)이며, spotify_track_id가 예시 책 묶음에 넣은 값이다. 그 뒤의 후보는 모두 embedding이고 곡이 sample_moonlight_sonata다. 받은 지정 곡 후보의 recommendation_id와 첫 임베딩 후보의 audio_url을 컬렉션 변수에 담는다(P2, P4, S1이 쓴다)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const candidates = body.candidates || [];",
+                  "const designated = candidates.filter((c) => c.selection_reason === \"designated\");",
+                  "const embedding = candidates.filter((c) => c.selection_reason === \"embedding\");",
+                  "pm.test(\"상태 코드가 200이고 action이 play다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.action).to.eql(\"play\");",
+                  "});",
+                  "pm.test(\"지정 곡 후보가 맨 앞에 하나 있고 Spotify 트랙 ID가 예시 책 묶음에 넣은 값이다\", function () {",
+                  "  pm.expect(designated.length).to.eql(1);",
+                  "  pm.expect(candidates[0].selection_reason).to.eql(\"designated\");",
+                  "  pm.expect(candidates[0].track.spotify_track_id).to.eql(\"0hZBK2IS2uKdWVwEWXX1vB\");",
+                  "  pm.expect(candidates[0].track.title).to.eql(\"Gymnopédies: No. 1\");",
+                  "  pm.expect(candidates[0].track.artist).to.eql(\"Erik Satie\");",
+                  "});",
+                  "pm.test(\"지정 곡 후보의 나머지 필드는 null이고 liked는 false다\", function () {",
+                  "  const track = candidates[0].track;",
+                  "  [\"id\", \"audio_url\", \"audio_url_expires_at\", \"duration_ms\", \"segment\", \"license\", \"attribution\"].forEach((key) => {",
+                  "    pm.expect(track[key], key).to.be.null;",
+                  "  });",
+                  "  pm.expect(track.liked).to.be.false;",
+                  "});",
+                  "pm.test(\"임베딩 후보가 하나 이상이고 지정 곡 후보의 뒤에만 있다\", function () {",
+                  "  pm.expect(embedding.length).to.be.at.least(1);",
+                  "  pm.expect(designated.length + embedding.length).to.eql(candidates.length);",
+                  "  candidates.slice(designated.length).forEach((c) => {",
+                  "    pm.expect(c.selection_reason).to.eql(\"embedding\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"임베딩 후보는 예시 곡의 구간이고 서명된 주소와 저작자 표기가 있다\", function () {",
+                  "  embedding.forEach((c) => {",
+                  "    pm.expect(c.recommendation_id).to.be.a(\"string\");",
+                  "    pm.expect(c.track.id).to.eql(\"sample_moonlight_sonata\");",
+                  "    pm.expect(c.track.spotify_track_id).to.be.null;",
+                  "    pm.expect(c.track.audio_url).to.match(/^https:\\/\\/[^\\/]+\\.r2\\.cloudflarestorage\\.com\\//);",
+                  "    pm.expect(c.track.audio_url).to.include(\"X-Amz-Signature=\");",
+                  "    pm.expect(c.track.audio_url_expires_at).to.match(/Z$/);",
+                  "    pm.expect(c.track.duration_ms).to.eql(335539);",
+                  "    pm.expect(c.track.segment.start_ms).to.be.below(c.track.segment.end_ms);",
+                  "    pm.expect(c.track.license).to.eql(\"CC-PDM-1.0\");",
+                  "    pm.expect(c.track.attribution).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.track.liked).to.be.false;",
+                  "  });",
+                  "});",
+                  "// P2와 P4가 쓸 선곡 ID와 S1이 쓸 주소를 컬렉션 변수에 담는다.",
+                  "if (designated.length > 0) {",
+                  "  pm.collectionVariables.set(\"rec_designated\", designated[0].recommendation_id);",
+                  "}",
+                  "if (embedding.length > 0) {",
+                  "  pm.collectionVariables.set(\"audio_url\", embedding[0].track.audio_url);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P2 · 같은 장면, 재생 중인 선곡 ID (1장, 문장 6~11) → 200 keep",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 6,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": \"{{rec_designated}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "P1에서 받은 지정 곡 후보의 선곡 ID를 붙여 같은 장면의 다음 화면을 알린다. 본문은 action: keep 하나뿐이다. P1을 먼저 보내야 변수가 채워진다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 200이고 본문이 action: keep 하나뿐이다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.eql({ action: \"keep\" });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P3 · 장면이 없는 범위 (2장, 문장 69~71) → 200 keep",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 2,\n  \"first_sentence_idx\": 69,\n  \"last_sentence_idx\": 71,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "2장의 첫 문단은 어느 장면에도 속하지 않는다. 재생 중인 곡이 없어도(null) keep이다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 200이고 본문이 action: keep 하나뿐이다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.eql({ action: \"keep\" });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P4 · 언급된 곡이 없는 다른 장면 (1장, 문장 12~19) → 200 play",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 12,\n  \"last_sentence_idx\": 19,\n  \"current_recommendation_id\": \"{{rec_designated}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "P1의 선곡 ID를 붙였지만 장면이 달라졌으므로 play다. 지정 곡 후보가 없고 모든 후보가 embedding이다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const candidates = body.candidates || [];",
+                  "const designated = candidates.filter((c) => c.selection_reason === \"designated\");",
+                  "const embedding = candidates.filter((c) => c.selection_reason === \"embedding\");",
+                  "pm.test(\"상태 코드가 200이고 action이 play다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.action).to.eql(\"play\");",
+                  "});",
+                  "pm.test(\"지정 곡 후보가 없다\", function () {",
+                  "  pm.expect(designated.length).to.eql(0);",
+                  "});",
+                  "pm.test(\"임베딩 후보가 하나 이상이고 지정 곡 후보의 뒤에만 있다\", function () {",
+                  "  pm.expect(embedding.length).to.be.at.least(1);",
+                  "  pm.expect(designated.length + embedding.length).to.eql(candidates.length);",
+                  "  candidates.slice(designated.length).forEach((c) => {",
+                  "    pm.expect(c.selection_reason).to.eql(\"embedding\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"임베딩 후보는 예시 곡의 구간이고 서명된 주소와 저작자 표기가 있다\", function () {",
+                  "  embedding.forEach((c) => {",
+                  "    pm.expect(c.recommendation_id).to.be.a(\"string\");",
+                  "    pm.expect(c.track.id).to.eql(\"sample_moonlight_sonata\");",
+                  "    pm.expect(c.track.spotify_track_id).to.be.null;",
+                  "    pm.expect(c.track.audio_url).to.match(/^https:\\/\\/[^\\/]+\\.r2\\.cloudflarestorage\\.com\\//);",
+                  "    pm.expect(c.track.audio_url).to.include(\"X-Amz-Signature=\");",
+                  "    pm.expect(c.track.audio_url_expires_at).to.match(/Z$/);",
+                  "    pm.expect(c.track.duration_ms).to.eql(335539);",
+                  "    pm.expect(c.track.segment.start_ms).to.be.below(c.track.segment.end_ms);",
+                  "    pm.expect(c.track.license).to.eql(\"CC-PDM-1.0\");",
+                  "    pm.expect(c.track.attribution).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.track.liked).to.be.false;",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "P5 · 언급된 곡이 둘인 장면 (1장, 문장 32~41) → 200 play",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 32,\n  \"last_sentence_idx\": 41,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "이 장면의 언급된 곡은 Clair de lune(Spotify 트랙 ID 있음)과 Arirang(ID 없음)이다. 지정 곡 후보는 Clair de lune 하나뿐이고 맨 앞에 있다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const candidates = body.candidates || [];",
+                  "const designated = candidates.filter((c) => c.selection_reason === \"designated\");",
+                  "const embedding = candidates.filter((c) => c.selection_reason === \"embedding\");",
+                  "pm.test(\"상태 코드가 200이고 action이 play다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.action).to.eql(\"play\");",
+                  "});",
+                  "pm.test(\"지정 곡 후보가 맨 앞에 하나 있고 Spotify 트랙 ID가 예시 책 묶음에 넣은 값이다\", function () {",
+                  "  pm.expect(designated.length).to.eql(1);",
+                  "  pm.expect(candidates[0].selection_reason).to.eql(\"designated\");",
+                  "  pm.expect(candidates[0].track.spotify_track_id).to.eql(\"6Er8Fz6fuZNi5cvwQjv1ya\");",
+                  "  pm.expect(candidates[0].track.title).to.eql(\"Clair de lune\");",
+                  "  pm.expect(candidates[0].track.artist).to.eql(\"Claude Debussy\");",
+                  "});",
+                  "pm.test(\"지정 곡 후보의 나머지 필드는 null이고 liked는 false다\", function () {",
+                  "  const track = candidates[0].track;",
+                  "  [\"id\", \"audio_url\", \"audio_url_expires_at\", \"duration_ms\", \"segment\", \"license\", \"attribution\"].forEach((key) => {",
+                  "    pm.expect(track[key], key).to.be.null;",
+                  "  });",
+                  "  pm.expect(track.liked).to.be.false;",
+                  "});",
+                  "pm.test(\"임베딩 후보가 하나 이상이고 지정 곡 후보의 뒤에만 있다\", function () {",
+                  "  pm.expect(embedding.length).to.be.at.least(1);",
+                  "  pm.expect(designated.length + embedding.length).to.eql(candidates.length);",
+                  "  candidates.slice(designated.length).forEach((c) => {",
+                  "    pm.expect(c.selection_reason).to.eql(\"embedding\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"임베딩 후보는 예시 곡의 구간이고 서명된 주소와 저작자 표기가 있다\", function () {",
+                  "  embedding.forEach((c) => {",
+                  "    pm.expect(c.recommendation_id).to.be.a(\"string\");",
+                  "    pm.expect(c.track.id).to.eql(\"sample_moonlight_sonata\");",
+                  "    pm.expect(c.track.spotify_track_id).to.be.null;",
+                  "    pm.expect(c.track.audio_url).to.match(/^https:\\/\\/[^\\/]+\\.r2\\.cloudflarestorage\\.com\\//);",
+                  "    pm.expect(c.track.audio_url).to.include(\"X-Amz-Signature=\");",
+                  "    pm.expect(c.track.audio_url_expires_at).to.match(/Z$/);",
+                  "    pm.expect(c.track.duration_ms).to.eql(335539);",
+                  "    pm.expect(c.track.segment.start_ms).to.be.below(c.track.segment.end_ms);",
+                  "    pm.expect(c.track.license).to.eql(\"CC-PDM-1.0\");",
+                  "    pm.expect(c.track.attribution).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.track.liked).to.be.false;",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. 예외 요청 (E1~E4)",
+      "item": [
+        {
+          "name": "E1 · 없는 책 → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 1,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/no-such-book/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "no-such-book",
+                "position"
+              ]
+            },
+            "description": "NOT_FOUND"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 404이고 code가 NOT_FOUND다\", function () {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"NOT_FOUND\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "E2 · 챕터의 범위 밖의 문장 (1장, 문장 60~69) → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 60,\n  \"last_sentence_idx\": 69,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "VALIDATION_ERROR. 문장 69는 2장의 첫 문장이다. detail의 field는 last_sentence_idx 하나다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 400이고 code가 VALIDATION_ERROR다\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"VALIDATION_ERROR\");",
+                  "});",
+                  "pm.test(\"detail이 가리키는 필드가 last_sentence_idx뿐이다\", function () {",
+                  "  const detail = pm.response.json().detail || [];",
+                  "  pm.expect(detail.map((d) => d.field)).to.eql([\"last_sentence_idx\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "E3 · 형식이 틀린 본문 (chapter_no가 문자열 \"1\") → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": \"1\",\n  \"first_sentence_idx\": 1,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "VALIDATION_ERROR. detail의 field는 chapter_no다. 문자열을 정수로 바꿔 받지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 400이고 code가 VALIDATION_ERROR다\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"VALIDATION_ERROR\");",
+                  "});",
+                  "pm.test(\"detail이 가리키는 필드가 chapter_no뿐이다\", function () {",
+                  "  const detail = pm.response.json().detail || [];",
+                  "  pm.expect(detail.map((d) => d.field)).to.eql([\"chapter_no\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "E4 · 쿠키 없음 → 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 1,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "NOT_AUTHENTICATED. Cookie 헤더를 붙이지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 401이고 code가 NOT_AUTHENTICATED다\", function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"NOT_AUTHENTICATED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. 서명된 주소 (S1)",
+      "item": [
+        {
+          "name": "S1 · 서명된 주소 (Range: bytes=0-1023) → 206",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Range",
+                "value": "bytes=0-1023",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{audio_url}}"
+            },
+            "description": "받는 곳은 백엔드가 아니라 R2다. 응답 헤더의 Content-Range가 bytes 0-1023/으로 시작하고 Access-Control-Allow-Origin이 origin 변수의 값이다. P1을 먼저 보내야 주소가 변수에 담긴다. 쿠키를 붙이지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 206이다\", function () {",
+                  "  pm.response.to.have.status(206);",
+                  "});",
+                  "pm.test(\"Content-Range가 bytes 0-1023/으로 시작한다\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Content-Range\")).to.match(/^bytes 0-1023\\//);",
+                  "});",
+                  "pm.test(\"Access-Control-Allow-Origin이 origin 변수의 값이다\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"Access-Control-Allow-Origin\")).to.eql(pm.collectionVariables.get(\"origin\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

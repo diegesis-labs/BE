@@ -20,6 +20,7 @@ tests/admin/test_books_router_integration.py가 본다.
 import ast
 import logging
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -30,9 +31,12 @@ from fastapi import APIRouter, FastAPI
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
+from app.admin.books_schemas import AdminMentionedTrack
 from app.books.repository import get_books_repository
 from app.core import security
 from app.core.gate import get_login_lookup
+from app.core.ports import MentionedTrack, StreamingTrackRef
+from app.core.streaming import streaming_fields
 from app.main import create_app
 from tests.support.auth_fakes import FakeAuthStore
 from tests.support.books import FakeBookInspector
@@ -46,6 +50,7 @@ from tests.support.openapi import (
     resolve,
     response_schema,
 )
+from tests.support.streaming import ID1
 
 pytestmark = pytest.mark.usefixtures("app_env")
 
@@ -135,7 +140,7 @@ VERSION_FIELDS = {
     "chapters",
     "embedding_models",
 }
-MENTIONED_TRACK_FIELDS = {"title", "artist"}
+MENTIONED_TRACK_FIELDS = {"title", "artist", "spotify_track_id"}
 SCENE_FIELDS = {
     "id",
     "start_sentence_idx",
@@ -379,7 +384,7 @@ def test_chapter_scenes_carry_the_bundle_scene_id_and_nulls(client: TestClient) 
                 "tags": None if scene.tags is None else list(scene.tags),
                 "gems": None if scene.gems is None else list(scene.gems),
                 "mentioned_tracks": [
-                    {"title": track.title, "artist": track.artist}
+                    {"title": track.title, "artist": track.artist, "spotify_track_id": None}
                     for track in scene.mentioned_tracks
                 ],
                 "embedding_models": list(scene.embedding_models),
@@ -389,7 +394,11 @@ def test_chapter_scenes_carry_the_bundle_scene_id_and_nulls(client: TestClient) 
     }
     [_, second] = response.json()["scenes"]
     assert second["valence"] is None and second["tags"] is None
-    assert second["mentioned_tracks"][1] == {"title": "Michelle", "artist": None}
+    assert second["mentioned_tracks"][1] == {
+        "title": "Michelle",
+        "artist": None,
+        "spotify_track_id": None,
+    }
 
 
 def test_chapter_route_does_not_log_the_text_or_captions(
@@ -418,6 +427,79 @@ def test_chapter_route_does_not_log_the_text_or_captions(
     assert captions and [scene["caption"] for scene in body["scenes"]] == captions
     for value in (*texts, *captions):
         assert value not in caplog.text, value
+
+
+# --- TC-6.1.9 (응답) ------------------------------------------------------------
+
+# TC-6.1.4의 장면이 저장소에서 읽힌 모양. 쌍이 없는 곡(아티스트 있음), 쌍이 없는 곡(아티스트 없음),
+# 쌍이 (spotify, ID1)인 곡, 다시 쌍이 (spotify, ID1)인 곡이다. 제목은 넷이 서로 다르다.
+FOUR_TRACKS = (
+    MentionedTrack(title="Song A", artist="Artist A", refs=()),
+    MentionedTrack(title="Song B", artist=None, refs=()),
+    MentionedTrack(
+        title="Song C",
+        artist="Artist C",
+        refs=(StreamingTrackRef(service="spotify", track_id=ID1),),
+    ),
+    MentionedTrack(
+        title="Song D", artist=None, refs=(StreamingTrackRef(service="spotify", track_id=ID1),)
+    ),
+)
+
+
+def test_chapter_mentioned_tracks_carry_the_track_id_or_null_in_the_stored_order(
+    client: TestClient, inspector: FakeBookInspector
+) -> None:
+    """TC-6.1.9. 언급된 곡마다 키가 정확히 title, artist, spotify_track_id이고 값이 없으면 null이다.
+
+    기대값은 글자 그대로 적는다. 등록표의 기능(fields_from_refs)으로 만들면 경로와 등록표가 함께
+    틀려도 초록이다. 목록을 통째로 견주므로, null인 필드를 빼거나, 언제나 null을 담거나, 빈 문자열을
+    담거나, 같은 ID의 곡을 하나로 줄이거나, 순서를 바꾸거나, 계약에 없는 필드를 더하면 실패한다.
+    """
+    record = sample_chapter(2, 1)
+    first, *others = record.scenes
+    inspector.chapters = (
+        replace(record, scenes=(replace(first, mentioned_tracks=FOUR_TRACKS), *others)),
+    )
+
+    response = get(client, f"{SAMPLE_URL}/versions/2/chapters/1")
+
+    assert response.status_code == 200, response.text
+    scene = response.json()["scenes"][0]
+    assert scene["id"] == first.external_id
+    assert scene["mentioned_tracks"] == [
+        {"title": "Song A", "artist": "Artist A", "spotify_track_id": None},
+        {"title": "Song B", "artist": None, "spotify_track_id": None},
+        {"title": "Song C", "artist": "Artist C", "spotify_track_id": ID1},
+        {"title": "Song D", "artist": None, "spotify_track_id": ID1},
+    ]
+    assert [set(track) for track in scene["mentioned_tracks"]] == [MENTIONED_TRACK_FIELDS] * 4
+    assert inspector.calls == [("inspect_chapter", "sample-novel", 2, 1)]
+
+
+def test_every_registry_field_is_declared_on_the_mentioned_track_response() -> None:
+    """등록표의 모든 필드가 응답 형식(AdminMentionedTrack)에 선언되어 있다(ADR-075의 "고칠 곳").
+
+    서비스를 더할 때 표에만 줄을 더하고 응답 형식의 선언을 빠뜨리면, 그 서비스의 곡 ID가 응답에서
+    조용히 빠진다.
+    """
+    fields = streaming_fields()
+
+    # 전제: 표에 필드가 있다. 비어 있으면 아래 검사는 언제나 초록이다.
+    assert fields
+    assert set(fields) <= set(AdminMentionedTrack.model_fields)
+
+
+def test_books_router_does_not_name_any_streaming_service() -> None:
+    """경로 파일에는 서비스의 이름도 필드의 이름도 없다. 값은 등록표로 쌍에서 꺼낸다(ADR-075).
+
+    주석과 독스트링까지 보며, 대소문자를 가리지 않는다.
+    """
+    source = (ADMIN_DIR / "books_router.py").read_text(encoding="utf-8")
+
+    # 전제: 읽은 파일이 챕터 조회의 경로 파일이다.
+    assert "def get_chapter(" in source
+    assert "spotify" not in source.lower()
 
 
 # --- TC-4.5.11 (문서) ------------------------------------------------------------
@@ -501,7 +583,8 @@ def null_or(document: Mapping[str, Any], field: Mapping[str, Any]) -> Mapping[st
 def test_exactly_the_contract_nullable_fields_are_documented_as_nullable(
     document: dict[str, Any],
 ) -> None:
-    """TC-4.5.11. author, 평가 라벨 네 필드, mentioned_tracks의 artist만 null이 될 수 있다.
+    """TC-4.5.11, TC-6.1.9. author, 평가 라벨 네 필드, mentioned_tracks의 artist와
+    spotify_track_id만 null이 될 수 있다.
 
     null이 될 수 있는 필드를 문서에 null이 될 수 없다고 실으면, 프론트엔드가 만든 타입이 실제 응답과
     어긋난다. 빈 목록으로 담는 mentioned_tracks, scenes, embedding_models는 null이 될 수 없다.
@@ -517,7 +600,7 @@ def test_exactly_the_contract_nullable_fields_are_documented_as_nullable(
             "tags": strings,
             "gems": strings,
         },
-        "AdminMentionedTrack": {"artist": string},
+        "AdminMentionedTrack": {"artist": string, "spotify_track_id": string},
     }
 
     for name, schema in response_schemas(document).items():

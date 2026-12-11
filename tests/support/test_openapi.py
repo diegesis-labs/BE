@@ -368,3 +368,72 @@ def test_discriminator_it_cannot_check_is_an_error_rather_than_skipped(
 ) -> None:
     with pytest.raises(ValueError, match=match):
         mismatches(DOCUMENT, schema, {"kind": "book", "book": "b"})
+
+
+# --- format: uuid와 enum (위치 알림의 play 응답이 쓴다) -------------------------------------
+
+UUID_SCHEMA = {"type": "string", "format": "uuid"}
+REASON_SCHEMA = {"type": "string", "enum": ["designated", "embedding"]}
+LOWER_UUID = "2f6c1d7e-9a4b-4c3d-8e5f-6a7b8c9d0e1f"
+
+
+def test_uuid_format_accepts_the_lowercase_hyphenated_notation() -> None:
+    assert mismatches(DOCUMENT, UUID_SCHEMA, LOWER_UUID) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("abc", id="not-a-uuid"),
+        pytest.param("", id="empty"),
+        pytest.param(LOWER_UUID.upper(), id="uppercase"),
+        pytest.param(LOWER_UUID.replace("-", ""), id="no-hyphens"),
+        pytest.param("{" + LOWER_UUID + "}", id="braces"),
+        pytest.param("urn:uuid:" + LOWER_UUID, id="urn"),
+        pytest.param(LOWER_UUID + "0", id="one-char-longer"),
+    ],
+)
+def test_uuid_format_rejects_anything_but_the_lowercase_hyphenated_notation(value: str) -> None:
+    """uuid.UUID가 읽더라도 다시 문자열로 바꾼 것이 받은 값과 다르면 어긋난 것이다."""
+    found = mismatches(DOCUMENT, UUID_SCHEMA, value)
+
+    assert any("uuid" in problem for problem in found), (value, found)
+
+
+def test_uuid_format_still_checks_the_type() -> None:
+    found = mismatches(DOCUMENT, UUID_SCHEMA, 123)
+
+    assert any("문자열이 아니다" in problem for problem in found), found
+
+
+@pytest.mark.parametrize("value", ["designated", "embedding"])
+def test_enum_accepts_each_listed_value(value: str) -> None:
+    assert mismatches(DOCUMENT, REASON_SCHEMA, value) == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("random", id="not-listed"),
+        pytest.param("", id="empty"),
+        pytest.param("Designated", id="other-case"),
+        pytest.param(None, id="null"),
+    ],
+)
+def test_enum_rejects_values_that_are_not_listed(value: object) -> None:
+    found = mismatches(DOCUMENT, REASON_SCHEMA, value)
+
+    assert any("가운데 하나여야 한다" in problem for problem in found), (value, found)
+
+
+def test_enum_compares_the_type_as_well_as_the_value() -> None:
+    """true는 1과 같다고 보는 파이썬의 비교로 견주면 1만 받는 목록이 true를 받는다."""
+    assert mismatches(DOCUMENT, {"enum": [1]}, 1) == []
+    assert mismatches(DOCUMENT, {"enum": [1]}, True) != []
+
+
+def test_enum_value_of_the_wrong_type_is_reported() -> None:
+    """목록에 든 값이어도 type이 맞지 않으면 어긋난 것이다."""
+    found = mismatches(DOCUMENT, {"type": "integer", "enum": [1, "1"]}, "1")
+
+    assert any("정수가 아니다" in problem for problem in found), found

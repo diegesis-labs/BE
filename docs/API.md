@@ -753,6 +753,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - `current_recommendation_id`가 `null`도 아니고 UUID의 형식도 아닌 경우입니다.
     - `first_sentence_idx`나 `last_sentence_idx`가 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지를 벗어난 경우입니다.
     - `first_sentence_idx`가 `last_sentence_idx`보다 큰 경우입니다.
+    - 문장 인덱스가 범위를 벗어났거나 순서가 뒤바뀐 경우에는, 2.3절의 `detail`에 `chapter_no` 챕터의 범위를 벗어난 필드마다 항목을 하나씩 `first_sentence_idx`, `last_sentence_idx`의 순서로 담습니다. 두 값이 모두 그 챕터의 범위 안인데 `first_sentence_idx`가 `last_sentence_idx`보다 크면, `field`가 `last_sentence_idx`인 항목 하나를 담습니다.
 
   - **프론트엔드의 재생 규칙**: 후보 가운데 무엇을 틀지는 프론트엔드가 아래 규칙으로 정합니다([ADR-020](ADR.md#adr-020-위치-알림은-후보-k개를-돌려주고-프론트엔드가-재생할-곡을-고른다), [ADR-069](ADR.md#adr-069-지정-곡-후보의-형식과-순서)).
     1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. `designated`인 후보가 여럿이면 목록의 순서가 우선순위입니다. 맨 앞의 것을 재생하고, 그 곡을 재생할 수 없을 때에만 다음 `designated`인 후보로 넘어갑니다. `designated`인 후보가 없거나 모두 재생할 수 없으면 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
@@ -852,6 +853,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **Response Body** (`400 Bad Request`): 아래의 경우에 2.3절의 `VALIDATION_ERROR`를 응답합니다.
     - 본문이 JSON이 아니거나, 필드가 빠졌거나, 두 값이 정수가 아닌 경우입니다.
     - `first_sentence_idx`가 `chapter_no` 챕터의 범위, 곧 4.5절 응답에 있는 그 챕터의 `first_sentence_idx`부터 `last_sentence_idx`까지를 벗어난 경우입니다.
+    - `first_sentence_idx`가 `chapter_no` 챕터의 범위를 벗어난 경우에는, 2.3절의 `detail`에 `field`가 `first_sentence_idx`인 항목 하나를 담습니다.
   - **설명**
     - 저장한 값이 4.5절의 `last_position`입니다. 사용자와 책의 쌍마다 하나이며, 호출할 때마다 새 값으로 바뀝니다. 검증을 통과하지 못한 요청(`400`, `404`)은 저장된 값을 바꾸지 않습니다.
     - 위치 알림과는 서로 영향을 주지 않습니다. 위치 알림이 실패해도 읽은 위치는 저장되고, 다음 화면의 범위로 위치 알림을 미리 보내도 읽은 위치는 바뀌지 않습니다. 그래서 프론트엔드는 두 요청의 순서를 맞추지 않아도 됩니다.

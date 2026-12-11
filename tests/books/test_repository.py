@@ -132,8 +132,9 @@ def json_or_sql_null(value: str | None) -> object:
 def expected_scene(scene: SceneToStore) -> StoredScene:
     """넘긴 장면이 scenes에 저장되었을 때의 모양(docs/ARCHITECTURE.md 6절).
 
-    평가 라벨이 없으면 SQL의 NULL이고, mentioned_tracks는 {"title", "artist"}의 목록이며 언급된 곡이
-    없으면 빈 목록이다.
+    평가 라벨이 없으면 SQL의 NULL이고, mentioned_tracks는 {"title", "artist", "spotify_track_id"}의
+    목록이며 언급된 곡이 없으면 빈 목록이다. 이 파일의 책에는 곡 ID가 없으므로 spotify_track_id는
+    언제나 JSON의 null이다.
     """
     return StoredScene(
         start_sentence_idx=scene.start_sentence_idx,
@@ -144,7 +145,8 @@ def expected_scene(scene: SceneToStore) -> StoredScene:
         tags=SQL_NULL if scene.tags is None else list(scene.tags),
         gems=SQL_NULL if scene.gems is None else list(scene.gems),
         mentioned_tracks=[
-            {"title": track.title, "artist": track.artist} for track in scene.mentioned_tracks
+            {"title": track.title, "artist": track.artist, "spotify_track_id": None}
+            for track in scene.mentioned_tracks
         ],
     )
 
@@ -311,8 +313,12 @@ async def test_save_book_version_stores_the_book_as_version_1(
     for external_id in ("s1", "s2", "s3", "s4"):
         assert scenes[external_id].mentioned_tracks == []
     assert scenes["s5"].mentioned_tracks == [
-        {"title": "Norwegian Wood (This Bird Has Flown)", "artist": "The Beatles"},
-        {"title": "Michelle", "artist": None},
+        {
+            "title": "Norwegian Wood (This Bird Has Flown)",
+            "artist": "The Beatles",
+            "spotify_track_id": None,
+        },
+        {"title": "Michelle", "artist": None, "spotify_track_id": None},
     ]
 
     # 벡터는 장면마다 한 행이고, 장면마다 다른 넘긴 값이 32비트 실수의 오차 안에서 그대로 있다.

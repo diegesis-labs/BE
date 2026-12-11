@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.default_embedding_model import check_default_embedding_model
 from app.core.frontend_url import check_frontend_url, uses_https
 
 
@@ -58,11 +59,41 @@ class Settings(BaseSettings):
     # 서명된 주소의 유효 시간(초). 서명된 주소는 7일(604800초)보다 오래 유효할 수 없다.
     audio_url_ttl_seconds: int = Field(default=3600, ge=1, le=604800)
 
+    # 선곡(docs/CONFIGURATION.md 3.4절). 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대
+    # 수다. 지정 곡 후보는 이 수에 세지 않는다. 0 이하이면 벡터 검색의 후보가 언제나 없으므로 서버가
+    # 뜨지 않아야 한다. 상한은 3640이다. 후보의 선곡 기록을 SQL 한 문장으로 저장하는데, asyncpg가
+    # 한 문장에 받는 인자는 32,767개까지이고 한 행이 인자 9개를 쓴다.
+    recommendation_top_k: int = Field(default=10, ge=1, le=3640)
+    # 사용자의 선곡 설정이 생기기 전에 모든 사용자의 위치 알림이 후보를 고르는 임베딩 모델의
+    # 이름이다(ADR-072). 그 이름이 embedding_models에 등록되어 있는지는 여기서 확인하지 않는다.
+    # 모델은 테이블에 행을 더해 늘리며(docs/ARCHITECTURE.md 7절), 등록되지 않은 이름은 위치 알림이
+    # 실패로 알린다.
+    default_embedding_model: str = "muq-mulan"
+
+    # Spotify 연결(docs/CONFIGURATION.md 3.7절). R2의 값과 같은 방식으로, 세 값은 없거나 비어 있어도
+    # 서버가 뜬다. 그때는 Spotify 연결의 경로만 실패하며, 운영에서 값이 빠지는 것은
+    # scripts/prod_env.py가 막는다(ADR-073). 암호화 키가 Fernet의 키인지는 여기서 보지 않는다.
+    # 형식이 틀린 키로도 서버는 떠야 하고, 그 키를 가려 부를 때마다 실패하는 구현체를 넣는 것은
+    # Spotify 어댑터를 설정에서 만드는 곳이 한다.
+    spotify_client_id: str = ""
+    # google_client_secret과 같은 이유로 SecretStr로 둔다.
+    spotify_client_secret: SecretStr = SecretStr("")
+    spotify_token_encryption_key: SecretStr = SecretStr("")
+
     @field_validator("frontend_url")
     @classmethod
     def check_frontend_url(cls, value: str) -> str:
         """FRONTEND_URL의 모양을 확인한다. 판정은 app/core/frontend_url.py가 한다."""
         return check_frontend_url(value)
+
+    @field_validator("default_embedding_model")
+    @classmethod
+    def check_default_embedding_model(cls, value: str) -> str:
+        """DEFAULT_EMBEDDING_MODEL이 빈 값이거나 공백만 있는 값이면 거부한다.
+
+        판정은 app/core/default_embedding_model.py가 한다.
+        """
+        return check_default_embedding_model(value)
 
     @property
     def cookie_secure(self) -> bool:

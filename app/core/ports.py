@@ -1,16 +1,20 @@
 """핵심 로직이 바깥 세계에 기대하는 기능의 약속(포트). 구조는 docs/ARCHITECTURE.md 8절에 있다.
 
 이 파일에는 선언만 둔다. 포트는 특정 기술의 이름을 알지 못하며, 실제 구현은 app/adapters/의
-어댑터나 기능 폴더의 repository가 맡는다. 그 기능의 Epic이 필요한 포트만 여기에 더한다.
+어댑터나 기능 폴더의 repository가 맡는다. 그 기능의 Epic이 필요한 포트만 여기에 더한다. 바깥
+세계와 닿는 포트(IdentityProvider, BundleReader, ObjectStorage, Spotify 연결 service의
+SpotifyProvider와 TokenCipher)는 app/adapters/의 어댑터가 구현한다.
 
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
 로그인 service의 AuthStore, 묶음 적재 service의 BookStore와 MusicStore, 독자용 조회 service의
-BookReader, 관리자용 조회 service의 BookInspector와 TrackInspector)과 그 약속이 주고받는 레코드도
-포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
+BookReader와 ReadingProgressStore, 관리자용 조회 service의 BookInspector와 TrackInspector, 위치
+알림 service의 SceneReader, VectorSearch, RecommendationStore, Spotify 연결 service의
+SpotifyConnectionStore)과 그 약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이
+파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
@@ -215,6 +219,26 @@ class BundleReader(Protocol):
         ...
 
 
+# --- 스트리밍 서비스 (ADR-075) ------------------------------------------------------------
+
+# 스트리밍 서비스의 이름. 타입 검사에만 쓰는 이름이며, 실행할 때에는 등록표(app/core/streaming.py)에
+# 있는 이름이면 쌍의 서비스로 받는다. 서비스를 더할 때 여기에 값 하나와 등록표에 한 줄을 더한다.
+StreamingService = Literal["spotify"]
+
+
+@dataclass(frozen=True)
+class StreamingTrackRef:
+    """스트리밍 서비스의 곡 하나를 가리키는 값. 서비스의 이름과 그 서비스의 곡 ID의 쌍이다(ADR-075).
+
+    이 값은 서비스의 이름이 붙은 필드를 알지 못한다. 서비스마다의 필드 이름과 곡 ID의 형식은 등록표
+    (app/core/streaming.py)에만 있으며, 묶음의 항목, 저장된 JSON, 응답, 선곡 기록의 열과 이 값
+    사이는 등록표의 기능으로 바꾼다. track_id는 형식을 지난 값을 받은 글자 그대로 담는다.
+    """
+
+    service: StreamingService
+    track_id: str
+
+
 # --- 책 저장 (ADR-048) ----------------------------------------------------------------
 
 
@@ -228,10 +252,16 @@ class EmbeddingModelInfo:
 
 @dataclass(frozen=True)
 class MentionedTrack:
-    """장면의 본문에 직접 언급된 곡 하나. 받은 문자열을 그대로 담는다(ADR-042)."""
+    """장면의 본문에 직접 언급된 곡 하나. 받은 문자열을 그대로 담는다(ADR-042).
+
+    refs는 그 곡을 스트리밍 서비스에서 가리키는 쌍의 목록이며 등록표(app/core/streaming.py)의
+    순서다. 쌍이 없는 곡은 빈 튜플이며, 쌍을 넘기지 않고 만들면 빈 튜플이 된다. 서비스마다의
+    필드는 등록표의 필드이고, 이 레코드는 그 이름을 알지 못한다(ADR-068, ADR-075).
+    """
 
     title: str
     artist: str | None
+    refs: tuple[StreamingTrackRef, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -556,6 +586,43 @@ class BookReader(Protocol):
 
         그런 책이 없거나 그 책의 최신 버전에 chapter_no의 챕터가 없으면 None이다. 본문은 저장된
         chapters.content의 paragraphs 그대로이며, 문단이나 문장을 다시 나누지 않는다(ADR-012).
+        """
+        ...
+
+
+# --- 읽은 위치 (ADR-070, ADR-072) -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReadingPosition:
+    """사용자가 책 한 권에서 마지막으로 본 페이지의 챕터 번호와 첫 문장 인덱스."""
+
+    chapter_no: int
+    first_sentence_idx: int
+
+
+class ReadingProgressStore(Protocol):
+    """독자용 service(app/books/service.py)가 읽은 위치를 저장하고 읽는 곳(ADR-070, ADR-072).
+
+    app/books/repository.py의 저장소가 BookStore, BookReader, BookInspector와 함께 구조적으로
+    만족한다. 그래서 메서드의 이름은 그 세 포트의 것과 겹치지 않는다.
+
+    - 읽은 위치는 사용자와 책의 쌍마다 하나다. 다른 사용자나 다른 책의 값을 건드리지 않는다.
+    - 검증을 마친 값만 받는다. 책이나 챕터가 있는지, 문장 인덱스가 범위 안인지를 이 포트가 다시
+      확인하지 않는다. 검증은 service의 일이다.
+    - 커밋하지 않는다. 트랜잭션은 요청마다의 데이터베이스 세션이 끝낸다.
+    - 책을 읽는 포트 BookReader와 따로다. BookReader에는 쓰는 기능을 더하지 않는다(ADR-070).
+    """
+
+    async def save_position(self, user_id: UUID, book_id: str, position: ReadingPosition) -> None:
+        """그 사용자와 책의 쌍에 읽은 위치를 저장한다. 값이 없으면 넣고, 있으면 바꾼다."""
+        ...
+
+    async def get_position(self, user_id: UUID, book_id: str) -> ReadingPosition | None:
+        """그 사용자와 책의 쌍에 저장된 읽은 위치. 저장한 적이 없으면 None이다.
+
+        예외를 던지지 않는다. 저장된 값을 그대로 돌려주며, 그 값이 책의 최신 버전의 범위 안인지는
+        가리지 않는다. 가리는 일은 service가 한다.
         """
         ...
 
@@ -936,4 +1003,406 @@ class TrackInspector(Protocol):
         그런 곡이 없거나 그 곡에 version_no의 버전이 없으면 None이다. 구간이 없는 버전은 None이
         아니다.
         """
+        ...
+
+
+# --- 위치 알림 (ADR-070, ADR-071, ADR-072, ADR-075) ---------------------------------------
+
+
+@dataclass(frozen=True)
+class SceneSpan:
+    """보이는 범위와 겹치는 장면 하나.
+
+    id는 데이터베이스의 장면 ID(scenes.id)다. 묶음의 장면 ID(external_id)가 아니다. 범위는 저장된
+    값 그대로이며 챕터의 범위로 자르지 않는다. mentioned_tracks는 묶음에 적힌 순서 그대로이고,
+    곡마다 쌍(refs)을 함께 담는다. 언급된 곡이 없으면 빈 튜플이다(ADR-068, ADR-075).
+    """
+
+    id: UUID
+    start_sentence_idx: int
+    end_sentence_idx: int
+    mentioned_tracks: tuple[MentionedTrack, ...]
+
+
+@dataclass(frozen=True)
+class ChapterScenes:
+    """책의 최신 버전에서 챕터 하나의 문장 범위와, 받은 범위와 겹치는 그 버전의 장면.
+
+    첫 문장 인덱스와 마지막 문장 인덱스는 챕터의 양 끝 문장이며 둘 다 챕터에 든다. service는 이
+    범위로 받은 범위가 챕터 안에 있는지를 가린다. scenes는 start_sentence_idx의 오름차순이고, 같으면
+    장면 ID의 순서다. 겹치는 장면이 없으면 빈 튜플이다.
+    """
+
+    first_sentence_idx: int
+    last_sentence_idx: int
+    scenes: tuple[SceneSpan, ...]
+
+
+class SceneReader(Protocol):
+    """위치 알림 service(app/recommendation/service.py)가 장면을 읽는 곳(ADR-070, ADR-072).
+
+    app/books/repository.py의 BooksRepository가 BookStore, BookReader, BookInspector,
+    ReadingProgressStore와 함께 구조적으로 만족하고, app/recommendation/router.py가 그 의존성 함수로
+    넣는다(ADR-033, ADR-070). 그래서 메서드의 이름은 그 네 포트의 것과 겹치지 않는다.
+
+    - 언제나 is_current인 버전에서만 챕터와 장면을 찾는다. 옛 버전의 장면과 다른 책의 장면은 나오지
+      않는다(ADR-072).
+    - 장면이 받은 범위와 겹친다는 것은 장면의 start_sentence_idx가 받은 last_sentence_idx 이하이고,
+      장면의 end_sentence_idx가 받은 first_sentence_idx 이상이라는 뜻이다. 한 문장만 겹쳐도 겹치는
+      것이고, 맞닿기만 한 장면은 겹치지 않는다.
+    - 받은 범위가 그 챕터 안에 있는지, 순서가 뒤바뀌었는지는 검사하지 않는다. 그것은 돌려받은
+      챕터의 범위로 service가 가린다. 장면을 챕터의 범위로 다시 자르지도 않는다.
+    - 데이터베이스가 담을 수 없는 값을 받아도 데이터베이스의 오류를 올리지 않는다(ADR-054). U+0000이
+      든 책 ID와 32비트 정수를 넘는 챕터 번호는 None이다. 32비트나 64비트 정수를 넘는 문장
+      인덱스는 오류 없이 챕터의 범위를 돌려주며, 그때의 scenes의 내용은 정하지 않는다(service가 범위
+      위반으로 끝내므로 쓰이지 않는다).
+    - 두 기능은 각각 SQL 한 문장으로 읽는다. 장면의 수와 상관없이 같다.
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다. 사용자 ID를 받지 않는다.
+    """
+
+    async def find_scenes(
+        self, book_id: str, chapter_no: int, first_sentence_idx: int, last_sentence_idx: int
+    ) -> ChapterScenes | None:
+        """그 책의 최신 버전에서 chapter_no의 챕터의 문장 범위와, 받은 범위와 겹치는 장면.
+
+        그런 책이 없거나 그 책의 최신 버전에 chapter_no의 챕터가 없으면 None이다. 겹치는 장면이
+        없으면 None이 아니라 scenes가 빈 튜플인 값이다. scenes는 start_sentence_idx의
+        오름차순이고, 같으면 장면 ID의 순서다. 언급된 곡은 묶음에 적힌 순서 그대로이며 쌍(refs)을
+        함께 담는다.
+        """
+        ...
+
+    async def get_scene_vector(
+        self, scene_id: UUID, embedding_model_id: int
+    ) -> Sequence[float] | None:
+        """그 장면에 저장된 그 모델의 벡터. 없으면 None이다.
+
+        없는 장면, 다른 모델의 벡터만 있는 장면이 모두 None이다. 다른 모델의 벡터를 대신 돌려주지
+        않는다. 벡터는 저장된 값 그대로이며 이미 길이가 1이다(ADR-045).
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class SegmentMatch:
+    """벡터 검색이 찾은 구간 하나와 그 구간이 든 곡의 정보.
+
+    - 곡의 정보(곡 ID, 제목, 아티스트, 길이, 라이선스, 저작자 표기)는 tracks의 값이다. audio_key는
+      그 곡의 음원 키(tracks.storage_key)이며, service가 이 키로 서명된 주소를 발급한다(ADR-062).
+    - segment_id는 데이터베이스의 구간 ID(track_segments.id)다. 묶음의 구간 ID(external_id)가
+      아니다. start_ms와 end_ms는 저장된 값 그대로다.
+    - similarity는 장면의 벡터와 구간의 벡터의 코사인 유사도, 곧 1 − 코사인 거리다. 1에 가까울수록
+      가깝다(ADR-071).
+    """
+
+    track_id: str
+    title: str
+    artist: str
+    duration_ms: int
+    license: str
+    attribution: str
+    audio_key: str
+    segment_id: UUID
+    start_ms: int
+    end_ms: int
+    similarity: float
+
+
+class VectorSearch(Protocol):
+    """위치 알림 service(app/recommendation/service.py)가 장면의 벡터와 가까운 구간을 찾는 곳.
+
+    app/music/repository.py의 MusicRepository가 MusicStore, TrackInspector와 함께 구조적으로
+    만족하고, app/recommendation/router.py가 그 의존성 함수로 넣는다(ADR-070). 그래서 메서드의
+    이름은 그 두 포트의 것과 겹치지 않는다. app/adapters/에 벡터 검색의 어댑터를 두지 않는다.
+
+    - 대상은 곡마다 현재 버전(is_current)의 구간 가운데 그 모델의 벡터가 있는 것이다. is_excluded인
+      곡의 구간, 옛 버전의 구간, 다른 모델의 벡터만 있는 구간은 나오지 않는다(ADR-060, D-62).
+    - 코사인 거리가 가까운 순서로 k개까지 돌려준다. 거리가 같으면 구간 ID(track_segments.id)의
+      순서다. 그래서 같은 입력에는 언제나 같은 결과다. 조건에 맞는 구간이 k개보다 적으면 있는
+      만큼, 하나도 없으면 빈 목록이다. 벡터 인덱스 없이 모든 구간과 정확하게 비교한다(ADR-019).
+    - 한 곡에서 나온 여러 구간이 함께 나올 수 있으며 걸러 내지 않는다(ARCHITECTURE.md 4절).
+    - 곡의 정보는 검색과 같은 문장으로 읽는다. 검색은 k와 구간의 수에 상관없이 SQL 한 문장이다.
+    - 사용자 ID를 받지 않는다. 싫어요한 구간을 빼는 조건은 반응 기록 Epic이 이 포트를 고치며
+      넣는다.
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다.
+    """
+
+    async def search_segments(
+        self, vector: Sequence[float], embedding_model_id: int, k: int
+    ) -> list[SegmentMatch]:
+        """vector와 코사인 거리가 가까운 순서로, 그 모델의 벡터가 있는 구간을 k개까지 돌려준다.
+
+        k는 1 이상의 값으로 부른다(설정 RECOMMENDATION_TOP_K가 지킨다). vector는 그 모델의
+        벡터이며, 차원이 그 모델의 것과 같다.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class DesignatedCandidate:
+    """선곡 기록으로 저장할 지정 곡 후보 하나(selection_reason이 designated인 행).
+
+    refs는 그 곡을 스트리밍 서비스에서 가리키는 쌍이며 하나 이상이다. 쌍이 없는 곡은 후보가 되지
+    않으므로, 부르는 쪽이 빈 refs로 만들지 않는다. 쌍을 선곡 기록의 열로 옮기는 일은 저장소가
+    등록표(app/core/streaming.py)로 한다. 이 레코드는 서비스의 이름이 붙은 필드를 알지 못한다
+    (ADR-069, ADR-075).
+    """
+
+    refs: tuple[StreamingTrackRef, ...]
+
+
+@dataclass(frozen=True)
+class EmbeddingCandidate:
+    """선곡 기록으로 저장할 임베딩 후보 하나(selection_reason이 embedding인 행).
+
+    track_id와 segment_id는 벡터 검색이 찾은 곡 ID와 데이터베이스의 구간 ID이고, similarity는
+    그 구간과 장면의 코사인 유사도다(ADR-071).
+    """
+
+    track_id: str
+    segment_id: UUID
+    similarity: float
+
+
+# 선곡 기록으로 저장할 후보 하나. 뽑힌 이유(selection_reason)의 두 갈래와 같다(ADR-071).
+CandidateToStore = DesignatedCandidate | EmbeddingCandidate
+
+
+class RecommendationStore(Protocol):
+    """위치 알림 service(app/recommendation/service.py)가 선곡 기록을 다루는 곳(ADR-070, ADR-071).
+
+    app/recommendation/repository.py의 RecommendationRepository가 구조적으로 만족하고,
+    app/recommendation/router.py가 그 의존성 함수로 넣는다(ADR-033, ADR-070). 커밋하지 않는다.
+    트랜잭션의 경계는 요청의 데이터베이스 세션이 정한다(ADR-072).
+    """
+
+    async def find_embedding_model_id(self, name: str) -> int | None:
+        """그 이름의 임베딩 모델의 ID. 등록되어 있지 않으면 None이다.
+
+        부를 때마다 저장소에서 읽는다. 읽은 값을 담아 두지 않는다(ADR-043).
+        """
+        ...
+
+    async def save_candidates(
+        self,
+        *,
+        user_id: UUID,
+        scene_id: UUID,
+        embedding_model_id: int,
+        candidates: Sequence[CandidateToStore],
+    ) -> list[UUID]:
+        """받은 후보들을 한 후보 목록의 선곡 기록으로 저장하고, 선곡 ID를 받은 순서대로 돌려준다.
+
+        - rank_idx는 받은 순서대로 0부터이고, 한 번의 호출로 저장한 행은 같은 candidate_list_id를
+          가진다. 선곡 ID, candidate_list_id, rank_idx는 저장소가 만든다.
+        - 모든 행에 embedding_model_id를 남긴다. 지정 곡의 행에도 남긴다(ADR-071).
+        - DesignatedCandidate는 쌍을, EmbeddingCandidate는 곡과 구간과 유사도를 남긴다.
+        - 빈 목록을 받으면 아무것도 저장하지 않고 빈 목록을 돌려준다.
+        """
+        ...
+
+    async def find_scene_id(self, recommendation_id: UUID, user_id: UUID) -> UUID | None:
+        """선곡 ID와 사용자가 모두 맞는 선곡 기록의 장면 ID. 그런 기록이 없으면 None이다.
+
+        없는 선곡 ID와 다른 사용자의 선곡 ID는 구별되지 않으며 둘 다 None이다(ADR-072). 그 기록의
+        장면이 옛 버전의 장면이어도 그 장면 ID를 그대로 돌려준다.
+        """
+        ...
+
+
+# --- Spotify 연결 (ADR-073, ADR-075) ---------------------------------------------------
+#
+# 네 예외는 서로 상속하지 않고 모두 Exception을 바로 상속한다. Spotify 연결의 service가 "그 연결을
+# 더는 받지 않는다"(연결을 지운다)와 "일반 실패"(연결을 그대로 둔다)를 타입으로 가르므로, 한쪽이
+# 다른 쪽의 하위 클래스이면 잡는 순서에 따라 연결이 잘못 지워지거나 남는다.
+#
+# 네 예외의 메시지에는 원인만 적는다. access token, refresh token, 인가 코드, client secret, 암호화
+# 키, 암호문, 응답의 본문을 넣지 않는다. 메시지가 로그와 오류 응답에 남을 수 있기 때문이다.
+
+
+class SpotifyError(Exception):
+    """Spotify와의 통신이나 응답의 일반 실패.
+
+    시간 초과, 연결 실패, 오류 응답, 해석할 수 없는 응답이 모두 이것이다. 부르는 쪽은 연결을
+    그대로 둔다. 어댑터는 httpx의 예외를 그대로 올리지 않고 이것으로 바꾼다(ADR-073).
+    """
+
+
+class SpotifyGrantRevokedError(Exception):
+    """Spotify가 그 refresh token을 더는 받지 않는다(invalid_grant).
+
+    refresh token으로 access token을 받을 때에만 난다. 부르는 쪽은 그 연결을 지운다. 상태 코드만
+    보고 가르지 않으며, 그 밖의 실패는 SpotifyError다(ADR-073).
+    """
+
+
+class SpotifyNotConfiguredError(Exception):
+    """설정값이 없거나 맞지 않아 Spotify 연결을 쓸 수 없다.
+
+    메시지에는 문제가 된 설정값의 이름만 넣고 값은 넣지 않는다(ADR-073).
+    """
+
+
+class TokenDecryptError(Exception):
+    """복호화할 수 없는 값이다. 다른 키로 만든 값이거나 깨진 값이다.
+
+    어댑터는 암호화 도구의 예외를 그대로 올리지 않고 이것으로 바꾼다. 메시지에 받은 값을 넣지
+    않는다(ADR-073).
+    """
+
+
+@dataclass(frozen=True)
+class SpotifyTokens:
+    """인가 코드를 바꿔 받은 토큰과 사용자가 동의한 권한.
+
+    scope는 Spotify가 응답한 권한이며 공백으로 나눈 문자열이다. 백엔드가 요청한 권한이 아니다.
+    토큰은 repr에 드러나지 않는다. 레코드가 로그나 예외의 문구에 찍혀도 값이 남지 않게 하기
+    위해서다. 같음의 비교에는 토큰도 든다.
+    """
+
+    access_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
+    scope: str
+
+
+@dataclass(frozen=True)
+class SpotifyAccessToken:
+    """refresh token으로 받은 access token과 그 유효 시간(초).
+
+    refresh_token은 Spotify가 새 refresh token을 함께 주었을 때에만 그 값이고, 주지 않았으면
+    None이다. 없을 때 옛 값을 담지 않는다. 토큰은 repr에 드러나지 않는다.
+    """
+
+    access_token: str = field(repr=False)
+    expires_in_seconds: int
+    refresh_token: str | None = field(repr=False)
+
+
+class SpotifyProvider(Protocol):
+    """Spotify의 계정 서비스와 통신하는 바깥 서비스(docs/ARCHITECTURE.md 8절, ADR-073).
+
+    app/adapters/spotify.py의 어댑터가 구조적으로 만족하며, create_app()이 app/core/spotify.py의
+    set_spotify_provider_factory로 넣는다. 부르는 쪽은 get_spotify_provider로 받는다.
+
+    - 이름과 기능은 Spotify가 하는 일 그대로다. 서비스의 이름을 받는 매개변수나 다른 스트리밍
+      서비스와 함께 쓸 공통 상위 인터페이스를 두지 않는다(ADR-075).
+    - 곡을 재생하거나 검색하는 기능, 프로필을 돌려주는 기능이 없다. 백엔드는 Spotify의 재생 API와
+      검색 API를 부르지 않는다(ADR-073).
+    - 설정이 맞지 않을 때의 구현체는 다섯 기능 모두 SpotifyNotConfiguredError를 던진다.
+    """
+
+    def ensure_configured(self) -> None:
+        """쓸 수 있는 상태인지 확인한다. 네트워크에 요청하지 않는다.
+
+        쓸 수 있으면 아무 일도 하지 않고, 설정값이 비어 있거나 맞지 않으면
+        SpotifyNotConfiguredError를 던진다.
+        """
+        ...
+
+    def authorization_url(self, *, state: str) -> str:
+        """state를 붙인 Spotify 동의 화면의 주소.
+
+        네트워크에 요청하지 않으며, 주소에 client secret을 담지 않는다.
+        """
+        ...
+
+    async def exchange_code(self, code: str) -> SpotifyTokens:
+        """인가 코드를 access token, refresh token, 동의한 권한으로 바꾼다.
+
+        셋 가운데 하나라도 응답에 없으면 실패다. 통신의 실패, 오류 응답, 해석할 수 없는 응답은 모두
+        SpotifyError다. 이 기능은 SpotifyGrantRevokedError를 던지지 않는다.
+        """
+        ...
+
+    async def is_registered(self, access_token: str) -> bool:
+        """그 access token의 계정이 이 앱에 등록되어 있으면 True, 등록되어 있지 않으면 False다.
+
+        그 밖의 응답과 통신의 실패는 SpotifyError다. Spotify가 준 프로필의 내용은 돌려주지도
+        남기지도 않는다.
+        """
+        ...
+
+    async def refresh_access_token(self, refresh_token: str) -> SpotifyAccessToken:
+        """refresh token으로 access token과 유효 시간(초)을 받는다.
+
+        Spotify가 새 refresh token을 함께 주었으면 refresh_token에 담고, 주지 않았으면 None이다.
+        받은 값을 버리지 않고, 없을 때 옛 값을 새 값인 것처럼 담지 않는다. Spotify가 그 refresh
+        token을 더는 받지 않는다고 답하면 SpotifyGrantRevokedError, 그 밖의 실패는 SpotifyError다.
+        """
+        ...
+
+
+class TokenCipher(Protocol):
+    """토큰을 암호화하고 복호화하는 도구(docs/ARCHITECTURE.md 8절, ADR-073, ADR-075).
+
+    app/adapters/token_cipher.py의 어댑터가 구조적으로 만족하며, create_app()이
+    app/core/spotify.py의 set_token_cipher_factory로 넣는다. 부르는 쪽은 get_token_cipher로 받는다.
+
+    - 서비스를 모른다. 문자열을 받아 문자열을 돌려주며, 이름과 시그니처에 서비스의 이름이 없다.
+      스트리밍 서비스들이 함께 쓰는 도구이기 때문이다(ADR-075).
+    - 두 기능 모두 동기 함수이고 네트워크에 요청하지 않는다.
+    - 설정이 맞지 않을 때의 구현체는 두 기능 모두 SpotifyNotConfiguredError를 던진다.
+    """
+
+    def encrypt(self, plaintext: str) -> str:
+        """평문을 암호문으로 바꾼다. 암호문은 평문을 담고 있지 않다."""
+        ...
+
+    def decrypt(self, ciphertext: str) -> str:
+        """암호문을 평문으로 되돌린다.
+
+        다른 키로 만든 값이나 깨진 값이면 TokenDecryptError를 던진다.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class SpotifyConnection:
+    """사용자 한 명의 Spotify 연결(spotify_connections의 행 하나).
+
+    refresh_token_encrypted는 TokenCipher로 암호화한 refresh token이고, scope는 사용자가 동의한
+    권한이다. 암호문도 repr에 드러나지 않는다.
+    """
+
+    refresh_token_encrypted: str = field(repr=False)
+    scope: str
+
+
+class SpotifyConnectionStore(Protocol):
+    """Spotify 연결의 service(app/spotify/service.py)가 연결을 저장하는 곳(ADR-033, ADR-073).
+
+    app/spotify/repository.py의 저장소가 구조적으로 만족하고, app/spotify/router.py가 그 의존성
+    함수로 넣는다.
+
+    - 받고 돌려주는 토큰은 암호문뿐이다. 기능이 받는 것은 사용자의 ID, 암호문, 권한뿐이며, 평문의
+      토큰이나 서비스의 이름을 받는 인자가 없다. 그래서 평문의 토큰을 데이터베이스에 넘기는 코드를
+      쓸 수 없다(ADR-073, ADR-075).
+    - access token, 만료 시각, Spotify의 프로필을 다루는 기능이 없고, 연결 여부만 조회하는 기능도
+      없다. 읽는 길은 잠그고 읽는 기능 하나다(ADR-073).
+    - 네 기능은 커밋하지 않는다. 트랜잭션의 끝은 요청의 데이터베이스 세션이 정한다.
+    """
+
+    async def lock_connection(self, user_id: UUID) -> SpotifyConnection | None:
+        """그 사용자의 연결 한 줄을 잠그고 읽는다(SELECT … FOR UPDATE).
+
+        다른 트랜잭션이 그 줄을 잠그고 있으면 끝날 때까지 기다린 뒤, 그때 저장되어 있는 값을
+        돌려준다. 연결이 없으면 기다리지 않고 None이다. 잠금은 트랜잭션이 끝날 때 풀린다.
+        """
+        ...
+
+    async def upsert_connection(
+        self, user_id: UUID, *, refresh_token_encrypted: str, scope: str
+    ) -> None:
+        """그 사용자의 연결을 넣거나, 이미 있으면 암호문, 권한, updated_at을 바꾼다.
+
+        created_at은 그대로 둔다. 사용자마다 한 줄을 지킨다.
+        """
+        ...
+
+    async def update_refresh_token(self, user_id: UUID, refresh_token_encrypted: str) -> None:
+        """그 사용자의 연결의 암호문과 updated_at만 바꾼다. 권한은 그대로 둔다."""
+        ...
+
+    async def delete_connection(self, user_id: UUID) -> None:
+        """그 사용자의 연결만 지운다. 연결이 없어도 오류를 내지 않는다."""
         ...

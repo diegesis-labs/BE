@@ -7,7 +7,8 @@ BundleReader가 읽은 묶음(ReadBundle)을 받아 규격에 맞는지 검사�
 2. manifest.json. 필수 필드와 타입, book.id의 형식, 등록된 임베딩 모델과의 대조, files의 짝.
 3. sentences.jsonl. 필수 필드와 타입, idx가 0부터 빠짐없이 이어지는가.
 4. 챕터. chapter_no와 first_sentence_idx의 순서와 범위. 챕터의 오류는 manifest.json의 오류다.
-5. scenes.jsonl. 필수 필드와 타입, id의 중복, 범위, 겹침, 평가 라벨, mentioned_tracks.
+5. scenes.jsonl. 필수 필드와 타입, id의 중복, 범위, 겹침, 평가 라벨, mentioned_tracks(항목의
+   스트리밍 서비스 곡 ID 포함).
 6. 벡터 파일(모델마다). id가 있는 장면을 가리키는가, 한 장면에 행이 하나인가, 모든 장면에 벡터가
    있는가, 값이 모두 실수이고 그 수가 차원과 같은가, NaN과 무한대가 없고 길이가 0이 아닌가.
 7. 정규화. 길이가 1에서 NORM_TOLERANCE를 넘게 벗어난 벡터만 길이로 나누고 파일별로 센다.
@@ -23,7 +24,12 @@ app/admin/validation_common.py에 있고, 이 모듈은 그것을 가져다 쓴�
 
 지키는 것:
 
-- app/의 모듈 가운데 app/core/ports.py와 공통 모듈만 import한다(ADR-048, ADR-066).
+- app/의 모듈 가운데 app/core/ports.py, 스트리밍 서비스의 등록표 app/core/streaming.py, 공통 모듈만
+  import한다(ADR-048, ADR-066, ADR-075).
+- 스트리밍 서비스의 필드 이름과 곡 ID의 형식은 등록표에만 있다. 이 모듈은 서비스의 이름, 필드의
+  이름, 곡 ID의 형식을 적지 않고, 검증할 때마다 등록표의 함수(streaming_fields, read_refs)를
+  부른다. 표에서 만든 값을 모듈의 상수에 담아 두지 않으므로, 표에 한 줄을 더하면 이 모듈을 고치지
+  않아도 그 서비스의 필드를 받는다(ADR-075).
 - 받는 규격 버전 번호는 인자로만 받고 코드에 적지 않는다(ADR-049).
 - 1번에서 끝나는 경우만 빼고 오류를 모두 모으며, 수를 자르지 않는다(ADR-044).
 - reason에 문장의 본문과 캡션은 적지 않는다.
@@ -76,6 +82,7 @@ from app.core.ports import (
     ReadBundle,
     SceneToStore,
 )
+from app.core.streaming import read_refs, streaming_fields
 
 # 공통 모듈에서 옮겨 온 이름도 이 모듈에서 그대로 import할 수 있게 둔다. app/admin/service.py와
 # 테스트가 이 경로로 가져다 쓴다.
@@ -129,6 +136,8 @@ _SCENE_FIELDS = frozenset(
         "mentioned_tracks",
     }
 )
+# 언급된 곡의 항목에는 이 둘에 더해 등록표의 필드가 있다. 등록표의 필드는 검증할 때마다
+# streaming_fields()로 읽어 더하며, 여기에 미리 합쳐 두지 않는다(ADR-075).
 _TRACK_FIELDS = frozenset({"title", "artist"})
 
 
@@ -588,12 +597,14 @@ class _BookChecker(BundleChecker):
         self.note_ignored(name, scene, _SCENE_FIELDS, "")
         tracks = scene.get("mentioned_tracks")
         if isinstance(tracks, list):
+            # 등록표의 필드는 규격에 있는 필드다. 표는 부를 때마다 읽는다(ADR-075).
+            track_fields = _TRACK_FIELDS | frozenset(streaming_fields())
             for track in cast("list[object]", tracks):
                 if isinstance(track, dict):
                     self.note_ignored(
                         name,
                         cast("Mapping[str, object]", track),
-                        _TRACK_FIELDS,
+                        track_fields,
                         "mentioned_tracks.",
                     )
 
@@ -728,7 +739,14 @@ def _check_book_id(book_id: str, report: Report) -> None:
 def _mentioned_tracks(
     scene: Mapping[str, object], report: Report
 ) -> tuple[MentionedTrack, ...] | None:
-    """mentioned_tracks. 필수인 목록이며, 항목마다 비어 있지 않은 title이 있다(ADR-042)."""
+    """mentioned_tracks. 필수인 목록이며, 항목마다 비어 있지 않은 title이 있다(ADR-042).
+
+    항목의 스트리밍 서비스 곡 ID는 등록표의 read_refs로 읽는다(ADR-068, ADR-075). 등록표의 필드를
+    적지 않았거나 null이면 그 서비스의 쌍이 없을 뿐 오류가 아니다. 형식에 맞지 않는 값은 필드마다
+    오류 하나이며, 값을 고쳐 받지 않는다. 형식에 맞는 값은 등록표의 순서대로 그 곡의 쌍(refs)이
+    된다. 같은 곡 ID가 여러 곡에 있어도 줄이지 않고 적힌 순서와 수 그대로 담는다. 한 항목의 오류는
+    title, artist, 곡 ID를 따로 모두 낸다.
+    """
     items = required_list(scene, "mentioned_tracks", "mentioned_tracks", report)
     if items is None:
         return None
@@ -742,12 +760,20 @@ def _mentioned_tracks(
         if title == "":
             report(f"{path}.title이 빈 문자열입니다. 곡의 제목을 적어야 합니다.")
             title = None
-        artist = track.get("artist")
-        if artist is not None and not isinstance(artist, str):
-            report(type_mismatch(f"{path}.artist", "문자열 또는 null", artist))
-            continue
-        if artist is not None and storable(artist, f"{path}.artist", report) is None:
-            continue
-        if title is not None:
-            tracks.append(MentionedTrack(title=title, artist=artist))
+        raw_artist = track.get("artist")
+        artist: str | None = None
+        artist_ok = raw_artist is None
+        if raw_artist is not None and not isinstance(raw_artist, str):
+            report(type_mismatch(f"{path}.artist", "문자열 또는 null", raw_artist))
+        elif raw_artist is not None:
+            artist = storable(raw_artist, f"{path}.artist", report)
+            artist_ok = artist is not None
+        read = read_refs(track)
+        for field in read.invalid_fields:
+            report(
+                f"{path}.{field}({show(track.get(field))})가 스트리밍 서비스의 곡 ID 형식에 맞지 "
+                "않습니다. 곡의 주소나 URI가 아니라 곡 ID만, 앞뒤에 공백 없이 문자열로 적습니다."
+            )
+        if title is not None and artist_ok and not read.invalid_fields:
+            tracks.append(MentionedTrack(title=title, artist=artist, refs=read.refs))
     return tuple(tracks) if len(tracks) == len(items) else None

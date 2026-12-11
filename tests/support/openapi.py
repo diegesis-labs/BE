@@ -4,11 +4,12 @@
 그것을 쓰는 테스트가 모두 초록이 되기 때문이다.
 
 - 문서의 스키마는 FastAPI가 만드는 모양(JSON Schema의 일부)만 다룬다. $ref, anyOf, oneOf,
-  discriminator, const, type(object, array, string, integer, number, boolean, null), properties,
-  required, items, format(date-time)이다. 값이 없으면 null로 담는 필드(str | None)는 FastAPI가
-  anyOf에 type이 null인 갈래를 더해 싣는다. 모르는 키워드와 format을 만나면 건너뛰지 않고 예외를
-  낸다. 조용히 건너뛰면 그 부분을 대조하지 않은 채 초록이 된다. 같은 이유로 type 없이
-  properties·required·items를 적은 스키마와, type이 string이 아닌 스키마의 format에도 예외를 낸다.
+  discriminator, const, enum, type(object, array, string, integer, number, boolean, null),
+  properties, required, items, format(date-time, uuid)이다. 값이 없으면 null로 담는 필드
+  (str | None)는 FastAPI가 anyOf에 type이 null인 갈래를 더해 싣는다. 모르는 키워드와 format을 만나면
+  건너뛰지 않고 예외를 낸다. 조용히 건너뛰면 그 부분을 대조하지 않은 채 초록이 된다. 같은 이유로
+  type 없이 properties·required·items를 적은 스키마와, type이 string이 아닌 스키마의 format에도
+  예외를 낸다.
 - oneOf는 값이 갈래 하나에만 맞아야 한다. 둘 이상에 함께 맞아도 어긋난 것이다. 판별 필드로 갈리는
   합(Field(discriminator=...))은 FastAPI가 oneOf에 discriminator(propertyName, mapping)를 붙여
   싣는다. 이때 값은 객체이고, 판별 필드의 값이 mapping에 있으며, 그 값이 가리키는 갈래에 맞아야
@@ -16,11 +17,18 @@
   때에만 대조한다. 그 밖의 모양은 예외를 낸다.
 - format이 date-time인 문자열은 시간대가 있는 ISO 8601 시각이어야 한다(RFC 3339). 응답의 시각이
   초 단위이고 Z로 끝나는지(ADR-055)는 이 대조가 아니라 그 경로의 테스트가 본다.
+- format이 uuid인 문자열은 uuid.UUID로 읽히고, 읽은 값을 다시 문자열로 바꾼 것이 받은 값과 같아야
+  한다. 곧 하이픈이 든 소문자의 표기(8-4-4-4-12)만 맞다. 대문자, 하이픈이 없는 표기, 중괄호나
+  urn:uuid:를 붙인 표기는 uuid.UUID가 읽더라도 어긋난 것이다. Pydantic이 UUID를 JSON으로 낼 때의
+  표기가 이것이기 때문이다.
+- enum은 값이 그 목록 가운데 하나여야 한다. 값과 타입이 함께 같아야 하므로 true는 1의 자리에
+  맞지 않는다. type이 함께 있으면 type도 대조한다.
 - 객체는 문서가 적지 않은 키를 가지면 어긋난 것으로 본다. 프론트엔드가 문서로 만든 타입에 그 키가
   없기 때문이다.
 """
 
-from collections.abc import Mapping
+import uuid
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 
@@ -33,6 +41,7 @@ _KNOWN_KEYWORDS = frozenset(
         "oneOf",
         "discriminator",
         "const",
+        "enum",
         "type",
         "properties",
         "required",
@@ -119,7 +128,14 @@ def mismatches(document: Document, schema: Schema, value: object, where: str = "
         return [f"{where or '최상위'}: anyOf의 어느 갈래에도 맞지 않는다 {found}"]
     if "const" in schema and value != schema["const"]:
         return [f"{where or '최상위'}: {value!r}이 아니라 {schema['const']!r}여야 한다"]
+    if "enum" in schema and not _in_enum(value, schema["enum"]):
+        return [f"{where or '최상위'}: {value!r}은 {schema['enum']!r} 가운데 하나여야 한다"]
     return _type_mismatches(document, schema, value, where)
+
+
+def _in_enum(value: object, allowed: Sequence[object]) -> bool:
+    """value가 allowed의 값 가운데 하나인가. 값과 타입이 함께 같아야 한다(True는 1이 아니다)."""
+    return any(type(item) is type(value) and item == value for item in allowed)
 
 
 def _one_of_mismatches(document: Document, schema: Schema, value: object, where: str) -> list[str]:
@@ -215,6 +231,8 @@ def _format_mismatches(format_name: object, value: str, label: str) -> list[str]
     """문자열 value가 format에 맞지 않는 곳. format이 없으면 빈 목록이다."""
     if format_name is None:
         return []
+    if format_name == "uuid":
+        return _uuid_mismatches(value, label)
     if format_name != "date-time":
         raise ValueError(f"대조할 줄 모르는 format {format_name!r} ({label})")
     try:
@@ -223,6 +241,17 @@ def _format_mismatches(format_name: object, value: str, label: str) -> list[str]
         return [f"{label}: date-time이 아니다 ({value!r})"]
     if "T" not in value or parsed.tzinfo is None:
         return [f"{label}: 시간대가 있는 date-time이 아니다 ({value!r})"]
+    return []
+
+
+def _uuid_mismatches(value: str, label: str) -> list[str]:
+    """문자열 value가 하이픈이 든 소문자의 UUID 표기가 아닌 곳. 맞으면 빈 목록이다."""
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError:
+        return [f"{label}: uuid가 아니다 ({value!r})"]
+    if str(parsed) != value:
+        return [f"{label}: 하이픈이 든 소문자의 uuid 표기가 아니다 ({value!r})"]
     return []
 
 

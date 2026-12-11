@@ -1,4 +1,4 @@
-"""독자용 책 조회의 응답 형식(docs/API.md 4.5절, 4.6절).
+"""독자용 책 조회의 응답 형식과 읽은 위치를 저장하는 요청의 형식(docs/API.md 4.5절, 4.6절, 4.7절).
 
 - 필드의 이름과 타입은 계약의 예시 그대로이며, 계약에 없는 필드를 두지 않는다. 장면(범위, 캡션,
   라벨, 언급된 곡)에 관한 필드는 없다(ADR-005).
@@ -7,12 +7,16 @@
   타입에서 undefined가 될 수 있기 때문이다.
 - 챕터 본문의 문단과 문장은 app/core/schemas.py의 Paragraph를 쓰고, 여기에 다시 선언하지 않는다
   (ADR-059).
+- 읽은 위치를 저장하는 요청(LastPositionRequest)의 두 필드는 공통 층의 BodyInt다. JSON의 정수만
+  받고 범위의 제약을 걸지 않는다. 없는 챕터는 service가 404로, 챕터의 범위 밖은 400으로 가린다
+  (ADR-072). 이 형식은 app/core/json_body.py의 json_body로 읽으므로 다른 모델을 품지 않는다
+  (ADR-076).
 - 선언만 둔다. 판정하는 로직을 넣지 않는다.
 """
 
 from pydantic import BaseModel
 
-from app.core.schemas import Paragraph
+from app.core.schemas import BodyInt, Paragraph
 
 
 class BookListItem(BaseModel):
@@ -41,10 +45,23 @@ class ChapterItem(BaseModel):
 
 
 class LastPosition(BaseModel):
-    """사용자가 그 책을 마지막으로 읽은 위치. 값은 위치 알림 Epic(E6)이 채운다."""
+    """사용자가 그 책을 마지막으로 읽은 위치.
+
+    PUT /api/books/{book_id}/last-position으로 저장한 값이며, 최신 버전의 범위 안일 때만 담긴다.
+    """
 
     chapter_no: int
     first_sentence_idx: int
+
+
+class LastPositionRequest(BaseModel):
+    """PUT /api/books/{book_id}/last-position의 요청 본문.
+
+    지금 화면의 챕터 번호와 첫 문장 인덱스다. 두 필드 모두 필수이고 기본값이 없다.
+    """
+
+    chapter_no: BodyInt
+    first_sentence_idx: BodyInt
 
 
 class BookResponse(BaseModel):

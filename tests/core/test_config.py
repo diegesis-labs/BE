@@ -1,13 +1,14 @@
 """설정 클래스의 테스트.
 
 TC-0.1.1 ~ TC-0.1.4, TC-1.2.9, TC-2.1.1, TC-2.1.2, TC-3.2.10, TC-3.5.12, TC-5.2.1,
-TC-5.4.21의 설정 부분, 그리고 로그인 설정값.
+TC-5.4.21의 설정 부분, TC-6.3.1의 설정 부분, TC-6.6.1의 설정 부분, 그리고 로그인 설정값.
 
 설정 클래스는 작업 경로의 `.env.local`을 읽는다. 테스트는 작업 경로를 임시 폴더로 옮겨서
 그 안의 `.env.local`만 보이게 하고, 관련 환경변수를 지운 상태에서 확인한다.
 개발자의 실제 `.env.local`이 있든 없든 결과가 같아야 한다.
 """
 
+import ast
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,14 +17,33 @@ from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
 from tests.support.frontend_urls import ACCEPTED_FRONTEND_URLS, REJECTED_FRONTEND_URLS
+from tests.support.imports import imported_modules
 from tests.support.settings import (
     SETTING_ENV_NAMES,
     TEST_FRONTEND_URL,
     TEST_GOOGLE_CLIENT_ID,
     TEST_GOOGLE_CLIENT_SECRET,
+    TEST_SPOTIFY_CLIENT_ID,
+    UNREACHABLE_DATABASE_URL,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = REPO_ROOT / "app" / "core" / "config.py"
+
+# 값을 가르는 로직의 구문. 갈래, 비교, 부정, 예외를 던지거나 잡는 것, 반복이다.
+JUDGING_NODES = (
+    ast.If,
+    ast.IfExp,
+    ast.Match,
+    ast.Compare,
+    ast.BoolOp,
+    ast.UnaryOp,
+    ast.Raise,
+    ast.Try,
+    ast.Assert,
+    ast.For,
+    ast.While,
+)
 
 # 설정 클래스가 들고 있는 값의 이름. 클래스에 없는 값이 속성으로 남지 않았는지 볼 때 쓴다.
 SETTING_FIELDS = {
@@ -44,6 +64,11 @@ SETTING_FIELDS = {
     "r2_access_key_id",
     "r2_secret_access_key",
     "audio_url_ttl_seconds",
+    "recommendation_top_k",
+    "default_embedding_model",
+    "spotify_client_id",
+    "spotify_client_secret",
+    "spotify_token_encryption_key",
 }
 
 # DATABASE_URL 말고 기본값이 없는 값. `.env.local`에 이 줄들을 함께 적으면 DATABASE_URL 하나만
@@ -138,7 +163,6 @@ def test_dotenv_with_values_not_in_class_is_read(isolated_env: Path) -> None:
         "GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com\n"
         "GOOGLE_CLIENT_SECRET=dotenv-secret\n"
         "BOOTSTRAP_ADMIN_EMAILS=admin@example.com\n"
-        "RECOMMENDATION_TOP_K=10\n"
         "STORAGE_BACKEND=local\n",
     )
 
@@ -171,6 +195,13 @@ def test_copy_of_env_example_is_read(isolated_env: Path) -> None:
     assert settings.r2_secret_access_key.get_secret_value() == ""
     assert settings.audio_url_ttl_seconds == 3600
     assert settings.music_bundle_schema_version_no == 1
+    # 견본의 선곡 값은 설정 클래스의 기본값과 같다(docs/CONFIGURATION.md 3.4절).
+    assert settings.recommendation_top_k == 10
+    assert settings.default_embedding_model == "muq-mulan"
+    # 견본의 Spotify 값도 비어 있다. 빈 값으로도 서버는 뜨고, Spotify 연결만 실패한다(ADR-073).
+    assert settings.spotify_client_id == ""
+    assert settings.spotify_client_secret.get_secret_value() == ""
+    assert settings.spotify_token_encryption_key.get_secret_value() == ""
 
 
 # --- TC-0.1.3 ---------------------------------------------------------------
@@ -728,3 +759,298 @@ def test_audio_url_ttl_seconds_out_of_range_fails_validation(
         get_settings()
 
     assert error_locations(excinfo.value) == [("audio_url_ttl_seconds",)]
+
+
+# --- TC-6.3.1: 선곡의 설정값 (docs/CONFIGURATION.md 3.4절, ADR-072) ----------------------
+#
+# RECOMMENDATION_TOP_K는 1 이상 3640 이하의 정수다. DEFAULT_EMBEDDING_MODEL은 빈 값과
+# 공백만 있는 값을 받지 않는다. 어긋나면 서버가 시작하지 않는다. 그 이름의 모델이
+# embedding_models에 등록되어 있는지는 시작할 때 확인하지 않는다. 모델은 테이블에 행을 더해
+# 늘리며(ARCHITECTURE.md 7절), 등록되지 않은 이름은 위치 알림이 실패로 알린다. 그래서 아래
+# 테스트는 데이터베이스 없이 돈다.
+
+
+def test_selection_values_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """두 값이 환경변수에도 `.env.local`에도 없어도 설정이 만들어지고, 값은 10과 muq-mulan이다."""
+    set_required_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert settings.recommendation_top_k == 10
+    assert settings.default_embedding_model == "muq-mulan"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # 1은 받는 가장 작은 값이다. 하한을 1보다 크게 잡은 구현을 걸러 낸다.
+        ("1", 1),
+        ("25", 25),
+        ("1000", 1000),
+        # 3640은 받는 가장 큰 값이다(docs/CONFIGURATION.md 3.4절). 상한을 3640보다 작게 잡은 구현을
+        # 걸러 낸다.
+        ("3640", 3640),
+    ],
+)
+def test_recommendation_top_k_is_read(
+    monkeypatch: pytest.MonkeyPatch, value: str, expected: int
+) -> None:
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", value)
+
+    assert get_settings().recommendation_top_k == expected
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_recommendation_top_k_must_be_positive_integer(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """0, 음수, 정수가 아닌 값은 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    k가 0이면 위치 알림이 벡터 검색으로 찾는 후보가 언제나 없다. 값이 잘못됐으면 위치 알림을 받는
+    순간이 아니라 서버가 시작하는 순간에 알아야 한다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [("recommendation_top_k",)]
+
+
+@pytest.mark.parametrize("value", ["3641", "2147483648"])
+def test_recommendation_top_k_above_the_upper_bound_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """3640을 넘는 값은 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    위치 알림은 후보의 선곡 기록을 SQL 한 문장으로 저장한다. asyncpg가 한 문장에 받는 인자는
+    32,767개까지이고 한 행이 인자 9개를 쓰므로, 한 문장에 넣을 수 있는 행은 3,640개까지다. 그보다
+    큰 k로 뜬 서버는 위치 알림이 실패하므로, 그 순간이 아니라 서버가 시작하는 순간에 알아야 한다.
+    3641은 상한 바로 위의 값이다. 상한을 두지 않거나 3640보다 크게 잡은 구현은 이 값을 받아
+    드러난다(1차 리뷰 COR-1).
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [("recommendation_top_k",)]
+
+
+@pytest.mark.parametrize("value", ["", " ", "  \t  "])
+def test_default_embedding_model_rejects_blank(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """빈 값과 공백만 있는 값은 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    길이만 보는 검사(`min_length=1`)는 공백만 있는 값을 받으므로 공백 하나와 공백 여럿과 탭도 본다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [("default_embedding_model",)]
+
+
+@pytest.mark.parametrize("name", ["test-random", "laion-clap-music", "none-model"])
+def test_default_embedding_model_accepts_any_name(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """모델의 이름은 그대로 받는다. 어디에도 등록되지 않은 이름(none-model)도 받는다.
+
+    등록 여부는 시작할 때 확인하지 않는다. 받는 이름의 목록을 정해 두고 견주는 구현을 걸러 낸다.
+    DATABASE_URL을 PostgreSQL이 없는 주소로 두므로, 설정을 만들 때 데이터베이스에 접속해 등록 여부를
+    확인하는 구현은 연결 오류로 드러난다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("DATABASE_URL", UNREACHABLE_DATABASE_URL)
+    monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", name)
+
+    assert get_settings().default_embedding_model == name
+
+
+def test_settings_class_does_not_judge_and_only_calls_the_core_functions() -> None:
+    """설정 클래스의 함수에는 값을 가르는 로직이 없다(docs/DEVELOPMENT.md 4.2절).
+
+    app/core/config.py는 테스트를 먼저 쓰지 않아도 되는 선언 전용 파일이며, 그 대신 판정하는 로직을
+    넣지 않는다. 검증과 속성은 app/core/의 함수를 부르기만 한다. FRONTEND_URL의 판정은
+    app/core/frontend_url.py가, DEFAULT_EMBEDDING_MODEL의 판정은
+    app/core/default_embedding_model.py가 한다. 검증 함수 안에서 직접 공백을 걷어 내고 견주어 예외를
+    던지면 그 구문이 드러난다(Epic 6의 1차 리뷰 ARC-3).
+    """
+    tree = ast.parse(CONFIG_PATH.read_text(encoding="utf-8"))
+    [settings_class] = [
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Settings"
+    ]
+    functions = [node for node in settings_class.body if isinstance(node, ast.FunctionDef)]
+    # 전제: 검증 둘과 속성 하나를 실제로 훑는다.
+    assert {"check_frontend_url", "check_default_embedding_model", "cookie_secure"} <= {
+        function.name for function in functions
+    }
+
+    judging = {
+        function.name: sorted(
+            {type(node).__name__ for node in ast.walk(function) if isinstance(node, JUDGING_NODES)}
+        )
+        for function in functions
+    }
+
+    assert {name: found for name, found in judging.items() if found} == {}
+    assert {
+        "app.core.frontend_url.check_frontend_url",
+        "app.core.default_embedding_model.check_default_embedding_model",
+    } <= imported_modules(CONFIG_PATH)
+
+
+def test_selection_values_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", "3")
+    monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", "laion-clap-music")
+
+    settings = get_settings()
+
+    assert settings.recommendation_top_k == 3
+    assert settings.default_embedding_model == "laion-clap-music"
+
+
+def test_selection_values_are_read_from_dotenv(isolated_env: Path) -> None:
+    """두 값은 `.env.local`에서도 읽는다.
+
+    예시 묶음만 적재한 환경에서는 그 파일에 DEFAULT_EMBEDDING_MODEL=test-random을 둔다.
+    """
+    write_dotenv(
+        isolated_env,
+        "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
+        + OTHER_REQUIRED_DOTENV
+        + "RECOMMENDATION_TOP_K=5\n"
+        + "DEFAULT_EMBEDDING_MODEL=test-random\n",
+    )
+
+    settings = get_settings()
+
+    assert settings.recommendation_top_k == 5
+    assert settings.default_embedding_model == "test-random"
+
+
+# --- TC-6.6.1: Spotify 연결의 설정값 (docs/CONFIGURATION.md 3.7절, ADR-073) ----------------
+#
+# Spotify의 세 값은 없거나 비어 있어도 설정이 만들어진다. 서버는 그 값 없이도 뜨고, Spotify 연결의
+# 경로만 실패한다(ADR-073). 암호화 키의 형식도 설정 클래스는 보지 않는다. 형식이 틀린 키를 가려
+# 부를 때마다 실패하는 구현체를 넣는 것은 어댑터를 설정에서 만드는 곳이 한다. 운영에서 값이 빠지거나
+# 키의 형식이 틀린 것은 scripts/prod_env.py가 막는다.
+
+SPOTIFY_SETTINGS = [
+    ("SPOTIFY_CLIENT_ID", "spotify_client_id"),
+    ("SPOTIFY_CLIENT_SECRET", "spotify_client_secret"),
+    ("SPOTIFY_TOKEN_ENCRYPTION_KEY", "spotify_token_encryption_key"),
+]
+# 출력에 비밀값이 남았는지 찾을 때 다른 문자열과 헷갈리지 않도록 고유한 값을 쓴다. 암호화 키의 값은
+# 설정 클래스가 형식을 보지 않으므로 Fernet의 키가 아니어도 된다.
+TEST_SPOTIFY_CLIENT_SECRET_VALUE = "test-spotify-client-secret-3b8d"
+TEST_SPOTIFY_TOKEN_ENCRYPTION_KEY = "test-spotify-token-encryption-key-91fa"
+TEST_SPOTIFY_VALUES = {
+    "SPOTIFY_CLIENT_ID": TEST_SPOTIFY_CLIENT_ID,
+    "SPOTIFY_CLIENT_SECRET": TEST_SPOTIFY_CLIENT_SECRET_VALUE,
+    "SPOTIFY_TOKEN_ENCRYPTION_KEY": TEST_SPOTIFY_TOKEN_ENCRYPTION_KEY,
+}
+
+
+def set_spotify_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in TEST_SPOTIFY_VALUES.items():
+        monkeypatch.setenv(name, value)
+
+
+def spotify_values(settings: Settings) -> dict[str, str]:
+    """설정의 Spotify 세 값. 비밀값도 꺼내서 함께 돌려준다."""
+    return {
+        "SPOTIFY_CLIENT_ID": settings.spotify_client_id,
+        "SPOTIFY_CLIENT_SECRET": settings.spotify_client_secret.get_secret_value(),
+        "SPOTIFY_TOKEN_ENCRYPTION_KEY": settings.spotify_token_encryption_key.get_secret_value(),
+    }
+
+
+def test_spotify_values_are_not_required_and_default_to_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """세 값이 환경변수에도 `.env.local`에도 없어도 설정이 만들어지고, 세 값은 빈 값이다."""
+    set_required_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == dict.fromkeys(TEST_SPOTIFY_VALUES, "")
+
+
+def test_spotify_values_accept_empty_strings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`.env.example`을 복사한 것처럼 세 값이 빈 값으로 있어도 설정이 만들어진다."""
+    set_required_env(monkeypatch)
+    for name, _ in SPOTIFY_SETTINGS:
+        monkeypatch.setenv(name, "")
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == dict.fromkeys(TEST_SPOTIFY_VALUES, "")
+
+
+@pytest.mark.parametrize(("name", "field"), SPOTIFY_SETTINGS)
+def test_each_spotify_value_can_be_missing_alone(
+    monkeypatch: pytest.MonkeyPatch, name: str, field: str
+) -> None:
+    """세 값 가운데 하나만 빠져도 설정이 만들어지고, 빠진 값만 빈 값이다."""
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+    monkeypatch.delenv(name)
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == {**TEST_SPOTIFY_VALUES, name: ""}
+
+
+def test_spotify_values_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+
+    assert spotify_values(get_settings()) == TEST_SPOTIFY_VALUES
+
+
+def test_spotify_values_are_read_from_dotenv(isolated_env: Path) -> None:
+    """세 값은 `.env.local`에서도 읽는다. 로컬에서 Spotify 연결을 쓸 때 그 파일에 넣는다."""
+    write_dotenv(
+        isolated_env,
+        "DATABASE_URL=postgresql+asyncpg://from:dotenv@localhost:5432/diegesis\n"
+        + OTHER_REQUIRED_DOTENV
+        + "".join(f"{name}={value}\n" for name, value in TEST_SPOTIFY_VALUES.items()),
+    )
+
+    assert spotify_values(get_settings()) == TEST_SPOTIFY_VALUES
+
+
+def test_spotify_token_encryption_key_format_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fernet의 키가 아닌 암호화 키로도 설정이 만들어진다. 값이 틀려도 서버는 시작해야 한다."""
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+    monkeypatch.setenv("SPOTIFY_TOKEN_ENCRYPTION_KEY", "not-a-fernet-key")
+
+    settings = get_settings()
+
+    assert settings.spotify_token_encryption_key.get_secret_value() == "not-a-fernet-key"
+
+
+def test_spotify_secrets_are_hidden_when_settings_are_printed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """설정 객체가 로그나 예외 메시지에 찍혀도 Spotify의 secret과 암호화 키는 드러나지 않는다."""
+    set_required_env(monkeypatch)
+    set_spotify_env(monkeypatch)
+
+    settings = get_settings()
+
+    assert spotify_values(settings) == TEST_SPOTIFY_VALUES
+    for secret in (TEST_SPOTIFY_CLIENT_SECRET_VALUE, TEST_SPOTIFY_TOKEN_ENCRYPTION_KEY):
+        assert secret not in repr(settings)
+        assert secret not in str(settings)
+        assert secret not in str(settings.model_dump())

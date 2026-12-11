@@ -1,35 +1,63 @@
 """README의 임베딩 모델 SQL과 예시 책과 예시 음악을 지우는 SQL이 마이그레이션한 스키마에서 도는지
 본다.
 
-docs/backlog/epic-3/testcase.md의 TC-3.7.1과 TC-3.7.2, docs/backlog/epic-5/testcase.md의 TC-5.8.3을
-확인하고, README의 "예시 묶음 만들고 올리기" 절에서 단언할 수 있는 것을 본다. TC-3.7.2와 TC-5.8.3은
-같은 절("예시 책과 예시 음악 지우기")을 한 번에 확인한다. 예시 책과 예시 곡을 함께 저장한 뒤 그 절을
-실행하기 때문이다.
+docs/backlog/epic-3/testcase.md의 TC-3.7.1과 TC-3.7.2, docs/backlog/epic-5/testcase.md의 TC-5.8.3,
+docs/backlog/epic-6/testcase.md의 TC-6.5.1과 TC-6.5.2를 확인하고, README의 "예시 묶음 만들고
+올리기" 절과 "로컬에서 위치 알림 쓰기" 절에서 단언할 수 있는 것을 본다. TC-3.7.2와 TC-5.8.3은 같은
+절("예시 책과 예시 음악 지우기")을 한 번에 확인한다. 예시 책과 예시 곡을 함께 저장한 뒤 그 절을
+실행하기 때문이다. TC-6.5.1과 TC-6.5.2는 같은 절을 선곡 기록이 있는 상태에서 실행한다. 선곡 기록이
+가리키는 장면, 곡, 모델은 지워지지 않기 때문이다(ADR-071). TC-6.5.2의 "곡 지우기" 절의 확인도 이
+파일에 둔다. test_readme_track_sql.py는 이 파일을 import하지 못하고, 선곡 기록을 넣는 도우미
+(save_recommendation)가 이 파일에 있기 때문이다.
 
 README의 SQL은 사람이 운영에서도 그대로 실행한다. 그래서 테스트는 SQL을 자기 안에 옮겨 적지 않고,
-README의 절을 제목으로 찾아 그 `sql` 블록을 적힌 그대로, 적힌 순서대로 실행한다(E3 S3.7 "못 박을
-것"). 절을 찾고 블록을 뽑아 실행하는 규칙은 tests/support/readme.py에 있다.
+README의 절을 제목으로 찾아 그 `sql` 블록을 적힌 그대로, 적힌 순서대로 실행한다(E3 S3.7, E6 S6.5
+"못 박을 것"). 절을 찾고 블록을 뽑아 실행하는 규칙은 tests/support/readme.py에 있다.
 
 README를 일부러 틀리게 바꾼 문서로 같은 확인을 돌려, 확인이 실패하는지도 본다. 테이블의 이름이
-틀렸을 때, 모델을 책이나 곡보다 먼저 지울 때, 책이나 곡을 지우는 문장에 조건이 없을 때처럼 README가
-스키마나 의도와 어긋나면 이 테스트가 빨개져야 하기 때문이다.
+틀렸을 때, 모델을 책이나 곡보다 먼저 지울 때, 책이나 곡을 지우는 문장에 조건이 없을 때, 선곡 기록을
+한 조건으로만 지우거나 조건 없이 지울 때처럼 README가 스키마나 의도와 어긋나면 이 테스트가
+빨개져야 하기 때문이다.
 """
 
 import re
 import shlex
-from dataclasses import replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from itertools import pairwise
+from typing import Any
+from uuid import UUID
 
 import asyncpg
 import pytest
+from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.books.repository import BooksRepository
+from app.core.ports import (
+    BookToStore,
+    CandidateToStore,
+    DesignatedCandidate,
+    EmbeddingCandidate,
+    StreamingTrackRef,
+)
+from app.recommendation.repository import RecommendationRepository
 from scripts import make_sample_bundles, make_sample_music_bundle
-from tests.infra.test_readme_track_sql import TRACK_ROWS, save_tracks, track_rows
-from tests.support.bundles import normal_book_to_store
+from tests.infra.test_readme_track_sql import DELETE_SECTION as TRACK_DELETE_SECTION
+from tests.infra.test_readme_track_sql import (
+    LOCAL_AUDIO_SECTION,
+    TRACK_ROWS,
+    TrackRows,
+    example_track_id,
+    save_tracks,
+    track_rows,
+)
+from tests.support.bundles import normal_book_to_store, unit_vector
 from tests.support.embedding_models import SEEDED_EMBEDDING_MODELS
 from tests.support.readme import (
+    FENCE,
+    HEADING,
+    README,
     code_blocks,
     fetch,
     mutate,
@@ -38,6 +66,19 @@ from tests.support.readme import (
     section_lines,
     section_sql,
 )
+from tests.support.recommendation import (
+    BOOK_A,
+    BOOK_B,
+    M4,
+    OTHER4,
+    READER_ID,
+    add_normal_users,
+    normal_state_books,
+    replace_scene,
+    save_normal_books,
+    save_normal_tracks,
+)
+from tests.support.streaming import ID1
 
 MODEL_SECTION = "임베딩 모델 넣고 빼기"
 DELETE_SECTION = "예시 책과 예시 음악 지우기"
@@ -324,9 +365,13 @@ async def test_delete_check_fails_on_wrong_readme(
         await check_delete_section(clean_db, db_session_factory, markdown)
 
 
-def test_readme_sample_sql_deletes_from_books_tracks_then_embedding_models_only() -> None:
-    """책과 곡을 지우는 문장은 books와 tracks의 행만 지운다. 딸린 테이블은 ON DELETE CASCADE로
-    지워진다(ADR-047, ADR-060). 모델은 그 벡터를 가진 책과 곡을 지운 뒤에 지운다.
+def test_readme_sample_sql_deletes_records_then_books_tracks_then_models_only() -> None:
+    """선곡 기록을 먼저 지우고, 그다음에 책과 곡을, 마지막에 모델을 지운다.
+
+    선곡 기록은 장면, 곡, 모델의 조건마다 한 문장씩 셋으로 지운다. 선곡 기록이 가리키는 것은
+    지워지지 않기 때문이다(ADR-071). 책과 곡을 지우는 문장은 books와 tracks의 행만 지운다. 딸린
+    테이블은 ON DELETE CASCADE로 지워진다(ADR-047, ADR-060). 모델은 그 벡터를 가진 책과 곡을 지운
+    뒤에 지운다. users와 reading_progress는 지우지 않는다.
 
     딸린 테이블을 하나씩 지우는 문장을 더해도 결과가 같아 위의 확인으로는 드러나지 않으므로,
     지우는 테이블과 그 순서를 따로 본다.
@@ -334,7 +379,14 @@ def test_readme_sample_sql_deletes_from_books_tracks_then_embedding_models_only(
     sql = "\n".join(section_sql(read_readme(), DELETE_SECTION))
     statements = re.findall(r"\bDELETE\s+FROM\s+(\w+)", sql, flags=re.IGNORECASE)
 
-    assert statements == ["books", "tracks", "embedding_models"]
+    assert statements == [
+        "recommendations",
+        "recommendations",
+        "recommendations",
+        "books",
+        "tracks",
+        "embedding_models",
+    ]
 
 
 def test_sample_delete_section_tells_how_to_delete_the_sample_audio_file() -> None:
@@ -344,6 +396,556 @@ def test_sample_delete_section_tells_how_to_delete_the_sample_audio_file() -> No
 
     assert "audio/sample_moonlight_sonata.mp3" in text
     assert "(#곡-지우기)" in text
+
+
+# --- TC-6.5.1, TC-6.5.2 선곡 기록이 있는 데이터베이스에서 예시 지우기 ----------------------------
+
+# testcase.md "정상 상태"의 곡 ID다(tests/support/recommendation.py의 normal_state_tracks).
+TRACK_A = "track_a"
+TRACK_B = "track_b"
+# 예시를 지운 뒤에도 그대로 남아야 하는 책과 곡. "정상 상태"의 책과 곡, 그리고 save_books와
+# save_tracks가 저장하는 남길 책과 남길 곡이다.
+KEPT_BOOK_IDS = (BOOK_A, BOOK_B, KEPT_BOOK_ID)
+KEPT_TRACK_IDS = (TRACK_A, TRACK_B, KEPT_TRACK_ID)
+
+RECOMMENDATIONS = "SELECT * FROM recommendations ORDER BY id"
+USERS = "SELECT * FROM users ORDER BY id"
+# 기록마다 지우는 SQL의 세 조건에 걸리는지를 보는 데 쓰는 열.
+RECOMMENDATION_TARGETS = "SELECT id, scene_id, track_id, embedding_model_id FROM recommendations"
+# 두 번 올린 예시 책의 옛 버전(버전 1)의 장면 하나.
+OLD_SAMPLE_SCENE = (
+    "SELECT s.id FROM scenes s JOIN book_versions v ON v.id = s.book_version_id "
+    "WHERE v.book_id = :book_id AND v.version_no = 1 AND NOT v.is_current "
+    "ORDER BY s.external_id LIMIT 1"
+)
+# 예시 곡의 현재 버전의 구간 하나.
+SAMPLE_SEGMENT = (
+    "SELECT s.id FROM track_segments s JOIN track_versions v ON v.id = s.track_version_id "
+    "WHERE v.track_id = :track_id AND v.is_current ORDER BY s.external_id LIMIT 1"
+)
+MODEL_ID = "SELECT id FROM embedding_models WHERE name = :name"
+
+# README의 지우는 절에서 선곡 기록을 지우는 문장 하나의 머리. 문장은 여러 줄에 걸칠 수 있으므로
+# 변형의 정규식은 문장의 끝(;)까지를 [^;]*로 읽는다.
+RECORD_DELETE = r"^DELETE FROM recommendations\b[^;]*"
+NO_MODEL_CONDITION = rf"{RECORD_DELETE}\bembedding_model_id\b[^;]*;\n"
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """지우는 SQL을 실행하기 전과 뒤에 견주는 데이터베이스의 행."""
+
+    books: BookRows
+    tracks: TrackRows
+    models: list[Row]
+    recommendations: list[Row]
+    users: list[Row]
+
+
+async def snapshot(url: str) -> Snapshot:
+    return Snapshot(
+        books=await book_rows(url),
+        tracks=await track_rows(url),
+        models=await fetch(url, MODELS),
+        recommendations=await fetch(url, RECOMMENDATIONS),
+        users=await fetch(url, USERS),
+    )
+
+
+async def scalar(
+    session_factory: async_sessionmaker[AsyncSession], sql: str, **params: object
+) -> Any:
+    """SQL의 결과가 정확히 한 행 한 값이어야 한다. 아니면 SQLAlchemy의 예외가 오른다."""
+    async with session_factory() as session:
+        return (await session.execute(sql_text(sql), params)).scalar_one()
+
+
+async def foreign_key_name(url: str, table: str, referred: str) -> str:
+    """table에서 referred를 가리키는 외래 키의 이름. 실패한 문장이 무엇인지 가리는 데 쓴다."""
+    [(name,)] = await fetch(
+        url,
+        "SELECT conname FROM pg_constraint WHERE contype = 'f' "
+        f"AND conrelid = '{table}'::regclass AND confrelid = '{referred}'::regclass",
+    )
+    assert isinstance(name, str)
+    return name
+
+
+async def save_recommendation(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    user_id: UUID,
+    scene_id: UUID,
+    embedding_model_id: int,
+    candidate: CandidateToStore,
+) -> UUID:
+    """후보 하나의 선곡 기록을 실제 저장소(RecommendationRepository.save_candidates)로 넣고 커밋한
+    뒤, 저장소가 돌려준 선곡 ID를 돌려준다.
+
+    SQL로 직접 넣지 않으며, 선곡 ID는 데이터베이스가 만든다(step 14). 저장된 행의 모양이 위치 알림이
+    남기는 것과 같아야 지우는 SQL의 테스트가 뜻이 있다.
+    """
+    async with session_factory() as session:
+        [recommendation_id] = await RecommendationRepository(session).save_candidates(
+            user_id=user_id,
+            scene_id=scene_id,
+            embedding_model_id=embedding_model_id,
+            candidates=[candidate],
+        )
+        await session.commit()
+    return recommendation_id
+
+
+async def save_recorded_state(
+    session_factory: async_sessionmaker[AsyncSession],
+    books: Sequence[BookToStore] | None = None,
+) -> dict[str, UUID]:
+    """TC-6.5.1의 상태를 만들고, 선곡 기록 넷의 선곡 ID를 testcase.md의 이름((가)~(라))으로
+    돌려준다.
+
+    - 예시 책 세 권과 남길 책(save_books), 예시 곡과 남길 곡(save_tracks)을 저장한다. 예시 책 한
+      권과 예시 곡은 버전이 둘이다.
+    - "정상 상태"의 책(books, 넘기지 않으면 normal_state_books()), 곡, 사용자는
+      tests/support/recommendation.py의 도우미로 더한다. 이 파일에서 다시 만들지 않는다.
+    - 선곡 기록 넷을 save_recommendation으로 넣는다. 사용자는 모두 reader다. 넷은 지우는 SQL의 세
+      조건(예시 책의 장면, 예시 곡, test-random) 가운데 저마다 하나에만 걸리거나 하나에도 걸리지
+      않는다. 그래야 한 조건으로만 지우거나 조건을 AND로 묶은 SQL이 드러난다.
+      - (가) 두 번 올린 예시 책의 옛 버전의 장면에서 m4로 받은 지정 곡(ID1). 장면의 조건에만 걸린다.
+      - (나) book_a의 s1에서 예시 곡의 구간을 m4로 받은 임베딩. 곡의 조건에만 걸린다.
+      - (다) book_a의 s1에서 track_a의 a1을 test-random으로 받은 임베딩. 모델의 조건에만 걸린다.
+      - (라) book_a의 s1에서 track_a의 a1을 m4로 받은 임베딩. 어느 조건에도 걸리지 않아 남는다.
+    """
+    await save_books(session_factory)
+    await save_tracks(
+        session_factory,
+        removed=(SAMPLE_TRACK_ID, "test-random"),
+        kept=(KEPT_TRACK_ID, "muq-mulan"),
+    )
+    stored_books = await save_normal_books(session_factory, books)
+    stored_tracks = await save_normal_tracks(session_factory)
+    reader = (await add_normal_users(session_factory))["reader"]
+    assert reader == READER_ID
+    m4 = stored_books.model_ids[M4]
+    s1 = stored_books.scene_ids["s1"]
+    a1 = stored_tracks.segment_ids["a1"]
+    test_random = await scalar(session_factory, MODEL_ID, name="test-random")
+    old_sample_scene = await scalar(session_factory, OLD_SAMPLE_SCENE, book_id=SAMPLE_BOOK_IDS[0])
+    sample_segment = await scalar(session_factory, SAMPLE_SEGMENT, track_id=SAMPLE_TRACK_ID)
+
+    async def record(scene_id: UUID, embedding_model_id: int, candidate: CandidateToStore) -> UUID:
+        return await save_recommendation(
+            session_factory,
+            user_id=reader,
+            scene_id=scene_id,
+            embedding_model_id=embedding_model_id,
+            candidate=candidate,
+        )
+
+    return {
+        "가": await record(
+            old_sample_scene, m4, DesignatedCandidate(refs=(StreamingTrackRef("spotify", ID1),))
+        ),
+        "나": await record(
+            s1,
+            m4,
+            EmbeddingCandidate(track_id=SAMPLE_TRACK_ID, segment_id=sample_segment, similarity=0.5),
+        ),
+        "다": await record(
+            s1, test_random, EmbeddingCandidate(track_id=TRACK_A, segment_id=a1, similarity=1.0)
+        ),
+        "라": await record(
+            s1, m4, EmbeddingCandidate(track_id=TRACK_A, segment_id=a1, similarity=1.0)
+        ),
+    }
+
+
+async def assert_recorded_state(url: str, before: Snapshot, records: Mapping[str, UUID]) -> None:
+    """전제: TC-6.5.1의 상태다. 그래야 "하나도 없다"와 "그대로다"가 빈 검사로 통과하지 않는다.
+
+    - 선곡 기록이 정확히 넷이고, 넷이 저마다 지우는 SQL의 한 조건에만 걸리거나((가)~(다)) 하나에도
+      걸리지 않는다((라)).
+    - 지울 책과 곡, 남길 책과 곡이 모두 각 테이블에 행을 가진다. 예시 책 한 권과 예시 곡은 버전이
+      둘이다.
+    - 모델은 마이그레이션이 넣은 둘과 m4, other4이고, 사용자는 둘이다.
+    """
+    assert sorted(str(row[0]) for row in before.recommendations) == sorted(
+        str(record) for record in records.values()
+    )
+    for table in BOOK_ROWS:
+        assert set(before.books[table]) == {*SAMPLE_BOOK_IDS, *KEPT_BOOK_IDS}, table
+    for table in TRACK_ROWS:
+        assert set(before.tracks[table]) == {SAMPLE_TRACK_ID, *KEPT_TRACK_IDS}, table
+    assert len(before.books["book_versions"][SAMPLE_BOOK_IDS[0]]) == 2
+    assert len(before.tracks["track_versions"][SAMPLE_TRACK_ID]) == 2
+    assert sorted(str(row[1]) for row in before.models) == sorted(
+        ["muq-mulan", "test-random", M4, OTHER4]
+    )
+    assert len(before.users) == 2
+
+    # 기록마다 (예시 책의 장면을 가리키는가, 예시 곡을 가리키는가, test-random을 가리키는가).
+    # 예시 책의 장면은 모든 버전의 것이다. BOOK_ROWS의 scenes는 책의 ID 뒤에 장면의 id가 온다.
+    sample_scenes = {
+        str(row[0]) for book_id in SAMPLE_BOOK_IDS for row in before.books["scenes"][book_id]
+    }
+    [test_random] = [str(row[0]) for row in before.models if row[1] == "test-random"]
+    targets = {
+        str(record_id): (
+            str(scene_id) in sample_scenes,
+            track_id == SAMPLE_TRACK_ID,
+            str(model_id) == test_random,
+        )
+        for record_id, scene_id, track_id, model_id in await fetch(url, RECOMMENDATION_TARGETS)
+    }
+    assert targets == {
+        str(records["가"]): (True, False, False),
+        str(records["나"]): (False, True, False),
+        str(records["다"]): (False, False, True),
+        str(records["라"]): (False, False, False),
+    }
+    # (가)가 가리키는 장면은 최신 버전이 아닌 버전의 것이다(OLD_SAMPLE_SCENE).
+
+
+async def check_delete_section_with_recommendations(
+    url: str, session_factory: async_sessionmaker[AsyncSession], markdown: str
+) -> None:
+    """TC-6.5.1의 상태를 만든 뒤 "예시 책과 예시 음악 지우기" 절의 `sql` 블록을 실행하고 남은 것을
+    본다.
+
+    예시 책 세 권, 예시 곡, test-random과 그것들을 가리키는 기록 (가), (나), (다)는 없어지고, "정상
+    상태"의 책과 곡, 남길 책과 곡, 그 밖의 모델, 기록 (라), 사용자는 실행하기 전과 같아야 한다.
+    어긋나면 AssertionError를, SQL이 실패하면 asyncpg.PostgresError를 올린다.
+    """
+    blocks = section_sql(markdown, DELETE_SECTION)
+    records = await save_recorded_state(session_factory)
+    before = await snapshot(url)
+    await assert_recorded_state(url, before, records)
+
+    assert await run_blocks(url, blocks) == []
+
+    after = await snapshot(url)
+    for table in BOOK_ROWS:
+        # 예시 책의 행은 옛 버전까지 하나도 없고, 남길 책들의 행은 그대로다.
+        assert after.books[table] == {
+            book_id: before.books[table][book_id] for book_id in KEPT_BOOK_IDS
+        }, table
+        # 어느 책에도 잇지 못하는 행도 남지 않는다.
+        assert await fetch(url, f"SELECT count(*) FROM {table}") == [
+            (sum(len(before.books[table][book_id]) for book_id in KEPT_BOOK_IDS),)
+        ], table
+    for table in TRACK_ROWS:
+        # 예시 곡의 행은 옛 버전까지 하나도 없고, 남길 곡들의 행은 그대로다.
+        assert after.tracks[table] == {
+            track_id: before.tracks[table][track_id] for track_id in KEPT_TRACK_IDS
+        }, table
+        assert await fetch(url, f"SELECT count(*) FROM {table}") == [
+            (sum(len(before.tracks[table][track_id]) for track_id in KEPT_TRACK_IDS),)
+        ], table
+    # test-random만 없어지고, muq-mulan, m4, other4는 번호, 차원, 만든 시각까지 그대로다.
+    assert after.models == [row for row in before.models if row[1] != "test-random"]
+    # 기록은 (라) 하나만 남고, 그 행의 모든 열이 그대로다.
+    assert after.recommendations == [
+        row for row in before.recommendations if str(row[0]) == str(records["라"])
+    ]
+    assert after.users == before.users
+
+
+@pytest.mark.integration
+async def test_readme_sample_sql_removes_records_pointing_at_samples_first(
+    clean_db: str, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """TC-6.5.1."""
+    await check_delete_section_with_recommendations(clean_db, db_session_factory, read_readme())
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("pattern", "replacement", "error"),
+    [
+        pytest.param(
+            rf"{RECORD_DELETE}\bscene_id\b[^;]*;\n",
+            "",
+            asyncpg.ForeignKeyViolationError,
+            id="no-scene-condition",
+        ),
+        pytest.param(
+            rf"{RECORD_DELETE}\btrack_id\b[^;]*;\n",
+            "",
+            asyncpg.ForeignKeyViolationError,
+            id="no-track-condition",
+        ),
+        pytest.param(
+            NO_MODEL_CONDITION, "", asyncpg.ForeignKeyViolationError, id="no-model-condition"
+        ),
+        pytest.param(
+            r"\bWHERE v\.book_id IN\b",
+            "WHERE v.is_current AND v.book_id IN",
+            asyncpg.ForeignKeyViolationError,
+            id="current-version-scenes-only",
+        ),
+        pytest.param(
+            r"^((?:DELETE FROM recommendations\b[^;]*;\n)+)(DELETE FROM books\b.*\n)",
+            r"\2\1",
+            asyncpg.ForeignKeyViolationError,
+            id="records-after-books",
+        ),
+        pytest.param(
+            r"(?<!BEGIN);\nDELETE FROM recommendations\s+WHERE\b",
+            " AND",
+            asyncpg.ForeignKeyViolationError,
+            id="conditions-joined-by-and",
+        ),
+        pytest.param(
+            r"^(?:DELETE FROM recommendations\b[^;]*;\n)+",
+            "DELETE FROM recommendations;\n",
+            AssertionError,
+            id="records-no-condition",
+        ),
+        pytest.param(
+            r"^DELETE FROM books WHERE id IN \(",
+            f"DELETE FROM books WHERE id IN ('{BOOK_A}', ",
+            asyncpg.ForeignKeyViolationError,
+            id="deletes-book-a-too",
+        ),
+    ],
+)
+async def test_delete_with_recommendations_check_fails_on_wrong_readme(
+    clean_db: str,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    pattern: str,
+    replacement: str,
+    error: type[Exception],
+) -> None:
+    """README가 스키마나 의도와 어긋나면 TC-6.5.1의 확인이 실패한다.
+
+    선곡 기록을 장면, 곡, 모델 가운데 한 조건으로 지우는 문장이 빠지거나, 장면의 조건이 최신
+    버전의 장면만 가리거나, 기록을 책보다 늦게 지우거나, 세 조건을 AND로 묶으면 뒤의 문장이 외래
+    키 위반으로 실패한다. 기록을 조건 없이 지우면 (라)까지 지워진다. 남길 책(book_a)을 지우려 하면
+    (라)가 그 책의 장면을 가리키므로 실패한다.
+    """
+    markdown = mutate(read_readme(), DELETE_SECTION, pattern, replacement)
+
+    with pytest.raises(error):
+        await check_delete_section_with_recommendations(clean_db, db_session_factory, markdown)
+
+
+async def check_nothing_deleted_on_failure(
+    url: str,
+    session_factory: async_sessionmaker[AsyncSession],
+    markdown: str,
+    *,
+    books: Sequence[BookToStore] | None = None,
+    referencing_table: str,
+) -> None:
+    """TC-6.5.1의 상태(책은 books)에서 지우는 절의 `sql` 블록이 모델을 지우는 문장에서 외래 키
+    위반으로 실패하고, 그 뒤에 모든 행이 실행하기 전과 통째로 같은지 본다.
+
+    referencing_table은 지우지 못한 test-random을 가리키는 테이블이다. 앞의 문장들이 기록, 책, 곡을
+    지운 뒤에 마지막 문장이 실패하므로, 앞의 삭제가 남지 않는지를 볼 수 있다.
+    """
+    blocks = section_sql(markdown, DELETE_SECTION)
+    records = await save_recorded_state(session_factory, books)
+    before = await snapshot(url)
+    await assert_recorded_state(url, before, records)
+
+    with pytest.raises(asyncpg.ForeignKeyViolationError) as failure:
+        await run_blocks(url, blocks)
+
+    # 실패한 것은 모델을 지우는 문장이다(referencing_table에서 embedding_models로 가는 외래 키).
+    assert failure.value.as_dict().get("constraint_name") == await foreign_key_name(
+        url, referencing_table, "embedding_models"
+    )
+    # 예시 책, 예시 곡, test-random, 선곡 기록 넷이 실행하기 전과 통째로 같다.
+    assert await snapshot(url) == before
+
+
+def books_with_a_test_random_scene_vector() -> tuple[BookToStore, ...]:
+    """ "정상 상태"의 책에서 book_a의 s3만 test-random의 벡터(512차원)를 더 가진 책들."""
+    books = normal_state_books()
+    [s3] = [scene for book in books for scene in book.scenes if scene.external_id == "s3"]
+    return replace_scene(
+        books, "s3", embeddings={**s3.embeddings, "test-random": unit_vector(512, seed=6520)}
+    )
+
+
+@pytest.mark.integration
+async def test_readme_sample_sql_deletes_nothing_when_the_model_statement_fails(
+    clean_db: str, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """TC-6.5.2. book_a의 장면 하나가 test-random의 벡터를 가지면, README 그대로의 SQL은 모델을
+    지우는 문장에서 실패하고 아무것도 지우지 않는다."""
+    await check_nothing_deleted_on_failure(
+        clean_db,
+        db_session_factory,
+        read_readme(),
+        books=books_with_a_test_random_scene_vector(),
+        referencing_table="scene_embeddings",
+    )
+
+
+@pytest.mark.integration
+async def test_failed_variant_of_the_sample_sql_deletes_nothing(
+    clean_db: str, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """TC-6.5.1의 변형 가운데 모델의 조건으로 기록을 지우는 문장을 뺀 문서는, 기록과 책과 곡을 지운
+    뒤 모델을 지우는 문장에서 실패한다((다)가 test-random을 가리킨다). 그 뒤에 아무것도 지워지지
+    않았다."""
+    markdown = mutate(read_readme(), DELETE_SECTION, NO_MODEL_CONDITION, "")
+    await check_nothing_deleted_on_failure(
+        clean_db, db_session_factory, markdown, referencing_table="recommendations"
+    )
+
+
+def sql_statements(block: str) -> list[str]:
+    """주석을 뺀 블록을 `;`로 나눈 문장들. 공백은 하나로 줄이고 빈 문장은 뺀다."""
+    without_comments = re.sub(r"--[^\n]*", "", block)
+    return [
+        " ".join(statement.split())
+        for statement in without_comments.split(";")
+        if statement.strip()
+    ]
+
+
+def check_delete_section_is_one_transaction(markdown: str) -> None:
+    """지우는 절의 `sql` 블록이 하나이고, 주석을 뺀 첫 문장이 BEGIN, 마지막 문장이 COMMIT이다.
+
+    run_blocks는 블록 하나를 한 번에 보내고 PostgreSQL은 그것을 한 트랜잭션으로 실행하므로, 두 줄을
+    빼도 위의 실행 결과는 같다. 그러나 사람은 SQL Editor에서 실행하며, 거기에서는 두 줄이 없으면
+    앞의 삭제가 남는다. 그래서 글자로 본다(TC-6.5.2).
+    """
+    blocks = section_sql(markdown, DELETE_SECTION)
+    assert len(blocks) == 1, blocks
+    statements = sql_statements(blocks[0])
+    assert statements[0] == "BEGIN", statements
+    assert statements[-1] == "COMMIT", statements
+    assert statements.count("COMMIT") == 1, statements
+
+
+def test_sample_delete_sql_runs_from_begin_to_commit() -> None:
+    """TC-6.5.2."""
+    check_delete_section_is_one_transaction(read_readme())
+
+
+@pytest.mark.parametrize(
+    ("pattern", "replacement"),
+    [
+        pytest.param(r"^BEGIN;\n", "", id="no-begin"),
+        pytest.param(r"^COMMIT;$", "", id="no-commit"),
+        pytest.param(r"^BEGIN;\n", "BEGIN;\n```\n\n```sql\n", id="split-into-two-blocks"),
+        pytest.param(
+            r"^(DELETE FROM books\b.*)$", r"COMMIT;\n\1", id="commit-before-the-last-statements"
+        ),
+    ],
+)
+def test_transaction_check_fails_on_wrong_readme(pattern: str, replacement: str) -> None:
+    markdown = mutate(read_readme(), DELETE_SECTION, pattern, replacement)
+
+    with pytest.raises(AssertionError):
+        check_delete_section_is_one_transaction(markdown)
+
+
+async def check_delete_track_with_recommendation(
+    url: str, session_factory: async_sessionmaker[AsyncSession], markdown: str
+) -> None:
+    """선곡 기록이 가리키는 track_a에 README의 "곡 지우기" 절의 `sql` 블록을 곡 ID만 바꿔 실행한다.
+
+    기록이 있는 동안에는 외래 키 위반으로 실패해 track_a가 그대로 남아야 하고, 테스트가 그 기록을
+    지운 뒤에는 track_a를 지우고 track_b를 남겨야 한다. 어긋나면 AssertionError를, 그 밖의 SQL의
+    실패는 asyncpg.PostgresError를 올린다.
+    """
+    blocks = section_sql(markdown, TRACK_DELETE_SECTION)
+    example = example_track_id(blocks)
+    # 바꾸는 것은 곡 ID의 글자뿐이다.
+    replaced = [block.replace(f"'{example}'", f"'{TRACK_A}'") for block in blocks]
+    assert replaced != list(blocks)
+    stored_books = await save_normal_books(session_factory)
+    stored_tracks = await save_normal_tracks(session_factory)
+    reader = (await add_normal_users(session_factory))["reader"]
+    record = await save_recommendation(
+        session_factory,
+        user_id=reader,
+        scene_id=stored_books.scene_ids["s1"],
+        embedding_model_id=stored_books.model_ids[M4],
+        candidate=EmbeddingCandidate(
+            track_id=TRACK_A, segment_id=stored_tracks.segment_ids["a1"], similarity=1.0
+        ),
+    )
+    before = await track_rows(url)
+    records_before = await fetch(url, RECOMMENDATIONS)
+    # 전제: 두 곡 모두 네 테이블에 행이 있고, 기록은 track_a를 가리키는 하나다.
+    for table in TRACK_ROWS:
+        assert set(before[table]) == {TRACK_A, TRACK_B}, table
+    assert [str(row[0]) for row in records_before] == [str(record)]
+
+    # pytest.raises는 예외가 나지 않으면 AssertionError가 아닌 것을 올리므로 직접 잡는다.
+    refused: asyncpg.ForeignKeyViolationError | None = None
+    try:
+        await run_blocks(url, replaced)
+    except asyncpg.ForeignKeyViolationError as error:
+        refused = error
+    assert refused is not None, "선곡 기록이 가리키는 곡이 지워졌습니다."
+    # 실패한 것은 선곡 기록이 곡을 가리키는 외래 키 때문이다.
+    assert refused.as_dict().get("constraint_name") == await foreign_key_name(
+        url, "recommendations", "tracks"
+    )
+    assert await track_rows(url) == before
+    assert await fetch(url, RECOMMENDATIONS) == records_before
+
+    # 테스트가 그 기록을 지운 뒤 같은 블록을 다시 실행한다.
+    async with session_factory() as session:
+        await session.execute(
+            sql_text("DELETE FROM recommendations WHERE id = :id"), {"id": record}
+        )
+        await session.commit()
+
+    assert await run_blocks(url, replaced) == []
+
+    after = await track_rows(url)
+    for table in TRACK_ROWS:
+        assert after[table] == {TRACK_B: before[table][TRACK_B]}, table
+        assert await fetch(url, f"SELECT count(*) FROM {table}") == [
+            (len(before[table][TRACK_B]),)
+        ], table
+
+
+@pytest.mark.integration
+async def test_readme_delete_track_sql_does_not_delete_a_recorded_track(
+    clean_db: str, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """TC-6.5.2."""
+    await check_delete_track_with_recommendation(clean_db, db_session_factory, read_readme())
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("pattern", "replacement", "error"),
+    [
+        pytest.param(
+            r"^(DELETE FROM tracks WHERE id = ('[^']*');)$",
+            r"DELETE FROM recommendations WHERE track_id = \2;\n\1",
+            AssertionError,
+            id="deletes-records-first",
+        ),
+        pytest.param(
+            r"\bFROM tracks\b", "FROM track", asyncpg.UndefinedTableError, id="wrong-table-name"
+        ),
+    ],
+)
+async def test_delete_recorded_track_check_fails_on_wrong_readme(
+    clean_db: str,
+    db_session_factory: async_sessionmaker[AsyncSession],
+    pattern: str,
+    replacement: str,
+    error: type[Exception],
+) -> None:
+    """README가 의도와 어긋나면 TC-6.5.2의 "곡 지우기" 확인이 실패한다.
+
+    "곡 지우기"의 SQL이 선곡 기록을 먼저 지우면 곡이 조용히 지워진다. 테이블의 이름이 틀린 문서로
+    실패하는 것은 확인이 README의 블록을 읽어 실행한다는 뜻이다.
+    """
+    markdown = mutate(read_readme(), TRACK_DELETE_SECTION, pattern, replacement)
+
+    with pytest.raises(error):
+        await check_delete_track_with_recommendation(clean_db, db_session_factory, markdown)
 
 
 # --- 절을 찾지 못할 때 ------------------------------------------------------------------------
@@ -470,3 +1072,153 @@ def test_cookie_and_production_url_detectors_find_them() -> None:
         "diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM"
     ]
     assert len(curl_blocks_with_production_url(markdown)) == 1
+
+
+# --- 로컬에서 위치 알림 쓰기 (T6.5.2) ---------------------------------------------------------
+
+LOCAL_POSITION_SECTION = "로컬에서 위치 알림 쓰기"
+# 새 절의 바로 뒤에 있지 않아도 되지만, 이 절보다 앞에 오면 안 되는 절.
+ALLOWLIST_SECTION = "허용 목록에 사람 넣고 빼기"
+# 새 절이 옮겨 적지 않고 가리키는 곳. (링크의 대상 문서, 앵커)이며, 대상 문서가 빈 문자열이면
+# README다.
+LOCAL_POSITION_LINKS = (
+    ("docs/API.md", "47-위치-알림"),
+    ("docs/CONFIGURATION.md", "34-선곡"),
+    ("", "로컬에서-음원-기능-쓰기"),
+    ("", "예시-묶음-만들고-올리기"),
+    ("", "예시-책과-예시-음악-지우기"),
+)
+
+
+def headings(markdown: str) -> list[tuple[int, str]]:
+    """코드 블록 밖의 제목. (수준, 제목)을 적힌 순서대로 돌려준다.
+
+    tests/support/readme.py의 section_lines가 제목을 찾는 규칙과 같다. 코드 블록 안에서 `#`으로
+    시작하는 줄(셸의 주석)은 제목으로 보지 않는다.
+    """
+    found: list[tuple[int, str]] = []
+    in_code = False
+    for line in markdown.splitlines():
+        if line.strip().startswith(FENCE):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        match = HEADING.match(line)
+        if match:
+            found.append((len(match.group(1)), match.group(2)))
+    return found
+
+
+def anchor(title: str) -> str:
+    """GitHub가 제목에 붙이는 앵커. 소문자로 바꾸고, 글자, 숫자, 밑줄, 하이픈, 공백이 아닌 것을 뺀
+    뒤 공백을 하이픈으로 바꾼다. 예: "4.7 위치 알림" → "47-위치-알림"."""
+    return re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+
+
+def check_local_position_section(markdown: str) -> None:
+    """README의 "로컬에서 위치 알림 쓰기" 절이 자리와 내용을 지키는지 본다. 어긋나면
+    AssertionError다.
+
+    - README의 제목들을 차례로 읽었을 때 "로컬에서 음원 기능 쓰기"의 바로 다음의 같은 단계의 제목이
+      이 절이다. 그래서 "허용 목록에 사람 넣고 빼기"보다 앞에 있다.
+    - `.env.local`의 `DEFAULT_EMBEDDING_MODEL`을 `test-random`으로 둔다.
+    - compose로 띄우는 명령마다 `--env-file` 바로 뒤가 `.env.local`이다.
+    - 위치 알림의 계약, 설정값, 음원 기능, 예시 묶음, 예시를 지우는 절을 옮겨 적지 않고 링크한다.
+    """
+    order = headings(markdown)
+    audio_at = [index for index, (_, title) in enumerate(order) if title == LOCAL_AUDIO_SECTION]
+    assert len(audio_at) == 1, audio_at
+    level = order[audio_at[0]][0]
+    following = next((heading for heading in order[audio_at[0] + 1 :] if heading[0] <= level), None)
+    assert following == (level, LOCAL_POSITION_SECTION), following
+
+    lines = section_lines(markdown, LOCAL_POSITION_SECTION)
+    text = "\n".join(lines)
+    assert "`DEFAULT_EMBEDDING_MODEL`" in text
+    assert "test-random" in text
+    assert ".env.local" in text
+
+    commands = [
+        line.strip()
+        for info, body in code_blocks(lines)
+        if info == "bash"
+        for line in body.splitlines()
+        if line.strip().startswith("docker compose")
+    ]
+    assert commands, "compose로 띄우는 명령이 없습니다."
+    for command in commands:
+        words = shlex.split(command)
+        assert "--env-file" in words, command
+        assert words[words.index("--env-file") + 1] == ".env.local", command
+
+    for path, fragment in LOCAL_POSITION_LINKS:
+        link = f"({path}#{fragment})"
+        assert link in text, link
+        # 링크가 가리키는 제목이 그 문서에 실제로 있다.
+        target = (README.parent / path).read_text(encoding="utf-8") if path else markdown
+        assert fragment in {anchor(title) for _, title in headings(target)}, link
+
+
+def test_local_position_section_follows_the_local_audio_section_and_sets_the_model() -> None:
+    """T6.5.2."""
+    check_local_position_section(read_readme())
+
+
+def move_section_before(markdown: str, title: str, next_title: str) -> str:
+    """제목이 title인 `###` 절을 떼어 제목이 next_title인 `###` 절의 바로 앞에 옮긴 문서."""
+    section = "\n".join([f"### {title}", *section_lines(markdown, title)]) + "\n"
+    assert markdown.count(section) == 1
+    without = markdown.replace(section, "")
+    target = f"### {next_title}\n"
+    assert without.count(target) == 1
+    return without.replace(target, section + target)
+
+
+def test_local_position_check_fails_when_the_section_moves_after_the_allowlist() -> None:
+    markdown = read_readme()
+    following_allowlist = headings(markdown)[headings(markdown).index((3, ALLOWLIST_SECTION)) + 1][
+        1
+    ]
+    moved = move_section_before(markdown, LOCAL_POSITION_SECTION, following_allowlist)
+    assert moved != markdown
+
+    with pytest.raises(AssertionError):
+        check_local_position_section(moved)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "replacement"),
+    [
+        pytest.param(r"`DEFAULT_EMBEDDING_MODEL`", "`DEFAULT_MODEL`", id="no-setting-name"),
+        pytest.param(r"\btest-random\b", "muq-mulan", id="no-test-random"),
+        pytest.param(r" --env-file \.env\.local\b", "", id="no-env-file"),
+        pytest.param(r"--env-file \.env\.local\b", "--env-file .env", id="other-env-file"),
+        pytest.param(r"\(docs/API\.md#47-위치-알림\)", "(docs/API.md)", id="no-api-link"),
+        pytest.param(
+            r"\(docs/CONFIGURATION\.md#34-선곡\)",
+            "(docs/CONFIGURATION.md#35-음원-저장소)",
+            id="no-configuration-link",
+        ),
+        pytest.param(r"\(#예시-묶음-만들고-올리기\)", "", id="no-sample-link"),
+        pytest.param(r"\(#예시-책과-예시-음악-지우기\)", "", id="no-delete-link"),
+    ],
+)
+def test_local_position_check_fails_on_wrong_readme(pattern: str, replacement: str) -> None:
+    markdown = mutate(read_readme(), LOCAL_POSITION_SECTION, pattern, replacement)
+
+    with pytest.raises(AssertionError):
+        check_local_position_section(markdown)
+
+
+def test_renamed_local_position_section_is_not_silently_skipped() -> None:
+    """제목이 바뀌면 절을 찾지 못해 실패한다. 이 절에는 `sql` 블록이 없으므로 section_lines로
+    본다."""
+    markdown = read_readme()
+    renamed = markdown.replace(
+        f"### {LOCAL_POSITION_SECTION}\n", f"### {LOCAL_POSITION_SECTION} (바뀐 제목)\n"
+    )
+    assert renamed != markdown
+
+    with pytest.raises(ValueError):
+        section_lines(renamed, LOCAL_POSITION_SECTION)

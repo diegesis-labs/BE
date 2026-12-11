@@ -301,6 +301,79 @@ def test_fake_object_storage_raises_the_given_error_from_both_after_recording_th
     assert storage.threads == [threading.get_ident()]
 
 
+def test_fake_object_storage_records_into_the_given_calls_list() -> None:
+    # 다른 가짜가 먼저 남긴 호출이 있는 목록을 넘기면, 그 목록 뒤에 이어서 남긴다. 위치 알림의
+    # service 테스트가 이것으로 서명과 선곡 기록의 저장의 앞뒤를 한 목록에서 본다.
+    shared: list[tuple[object, ...]] = [("find_embedding_model_id", "m4")]
+    storage = FakeObjectStorage(["audio/track_a.mp3"], calls=shared)
+
+    storage.sign_get_url("audio/track_a.mp3")
+    storage.find_missing_keys(["audio/track_b.mp3"])
+
+    assert storage.calls is shared
+    assert shared == [
+        ("find_embedding_model_id", "m4"),
+        ("sign_get_url", "audio/track_a.mp3"),
+        ("find_missing_keys", ("audio/track_b.mp3",)),
+    ]
+
+
+def test_fake_object_storage_without_calls_starts_its_own_empty_list() -> None:
+    first = FakeObjectStorage()
+    second = FakeObjectStorage()
+
+    first.sign_get_url("audio/track_a.mp3")
+
+    assert first.calls == [("sign_get_url", "audio/track_a.mp3")]
+    assert second.calls == []
+    assert first.calls is not second.calls
+
+
+def test_fake_object_storage_fails_only_the_given_sign_call_after_recording_it() -> None:
+    error = ObjectStorageError("저장소에 닿지 못했다")
+    storage = FakeObjectStorage(["audio/track_a.mp3"], sign_error_at=(2, error))
+
+    first = storage.sign_get_url("audio/track_a.mp3")
+    with pytest.raises(ObjectStorageError) as caught:
+        storage.sign_get_url("audio/track_b.mp3")
+    third = storage.sign_get_url("audio/track_c.mp3")
+
+    # 둘째 호출만 받은 예외 그대로 던진다. 첫째와 셋째는 평소처럼 서로 다른 주소를 준다.
+    assert caught.value is error
+    assert first.url != third.url
+    assert urlsplit(third.url).path.endswith("/audio/track_c.mp3")
+    assert first.expires_at == third.expires_at
+    # 실패한 호출도 남는다. 음원을 확인하는 기능은 이 인자와 상관없이 답한다.
+    assert storage.calls == [
+        ("sign_get_url", "audio/track_a.mp3"),
+        ("sign_get_url", "audio/track_b.mp3"),
+        ("sign_get_url", "audio/track_c.mp3"),
+    ]
+    assert storage.find_missing_keys(["audio/track_a.mp3", "audio/track_b.mp3"]) == [
+        "audio/track_b.mp3"
+    ]
+    assert len(storage.threads) == 4
+
+
+def test_fake_object_storage_fails_the_given_sign_call_also_with_given_urls() -> None:
+    given = [
+        SignedUrl(url=f"https://{FAKE_HOST}/diegesis-music/audio/track_a.mp3?n=1", expires_at=_AT),
+        SignedUrl(url=f"https://{FAKE_HOST}/diegesis-music/audio/track_a.mp3?n=2", expires_at=_AT),
+        SignedUrl(url=f"https://{FAKE_HOST}/diegesis-music/audio/track_b.mp3?n=3", expires_at=_AT),
+    ]
+    error = ObjectStorageError("저장소에 닿지 못했다")
+    storage = FakeObjectStorage(signed=given, sign_error_at=(1, error))
+
+    with pytest.raises(ObjectStorageError) as caught:
+        storage.sign_get_url("audio/track_a.mp3")
+
+    # 실패한 호출이 순번 하나를 쓰므로, 다음 호출은 둘째 주소를 받는다.
+    assert caught.value is error
+    assert storage.sign_get_url("audio/track_a.mp3") == given[1]
+    assert storage.sign_get_url("audio/track_b.mp3") == given[2]
+    assert len(storage.calls) == 3
+
+
 async def test_fake_object_storage_records_the_thread_of_each_call() -> None:
     storage = FakeObjectStorage(["audio/track_a.mp3"])
 

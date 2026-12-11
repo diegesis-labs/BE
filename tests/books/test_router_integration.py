@@ -132,7 +132,10 @@ def list_item(book: BookToStore) -> dict[str, Any]:
 
 
 def book_body(book: BookToStore, version_no: int) -> dict[str, Any]:
-    """book이 최신 버전(version_no)일 때 책 정보의 본문. last_position은 언제나 null이다."""
+    """book이 최신 버전(version_no)일 때 책 정보의 본문.
+
+    last_position은 저장한 위치가 없으면 null이다.
+    """
     return {
         "id": book.id,
         "title": book.title,

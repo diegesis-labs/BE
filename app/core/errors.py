@@ -85,6 +85,16 @@ NOT_FOUND = ErrorKind(
     "요청한 대상을 찾을 수 없습니다.",
     when="요청한 대상이 없을 때",
 )
+# 백엔드가 바깥 서비스에 닿지 못했거나 그 서비스가 오류를 응답했을 때 기능 코드가 내는 502.
+# 공통 층의 오류이므로 문구에 서비스의 이름을 적지 않는다. message는 실패의 원인이나 바깥 서비스가
+# 준 값을 담지 않는 고정된 문장이다. 상태만으로 code가 정해지는 HTTP 예외 502도 이 값을 쓴다
+# (ADR-052, API.md 2.3절).
+BAD_GATEWAY = ErrorKind(
+    502,
+    "BAD_GATEWAY",
+    "바깥 서비스와 통신하지 못했습니다. 잠시 뒤에 다시 시도해 주세요.",
+    when="백엔드가 바깥 서비스에 닿지 못했거나 그 서비스가 오류를 응답했을 때",
+)
 
 # docs/API.md 2.3절의 표에서 상태만으로 code가 하나로 정해지는 HTTP 예외의 code와 message.
 # 403은 NOT_ALLOWED, ADMIN_ONLY, ORIGIN_MISMATCH 여럿이라서 상태만으로 고를 수 없다. 그 오류를 내는
@@ -96,6 +106,7 @@ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
     404: (NOT_FOUND.code, NOT_FOUND.message),
     405: ("METHOD_NOT_ALLOWED", "이 경로에서는 쓸 수 없는 메서드입니다."),
     500: (INTERNAL_ERROR.code, INTERNAL_ERROR.message),
+    502: (BAD_GATEWAY.code, BAD_GATEWAY.message),
 }
 
 # OpenAPI 문서에 싣는 검증 실패 응답(400)의 스키마. 실제 응답과 같은 모양이다.
@@ -147,6 +158,32 @@ class AppError(Exception):
         self.code = code
         self.message = message
         self.detail = detail
+
+
+@dataclass(frozen=True)
+class FieldProblem:
+    """범위를 벗어난 요청 필드 하나. 검증 오류의 detail 항목 하나가 된다(API.md 2.3절)."""
+
+    field: str  # 어긋난 요청 필드의 이름. 예: "first_sentence_idx"
+    reason: str  # 사람이 읽는 이유
+
+
+def range_validation_error(*problems: FieldProblem) -> AppError:
+    """본문의 값이 형식에는 맞지만 범위를 벗어났을 때의 400 VALIDATION_ERROR를 만든다.
+
+    만들어 돌려주기만 하고 던지지 않는다. 부르는 쪽이 `raise range_validation_error(...)`로 쓴다.
+    응답은 형식 검사의 실패(_handle_validation_error)와 같은 status, code, message이고, detail은
+    받은 순서대로의 {field, reason} 목록이다(API.md 2.3절). 필드의 이름이나 범위의 규칙은 이 함수가
+    알지 않는다. 범위 위반의 400을 만드는 함수는 이것 하나다(E6 S6.2).
+
+    이 오류를 위한 ErrorKind는 두지 않고 raises로 적지도 않는다. 문서의 400은 본문을 받는 경로에
+    이미 실린다(app/core/json_body.py). 같은 상태 코드를 raises로 또 적으면 문서를 만드는 코드가
+    실패한다(_add_documented_errors).
+    """
+    if not problems:
+        raise ValueError("범위 위반의 오류에는 어긋난 필드가 하나 이상 있어야 한다.")
+    detail = [{"field": problem.field, "reason": problem.reason} for problem in problems]
+    return AppError(400, "VALIDATION_ERROR", _VALIDATION_ERROR_MESSAGE, detail)
 
 
 def register_error_handlers(app: FastAPI) -> None:

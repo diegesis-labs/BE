@@ -99,7 +99,7 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 
 | 이름 | 뜻 | 기본값 | 예시 |
 | --- | --- | --- | --- |
-| `RECOMMENDATION_TOP_K` | 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대 수입니다. 1 이상의 정수입니다. 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있습니다. 지정 곡 후보는 이 수에 세지 않습니다([API.md 4.7절](API.md#47-위치-알림)). 값이 클수록 다양한 곡이 나오지만 장면과 덜 어울리는 곡이 재생될 가능성도 커지고, 사용자가 이 수만큼 싫어요를 눌러야 그 페이지의 음악이 멈춥니다. | `10` | `5` |
+| `RECOMMENDATION_TOP_K` | 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대 수입니다. 1 이상 3640 이하의 정수입니다. 상한은 asyncpg가 SQL 한 문장에 받는 인자가 32,767개까지이고 후보 하나의 선곡 기록이 인자 9개를 쓰기 때문입니다. 한 곡에서 나온 여러 구간이 후보에 함께 들어갈 수 있습니다. 지정 곡 후보는 이 수에 세지 않습니다([API.md 4.7절](API.md#47-위치-알림)). 값이 클수록 다양한 곡이 나오지만 장면과 덜 어울리는 곡이 재생될 가능성도 커지고, 사용자가 이 수만큼 싫어요를 눌러야 그 페이지의 음악이 멈춥니다. | `10` | `5` |
 | `DEFAULT_EMBEDDING_MODEL` | 사용자가 설정을 바꾸기 전에 적용되는 임베딩 모델의 이름입니다. 사용자의 선곡 설정을 만들기 전에는 모든 사용자의 위치 알림이 이 모델로 후보를 고릅니다. 빈 값은 받지 않습니다. | `muq-mulan` | `laion-clap-music` |
 
 `DEFAULT_EMBEDDING_MODEL`은 `embedding_models` 테이블에 등록된 모델의 이름이어야 합니다([ARCHITECTURE.md 7절](ARCHITECTURE.md#7-임베딩-모델을-쉽게-추가하는-구조)). 서버는 시작할 때 이를 확인하지 않으므로 등록되지 않은 이름으로도 뜨지만, 위치 알림이 `500 INTERNAL_ERROR`로 실패합니다([ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)). 또한 후보는 이 모델의 벡터끼리만 비교해서 고릅니다. 그래서 적재된 책과 음악에 이 모델의 벡터가 없으면 벡터 검색으로 찾는 후보가 나오지 않습니다. 예시 묶음은 벡터를 `test-random` 모델로 담고 있으므로([DECISIONS.md](DECISIONS.md)의 D-58, D-65), 예시 묶음만 적재한 환경에서는 이 값을 `test-random`으로 둡니다.
@@ -143,7 +143,7 @@ Neon이 주는 연결 문자열(`neon connection-string`의 출력이나 Neon �
 | `SPOTIFY_CLIENT_SECRET` | 위 Client ID와 짝을 이루는 비밀값입니다. 백엔드가 인가 코드를 토큰으로 바꿀 때와 access token을 새로 받을 때 씁니다. | (빈 값) | (비밀값이므로 예시를 적지 않습니다) |
 | `SPOTIFY_TOKEN_ENCRYPTION_KEY` | 데이터베이스에 저장하는 Spotify의 refresh token을 암호화하는 키입니다. Fernet의 키이며, 32바이트를 base64url로 적은 44자입니다. | (빈 값) | (비밀값이므로 예시를 적지 않습니다) |
 
-세 값은 Spotify 연결에 모두 필요합니다. 다만 하나라도 비어 있어도 서버는 시작하며, Spotify 연결의 경로(`/api/spotify/`로 시작하는 경로)만 `500 INTERNAL_ERROR`로 실패하고 어느 값이 비어 있는지를 로그에 남깁니다. 위치 알림은 이 값들을 쓰지 않으므로 지정 곡 후보는 그대로 나옵니다. `SPOTIFY_TOKEN_ENCRYPTION_KEY`가 Fernet의 키가 아닐 때에도 비어 있을 때와 같이 동작하며, 로그에는 값이 아니라 그 이름을 남깁니다. 운영에서는 세 값이 모두 있어야 하며, `scripts/prod_env.py`가 이를 검사합니다(4.2절). 음원 저장소의 값(3.5절)과 같은 방식입니다.
+세 값은 Spotify 연결에 모두 필요합니다. 다만 하나라도 비어 있어도 서버는 시작하며, Spotify 연결의 경로(`/api/spotify/`로 시작하는 경로)만 `500 INTERNAL_ERROR`로 실패하고 어느 값이 비어 있는지를 로그에 남깁니다. 위치 알림은 이 값들을 쓰지 않으므로 지정 곡 후보는 그대로 나옵니다. `SPOTIFY_TOKEN_ENCRYPTION_KEY`가 Fernet의 키가 아닐 때에도 비어 있을 때와 같이 동작하며, 로그에는 값이 아니라 그 이름을 남깁니다. 운영에서는 세 값이 모두 있어야 하고 `SPOTIFY_TOKEN_ENCRYPTION_KEY`가 Fernet의 키여야 하며, `scripts/prod_env.py`가 이를 검사합니다(4.2절). 음원 저장소의 값(3.5절)과 같은 방식입니다.
 
 암호화 키는 아래 명령으로 만듭니다. 환경마다 다른 키를 쓰며, 운영의 키는 `.env.prod`에만 둡니다.
 
@@ -229,6 +229,7 @@ SPOTIFY_TOKEN_ENCRYPTION_KEY=<운영용으로 만든 Fernet 키>
 - 설정 클래스가 읽는 이름만 둡니다. `.env.example`을 그대로 복사하지 않습니다. 설정 클래스에 없는 이름이 있으면 오타로 봅니다.
 - `PORT`처럼 Cloud Run이 정하는 이름과, `K_`나 `CLOUD_RUN_`으로 시작하는 이름은 두지 않습니다.
 - 필수 값(`DATABASE_URL`, `FRONTEND_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_TOKEN_ENCRYPTION_KEY`)이 모두 있어야 하고, 어느 값도 비어 있으면 안 됩니다.
+- `SPOTIFY_TOKEN_ENCRYPTION_KEY`는 Fernet의 키여야 합니다(3.7절).
 - `FRONTEND_URL`은 `https`로 시작해야 합니다. 지금의 값은 [INFRA.md 3.5절](INFRA.md#35-google-로그인-설정)에 있습니다.
 - `DATABASE_URL`은 3.2절의 꼴이어야 합니다.
 

@@ -1,6 +1,7 @@
-"""여러 기능 폴더가 함께 쓰는 타입의 테스트 (TC-4.1.2, TC-4.1.3, TC-4.1.5).
+"""여러 기능 폴더가 함께 쓰는 타입의 테스트 (TC-4.1.2, TC-4.1.3, TC-4.1.5, T6.2.3).
 
 응답의 시각(UtcDateTime)은 ADR-055, 경로의 번호(PathInt)는 ADR-058, 두 타입을 두는 곳은 ADR-059다.
+요청 본문의 정수(BodyInt)는 E6의 "못 박을 것"과 ADR-072를 따른다.
 시험용 응답 형식과 경로는 이 파일 안에서만 선언하고 create_app()의 앱에 붙인다. app/ 아래에 두면
 실제 서버에도 열린다. 경로의 번호가 정수가 아닐 때 400으로 바뀌는 것은 create_app()이 등록한
 처리기의 일이므로, 처리기를 따로 건 앱이 아니라 실제 앱으로 본다.
@@ -8,16 +9,18 @@
 
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 
-from app.core.schemas import PathInt, UtcDateTime
+from app.core.json_body import json_body, json_body_openapi
+from app.core.schemas import BodyInt, PathInt, UtcDateTime
 from app.main import create_app
 from tests.support.openapi import operation, resolve, response_schema
+from tests.support.settings import TEST_FRONTEND_URL
 
 pytestmark = pytest.mark.usefixtures("app_env")
 
@@ -191,3 +194,95 @@ def test_openapi_documents_path_int_as_an_integer(client: TestClient) -> None:
     parameters = operation(document, "GET", NUMBER_ROUTE)["parameters"]
     assert [(item["name"], item["in"]) for item in parameters] == [("number_no", "path")]
     assert parameters[0]["schema"]["type"] == "integer"
+
+
+# --- BodyInt (T6.2.3) ---------------------------------------------------------------
+
+BODY_INT_ROUTE = "/api/_test/body-ints"
+SAME_ORIGIN = {"Origin": TEST_FRONTEND_URL}
+JSON = {"content-type": "application/json"}
+
+
+class BodyNumber(BaseModel):
+    """BodyInt 필드 하나를 가진 시험용 요청 형식."""
+
+    value: BodyInt
+
+
+def build_body_app(received: list[int]) -> FastAPI:
+    """create_app()의 앱에 BodyNumber를 json_body로 받아 그 값을 되돌리는 경로를 붙인다.
+
+    38자리의 정수처럼 64비트를 넘는 값도 JSON으로 되돌릴 수 있도록 문자열로 바꿔 돌려준다.
+    """
+    app = create_app()
+
+    @app.post(BODY_INT_ROUTE, openapi_extra=json_body_openapi(BodyNumber))
+    async def body_int_route(
+        body: Annotated[BodyNumber, Depends(json_body(BodyNumber))],
+    ) -> dict[str, str]:
+        received.append(body.value)
+        return {"type": type(body.value).__name__, "value": str(body.value)}
+
+    return app
+
+
+ACCEPTED_BODY_INTS = [
+    pytest.param(1, id="one"),
+    pytest.param(0, id="zero"),
+    pytest.param(-1, id="negative"),
+    pytest.param(2147483648, id="beyond-32-bit"),
+    pytest.param(9223372036854775808, id="beyond-64-bit"),
+    pytest.param(10**37 + 1234567, id="38-digits"),
+]
+
+
+@pytest.mark.parametrize("number", ACCEPTED_BODY_INTS)
+def test_body_int_accepts_any_json_integer(number: int) -> None:
+    # 범위는 보지 않는다. 없는 챕터의 번호는 400이 아니라 404이고, 그것을 가리는 곳은 service다
+    # (ADR-072).
+    received: list[int] = []
+    content = b'{"value": ' + str(number).encode() + b"}"
+
+    with TestClient(build_body_app(received), headers=SAME_ORIGIN) as client:
+        response = client.post(BODY_INT_ROUTE, content=content, headers=JSON)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"type": "int", "value": str(number)}
+    assert received == [number]
+
+
+@pytest.mark.parametrize(
+    "notation",
+    [
+        pytest.param(b'"1"', id="string"),
+        pytest.param(b"true", id="true"),
+        pytest.param(b"false", id="false"),
+        pytest.param(b"1.5", id="fraction"),
+        pytest.param(b"1.0", id="integral-float"),
+        pytest.param(b"1e2", id="exponent"),
+        pytest.param(b"null", id="null"),
+    ],
+)
+def test_body_int_rejects_anything_but_a_json_integer(notation: bytes) -> None:
+    received: list[int] = []
+    content = b'{"value": ' + notation + b"}"
+
+    with TestClient(build_body_app(received), headers=SAME_ORIGIN) as client:
+        response = client.post(BODY_INT_ROUTE, content=content, headers=JSON)
+
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert [item["field"] for item in body["detail"]] == ["value"]
+    assert received == []
+
+
+def test_openapi_documents_body_int_as_an_integer_without_bounds() -> None:
+    with TestClient(build_body_app([])) as client:
+        document = client.get("/api/openapi.json").json()
+
+    request_body = operation(document, "POST", BODY_INT_ROUTE)["requestBody"]
+    model = resolve(document, request_body["content"]["application/json"]["schema"])
+    value = model["properties"]["value"]
+    assert value["type"] == "integer"
+    assert {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"}.isdisjoint(value)
