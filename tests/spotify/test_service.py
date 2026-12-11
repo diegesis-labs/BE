@@ -35,10 +35,6 @@ from app.core.ports import (
     SpotifyNotConfiguredError,
 )
 from app.spotify.service import (
-    SPOTIFY_NOT_CONNECTED,
-    SPOTIFY_STATE_COOKIE,
-    SPOTIFY_STATE_COOKIE_PATH,
-    SPOTIFY_STATE_MAX_AGE_SECONDS,
     CallbackOutcome,
     ConnectStart,
     IssuedToken,
@@ -171,25 +167,6 @@ DELETE = ("delete_connection", READER)
 
 
 # --- 상수와 모양 ----------------------------------------------------------------------------------
-
-
-def test_state_cookie_constants_are_the_contract_values() -> None:
-    # 다음 step의 경로가 쿠키를 심고 지울 때 가져다 쓴다(docs/API.md 4.13절).
-    assert SPOTIFY_STATE_COOKIE == "diegesis_spotify_state"
-    assert SPOTIFY_STATE_COOKIE_PATH == "/api/spotify"
-    assert SPOTIFY_STATE_MAX_AGE_SECONDS == 600
-
-
-def test_spotify_not_connected_is_the_contract_error() -> None:
-    # docs/API.md 2.3절의 표: 404 SPOTIFY_NOT_CONNECTED.
-    assert SPOTIFY_NOT_CONNECTED.status_code == 404
-    assert SPOTIFY_NOT_CONNECTED.code == "SPOTIFY_NOT_CONNECTED"
-    assert (
-        SPOTIFY_NOT_CONNECTED.when
-        == "Spotify를 연결하지 않은 사용자가 Spotify의 토큰을 요청했을 때"
-    )
-    assert re.search(r"[가-힣]", SPOTIFY_NOT_CONNECTED.message)
-    assert SPOTIFY_NOT_CONNECTED.detail_items is None
 
 
 def test_records_have_the_declared_fields() -> None:

@@ -8,6 +8,7 @@ TC-5.4.21의 설정 부분, TC-6.3.1의 설정 부분, TC-6.6.1의 설정 부분
 개발자의 실제 `.env.local`이 있든 없든 결과가 같아야 한다.
 """
 
+import ast
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
 from tests.support.frontend_urls import ACCEPTED_FRONTEND_URLS, REJECTED_FRONTEND_URLS
+from tests.support.imports import imported_modules
 from tests.support.settings import (
     SETTING_ENV_NAMES,
     TEST_FRONTEND_URL,
@@ -26,6 +28,22 @@ from tests.support.settings import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = REPO_ROOT / "app" / "core" / "config.py"
+
+# 값을 가르는 로직의 구문. 갈래, 비교, 부정, 예외를 던지거나 잡는 것, 반복이다.
+JUDGING_NODES = (
+    ast.If,
+    ast.IfExp,
+    ast.Match,
+    ast.Compare,
+    ast.BoolOp,
+    ast.UnaryOp,
+    ast.Raise,
+    ast.Try,
+    ast.Assert,
+    ast.For,
+    ast.While,
+)
 
 # 설정 클래스가 들고 있는 값의 이름. 클래스에 없는 값이 속성으로 남지 않았는지 볼 때 쓴다.
 SETTING_FIELDS = {
@@ -829,6 +847,39 @@ def test_default_embedding_model_accepts_any_name(
     monkeypatch.setenv("DEFAULT_EMBEDDING_MODEL", name)
 
     assert get_settings().default_embedding_model == name
+
+
+def test_settings_class_does_not_judge_and_only_calls_the_core_functions() -> None:
+    """설정 클래스의 함수에는 값을 가르는 로직이 없다(docs/DEVELOPMENT.md 4.2절).
+
+    app/core/config.py는 테스트를 먼저 쓰지 않아도 되는 선언 전용 파일이며, 그 대신 판정하는 로직을
+    넣지 않는다. 검증과 속성은 app/core/의 함수를 부르기만 한다. FRONTEND_URL의 판정은
+    app/core/frontend_url.py가, DEFAULT_EMBEDDING_MODEL의 판정은
+    app/core/default_embedding_model.py가 한다. 검증 함수 안에서 직접 공백을 걷어 내고 견주어 예외를
+    던지면 그 구문이 드러난다(Epic 6의 1차 리뷰 ARC-3).
+    """
+    tree = ast.parse(CONFIG_PATH.read_text(encoding="utf-8"))
+    [settings_class] = [
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Settings"
+    ]
+    functions = [node for node in settings_class.body if isinstance(node, ast.FunctionDef)]
+    # 전제: 검증 둘과 속성 하나를 실제로 훑는다.
+    assert {"check_frontend_url", "check_default_embedding_model", "cookie_secure"} <= {
+        function.name for function in functions
+    }
+
+    judging = {
+        function.name: sorted(
+            {type(node).__name__ for node in ast.walk(function) if isinstance(node, JUDGING_NODES)}
+        )
+        for function in functions
+    }
+
+    assert {name: found for name, found in judging.items() if found} == {}
+    assert {
+        "app.core.frontend_url.check_frontend_url",
+        "app.core.default_embedding_model.check_default_embedding_model",
+    } <= imported_modules(CONFIG_PATH)
 
 
 def test_selection_values_are_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:

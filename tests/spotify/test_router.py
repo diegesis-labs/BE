@@ -23,6 +23,7 @@ TC-6.8.21)은 tests/spotify/test_router_integration.py가 본다.
   테스트와 모든 Location을 모으는 테스트(TC-6.8.8)가 같은 표를 쓴다.
 """
 
+import ast
 import logging
 import re
 import sys
@@ -49,6 +50,7 @@ from app.core.storage import get_object_storage
 from app.main import create_app
 from app.music.repository import get_music_repository
 from app.recommendation.repository import get_recommendation_repository
+from app.spotify import router as spotify_router
 from app.spotify.repository import get_spotify_repository
 from app.spotify.router import get_spotify_service
 from app.spotify.service import SpotifyService
@@ -175,6 +177,14 @@ BAD_GATEWAY_BODY = {
 # 가짜가 던지는 일반 실패와 저장의 실패의 문구. 응답의 본문과 Location에 실리지 않아야 한다.
 SPOTIFY_FAILURE_TEXT = "spotify-failure-text-7c1d"
 STORE_FAILURE_TEXT = "store-failure-text-2e9b"
+
+# 경로만 쓰는 이름. 오류 SPOTIFY_NOT_CONNECTED를 내는 곳도, state 쿠키를 심고 지우는 곳도 경로다.
+ROUTER_OWNED_NAMES = (
+    "SPOTIFY_NOT_CONNECTED",
+    "SPOTIFY_STATE_COOKIE",
+    "SPOTIFY_STATE_COOKIE_PATH",
+    "SPOTIFY_STATE_MAX_AGE_SECONDS",
+)
 
 # 경로 파일이 import해도 되는 app/의 모듈(ARCHITECTURE.md 8절, ADR-033, ADR-075).
 ALLOWED_ROUTER_MODULES = (
@@ -543,6 +553,57 @@ SECRETS = (
     SPOTIFY_REFRESH_TOKEN,
     ENCRYPTED_REFRESH_TOKEN,
 )
+
+
+# --- 상수와 오류의 자리 --------------------------------------------------------------------
+
+
+def module_level_names(path: Path) -> set[str]:
+    """파일이 모듈 수준에서 값을 매겨 정의한 이름. import로 들여온 이름은 세지 않는다."""
+    names: set[str] = set()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        names.update(target.id for target in targets if isinstance(target, ast.Name))
+    return names
+
+
+def test_state_cookie_constants_are_the_contract_values() -> None:
+    # 경로가 쿠키를 심고 지울 때 쓰는 값이다(docs/API.md 4.13절).
+    assert spotify_router.SPOTIFY_STATE_COOKIE == "diegesis_spotify_state"
+    assert spotify_router.SPOTIFY_STATE_COOKIE_PATH == "/api/spotify"
+    assert spotify_router.SPOTIFY_STATE_MAX_AGE_SECONDS == 600
+
+
+def test_spotify_not_connected_is_the_contract_error() -> None:
+    # docs/API.md 2.3절의 표: 404 SPOTIFY_NOT_CONNECTED.
+    not_connected = spotify_router.SPOTIFY_NOT_CONNECTED
+    assert not_connected.status_code == 404
+    assert not_connected.code == "SPOTIFY_NOT_CONNECTED"
+    assert not_connected.when == "Spotify를 연결하지 않은 사용자가 Spotify의 토큰을 요청했을 때"
+    assert re.search(r"[가-힣]", not_connected.message)
+    assert not_connected.detail_items is None
+
+
+def test_the_error_and_the_cookie_constants_are_defined_where_they_are_used() -> None:
+    """오류와 쿠키의 상수는 그것을 쓰는 경로 파일에 정의한다(docs/ARCHITECTURE.md 8절).
+
+    기능 코드가 직접 내는 오류는 그 오류를 내는 모듈에 ErrorKind로 둔다. SPOTIFY_NOT_CONNECTED를
+    응답으로 내는 곳은 경로이고, service는 연결이 없음을 None으로만 알린다. state 쿠키의 이름, 경로,
+    수명도 Set-Cookie를 만드는 경로만 쓴다. service에 정의해 두고 경로가 가져다 쓰면 이름은 경로
+    모듈에도 보이므로, 값을 매긴 자리를 파일에서 직접 본다(1차 리뷰 ARC-2).
+    """
+    in_router = module_level_names(ROUTER_PATH)
+    in_service = module_level_names(SPOTIFY_DIR / "service.py")
+    # 전제: 두 파일의 모듈 수준 이름을 실제로 읽었다.
+    assert {"router", "NO_STORE"} <= in_router
+    assert "STATE_COOKIE_SEPARATOR" in in_service
+
+    assert sorted(set(ROUTER_OWNED_NAMES) - in_router) == []
+    assert sorted(set(ROUTER_OWNED_NAMES) & in_service) == []
 
 
 # --- TC-6.8.2 연결의 시작 ------------------------------------------------------------
