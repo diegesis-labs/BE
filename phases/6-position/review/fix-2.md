@@ -1,7 +1,7 @@
 # 6-position 리뷰 처분 — 2차
 
 > `review-2.md`의 결함 5건(critical 0 · major 0 · minor 5)에 대한 처분. 2026-12-11.
-> 고친 것 4건, 기각 0건, 사람 판단 필요 1건.
+> 고친 것 4건, 기각 1건, 사람 판단 필요 0건. 무인 처분은 COR-2를 사람 판단 필요로 넘겼고, 사용자가 같은 날 그대로 두기로 정해 "기각했다"로 옮겼다.
 
 ## 고쳤다
 
@@ -45,9 +45,13 @@
 
 ## 기각했다
 
-없음
+| ID | 심각도 | 근거 |
+|---|---|---|
+| COR-2 | minor | 리포트의 진술은 맞다. 사용자가 2026-12-11에 그대로 두기로 정했다(대화형 세션의 질문 창에서 고른 답). 상한 3640과 CONFIGURATION 3.4절의 문장은 바꾸지 않는다. k를 상한 근처로 둘 일이 없어 실제 영향이 없다고 봤다 |
 
 ## 사람 판단 필요
+
+없음. 아래의 표와 상세는 무인 처분이 COR-2를 넘길 때의 기록이다. 사용자가 A, B, C 가운데 어느 것도 고르지 않고 그대로 두기로 정했다.
 
 | ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
 |---|---|---|---|
@@ -94,8 +98,21 @@
 
 ## 새로 발견한 것
 
-- **refresh token과 access token에도 같은 모양의 빈틈이 있다(돌려 보지는 않았다).** 어댑터는 `refresh_token`과 `access_token`을 `_nonempty_text`로만 읽는다(`app/adapters/spotify.py:189-190`, `:233`, `:243`). 그래서 Spotify가 짝이 없는 서로게이트가 든 refresh token을 주면 `FernetTokenCipher.encrypt`가 `ValueError`를 던진다(`app/adapters/token_cipher.py:77`). service는 이 예외를 잡지 않으므로, 콜백과 토큰 경로 모두 failed나 502가 아니라 500이 된다(`app/spotify/service.py:164`, `:207`). access token에 그런 글자가 있으면 토큰 경로의 JSON 응답을 UTF-8로 만들 때 실패할 것으로 보인다. 리포트에 없어서 고치지 않았다. COR-1과 같은 방법(어댑터의 `_storable_text`나 UTF-8 검사)으로 닫을 수 있다.
+- **(처분 뒤에 고쳤다. 아래 "처분 뒤에 고친 것")** **refresh token과 access token에도 같은 모양의 빈틈이 있다(돌려 보지는 않았다).** 어댑터는 `refresh_token`과 `access_token`을 `_nonempty_text`로만 읽는다(`app/adapters/spotify.py:189-190`, `:233`, `:243`). 그래서 Spotify가 짝이 없는 서로게이트가 든 refresh token을 주면 `FernetTokenCipher.encrypt`가 `ValueError`를 던진다(`app/adapters/token_cipher.py:77`). service는 이 예외를 잡지 않으므로, 콜백과 토큰 경로 모두 failed나 502가 아니라 500이 된다(`app/spotify/service.py:164`, `:207`). access token에 그런 글자가 있으면 토큰 경로의 JSON 응답을 UTF-8로 만들 때 실패할 것으로 보인다. 리포트에 없어서 고치지 않았다. COR-1과 같은 방법(어댑터의 `_storable_text`나 UTF-8 검사)으로 닫을 수 있다.
 - **로그 문구가 실패의 종류와 맞지 않는다.** 토큰 경로에서 `SpotifyError`를 받으면 service는 언제나 "Spotify와 통신하지 못함"으로 남긴다(`app/spotify/service.py:270`). 응답을 해석하지 못한 경우(이번의 1년 상한 포함)도 같은 문구다. 처분 전부터 그랬고 고치지 않았다.
 - fix-1.md의 COR-1 상세 74줄("지정 곡 2,640개의 여유")과 66줄("앞의 넷")은 리포트가 짚은 대로 사실과 다르다. 처분 기록은 그때의 기록이므로 고치지 않았다. 지금의 사실은 이 문서의 COR-2 상세에 있다.
 
-<!-- disposition: fixed=4 rejected=0 needs-human=1 -->
+## 처분 뒤에 고친 것
+
+"새로 발견한 것"의 첫 항목(깨진 글자가 든 토큰)을 사용자가 지금 고치기로 정했고, 대화형 세션이 RED를 먼저 쓰고 고쳤다. 리포트에 없던 것이라 위의 처분 수에는 세지 않는다. **사용자가 3차 리뷰를 돌리지 않기로 정했으므로, 아래 두 커밋은 리뷰를 받지 않았다.**
+
+- **RED `2ee218f`.** `tests/adapters/test_spotify.py`의 `EXCHANGE_FAILURES`에 둘(`200-access-token-with-lone-surrogate`, `200-refresh-token-with-lone-surrogate`), `REFRESH_FAILURES`에 둘(`200-access-token-with-lone-surrogate`, `200-new-refresh-token-with-lone-surrogate`)을 더했다. 넷 모두 `DID NOT RAISE any of (SpotifyError, …)`로 빨갰다.
+- **수정 `39fbf1b`.** `app/adapters/spotify.py`에 `_encodable_text`(비어 있지 않고 UTF-8로 바꿀 수 있는 문자열)를 두고, 코드 교환의 `access_token`과 `refresh_token`, 토큰 갱신의 `access_token`을 그것으로 읽는다. 토큰 갱신의 새 `refresh_token`은 빈 값이나 문자열이 아닌 값이면 전처럼 "없음"이고, 값이 있는데 UTF-8로 바꿀 수 없으면 `SpotifyError`다. 그 결과 토큰 경로는 `502 BAD_GATEWAY`, 콜백은 `failed`가 된다(E6 S6.6의 "해석할 수 없는 응답은 포트의 예외").
+- **실행으로 확인한 것.** 실제 `SpotifyWebProvider`(`httpx.MockTransport`), 실제 `FernetTokenCipher`, 가짜 저장소로 `SpotifyService.issue_token`을 돌렸다.
+  - 고치기 전의 어댑터: 깨진 access token은 그대로 발급되어 응답의 JSON을 UTF-8로 적을 때 `UnicodeEncodeError`였고, 깨진 새 refresh token은 암호화에서 `ValueError`가 잡히지 않았다. 둘 다 500이 되는 길이다.
+  - 고친 뒤: 둘 다 `502 BAD_GATEWAY`이고 저장소 호출은 `lock_connection`뿐이었다(연결을 바꾸지 않는다).
+  - 콜백 경로(`finish_connect`)는 따로 돌려 보지 않았다. 코드 교환이 `SpotifyError`를 던지면 `failed`가 되는 것은 기존 테스트(TC-6.8.6)가 본다.
+- **검증.** `39fbf1b` 뒤에 `scripts/check.sh --all`: ruff check, ruff format --check, pyright가 exit 0이고 pytest는 5,049개 통과다(202.90초. 처분 직후 5,045개에 4개가 늘었다).
+- U+0000이 든 토큰은 거르지 않는다. 암호화와 JSON 응답이 모두 그 글자를 담을 수 있어 500이 되지 않기 때문이다.
+
+<!-- disposition: fixed=4 rejected=1 needs-human=0 -->
