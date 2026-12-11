@@ -466,6 +466,27 @@ EXCHANGE_FAILURES = [
         ),
         id="200-scope-with-lone-surrogate",
     ),
+    # 짝이 없는 서로게이트가 든 토큰은 UTF-8로 적을 수 없으므로 해석할 수 없는 응답이다. 그대로
+    # 넘기면 refresh token은 암호화할 때, access token은 헤더나 응답의 본문으로 적을 때 인코딩
+    # 오류가 나서 콜백이 failed가 아니라 500이 된다.
+    pytest.param(
+        respond(
+            200,
+            content=json.dumps(
+                {**MARKED_EXCHANGE_BODY, "access_token": f"{ACCESS_TOKEN_MARKER}\ud800"}
+            ).encode(),
+        ),
+        id="200-access-token-with-lone-surrogate",
+    ),
+    pytest.param(
+        respond(
+            200,
+            content=json.dumps(
+                {**MARKED_EXCHANGE_BODY, "refresh_token": f"{NEW_REFRESH_TOKEN_MARKER}\ud800"}
+            ).encode(),
+        ),
+        id="200-refresh-token-with-lone-surrogate",
+    ),
     pytest.param(redirect_once(TOKEN_ENDPOINT, respond(200, json=MARKED_EXCHANGE_BODY)), id="302"),
 ]
 
@@ -743,6 +764,30 @@ REFRESH_FAILURES = [
         respond(200, json={**MARKED_REFRESH_BODY, "expires_in": 10**12}),
         SpotifyError,
         id="200-expires-in-beyond-the-date-range",
+    ),
+    # 짝이 없는 서로게이트가 든 토큰은 UTF-8로 적을 수 없으므로 해석할 수 없는 응답이다. 그대로
+    # 넘기면 access token은 응답의 본문으로 적을 때, 새 refresh token은 암호화할 때 인코딩 오류가
+    # 나서 토큰 경로가 502가 아니라 500이 된다. 새 refresh token은 빈 값이나 null과 달리 "없는
+    # 것"으로 보지 않는다. Spotify가 값을 주었는데 쓸 수 없는 것이기 때문이다.
+    pytest.param(
+        respond(
+            200,
+            content=json.dumps(
+                {**MARKED_REFRESH_BODY, "access_token": f"{ACCESS_TOKEN_MARKER}\ud800"}
+            ).encode(),
+        ),
+        SpotifyError,
+        id="200-access-token-with-lone-surrogate",
+    ),
+    pytest.param(
+        respond(
+            200,
+            content=json.dumps(
+                {**MARKED_REFRESH_BODY, "refresh_token": f"{NEW_REFRESH_TOKEN_MARKER}\ud800"}
+            ).encode(),
+        ),
+        SpotifyError,
+        id="200-new-refresh-token-with-lone-surrogate",
     ),
     pytest.param(
         respond(200, text=f"<html>{ACCESS_TOKEN_MARKER}</html>"), SpotifyError, id="200-not-json"
