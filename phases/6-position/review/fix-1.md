@@ -14,7 +14,7 @@
 | ARC-3 | minor | 공백 판정을 `app/core/default_embedding_model.py`의 `check_default_embedding_model`로 옮기고 validator는 부르기만 한다. 재현은 `tests/core/test_config.py::test_settings_class_does_not_judge_and_only_calls_the_core_functions`와 `tests/core/test_default_embedding_model.py` | `d834e9c` `673dfc3` |
 | ARC-6 | minor | testcase.md의 TC-6.7.3, TC-6.7.4, TC-6.8.12에서 수식어 없이 쓴 "세션" 열한 곳을 "데이터베이스 세션"으로 바꿨다 | `66e1409` |
 | TST-1 | minor | 커밋은 소급하지 않는다. `.claude/commands/harness.md`의 step 설계 규칙 10에 "저장소와 경로의 로직을 만들거나 바꾸는 step도 RED를 남기게 지시하고, RED를 빼는 사유는 DEVELOPMENT 4.1절의 계측 작업과 4.2절의 선언 전용 파일뿐이다"를 더했다 | `66e1409` |
-| COR-1 | minor | 사용자가 A로 정했다(상한 1000). CONFIGURATION 3.4절을 "1 이상 1000 이하"로 고치고 설정 클래스에 `le=1000`을 뒀다. 재현은 `tests/core/test_config.py::test_recommendation_top_k_above_the_upper_bound_is_rejected` | `b35de58` `92fdaf0` `b14f76e` |
+| COR-1 | minor | 사용자가 A로 정했다(상한은 처음 1000, 같은 날 3640으로 다시 정했다). CONFIGURATION 3.4절을 "1 이상 3640 이하"로 고치고 설정 클래스에 `le=3640`을 뒀다. 재현은 `tests/core/test_config.py::test_recommendation_top_k_above_the_upper_bound_is_rejected` | `b35de58` `92fdaf0` `b14f76e` `b1473f0` `6e2042d` `8c29a93` |
 
 ### TST-3 상세
 
@@ -63,11 +63,12 @@
 
 ## 사람 판단 필요
 
-없음. 무인 처분이 넘긴 COR-1은 사용자가 2026-12-11에 A(상한 1000)로 정했고(team-lead가 전했다), 위의 "고쳤다" 표로 옮겼다. 아래의 상세에서 앞의 넷은 처분한 결과이고, 그 뒤는 넘길 때의 기록이다.
+없음. 무인 처분이 넘긴 COR-1은 사용자가 2026-12-11에 A로 정했고(상한은 처음 1000, 같은 날 3640으로 다시 정했다. team-lead가 전했다), 위의 "고쳤다" 표로 옮겼다. 아래의 상세에서 앞의 넷은 처분한 결과이고, 그 뒤는 넘길 때의 기록이다.
 
 ### COR-1 상세
 
 - **사용자가 정한 것.** A안이며 상한은 1000이다. 1000은 받고 1001은 설정을 만들 때 검증 오류다. 사용자가 정했으므로 결정을 맡은 문서인 CONFIGURATION.md 3.4절을 고쳤다. ADR.md와 DECISIONS.md는 고치지 않았다.
+- **상한을 3640으로 다시 정했다.** 사용자가 같은 날, 상한은 1000이 아니라 asyncpg의 인자 상한에서 나오는 3640으로 두고, CONFIGURATION.md에는 그 이유 한 문장만 적고, ADR로는 기록하지 않기로 정했다. 문서(`b1473f0`: CONFIGURATION.md 3.4절, testcase.md의 TC-6.3.1, E6 문서 S6.3), RED(`6e2042d`: `3640`을 받는지 보는 케이스가 `Input should be less than or equal to 1000`으로 빨갰다), 수정(`8c29a93`: `le=3640`)의 순서로 고쳤다. 상한을 넘는 값의 테스트는 `3641`과 `2147483648` 둘이 됐다(`1001`은 뺐다. 이제 받는 값이다). CONFIGURATION.md 3.4절의 ADR-071 링크는 없앴다. 이 고침은 team-lead(대화형 세션)가 했다.
 - **고친 순서.** 문서(`b35de58`)를 먼저 고쳤다. CONFIGURATION.md 3.4절, testcase.md의 TC-6.3.1(입력에 `1000`과 `1001`, 합격 기준과 반증 조건에 상한), E6 문서 S6.3의 못 박을 것이다. 그다음 RED(`92fdaf0`)에서 `1001`, `3641`, `2147483648`을 받는지 보는 테스트 3개가 `DID NOT RAISE ValidationError`로 빨갰고, 수정(`b14f76e`)에서 `Field(default=10, ge=1, le=1000)`으로 초록이 됐다.
 - **기존 테스트.** 상한을 넘는 값을 받는다고 단언하던 케이스는 없었다. `("1000", 1000)` 케이스는 그대로 두고 주석만 "상한을 두지 않는다"에서 "받는 가장 큰 값"으로 고쳤다. TC-6.3.1 머리 주석의 "상한이 없다"도 같이 고쳤다.
 - **고치지 않은 것.** `save_candidates`는 그대로 SQL 한 문장이다. 한 행의 매개변수가 9개이므로 임베딩 후보 1000개는 9,000개이고, 한 문장의 상한(32,767개, 3,640행)까지 지정 곡 2,640개의 여유가 있다. `search_segments`가 k를 32비트로 좁히는 코드도 그대로이며, 독스트링의 "설정에 상한이 없기 때문"만 "포트는 설정의 범위와 상관없이 어떤 k든 받기 때문"으로 고쳤다. `app/music/repository.py` 모듈 독스트링 40행은 "검색의 k는 32비트의 상한으로 좁혀 보낸다"뿐이라 지금도 맞아서 그대로 두었다. 닫힌 step 파일(`step10.md` 등)은 고치지 않았다.
@@ -82,7 +83,7 @@
 
 ## 커밋
 
-`c45663d` 테스트(TST-3 · TST-2 · TST-4) · `d834e9c` RED(ARC-2 · ARC-3) · `673dfc3` 코드(ARC-2 · ARC-3) · `66e1409` 문서(ARC-2 · ARC-6 · TST-1) · `b35de58` 문서(COR-1) · `92fdaf0` RED(COR-1) · `b14f76e` 코드(COR-1)
+`c45663d` 테스트(TST-3 · TST-2 · TST-4) · `d834e9c` RED(ARC-2 · ARC-3) · `673dfc3` 코드(ARC-2 · ARC-3) · `66e1409` 문서(ARC-2 · ARC-6 · TST-1) · `b35de58` 문서(COR-1) · `92fdaf0` RED(COR-1) · `b14f76e` 코드(COR-1) · `b1473f0` 문서(COR-1, 상한 3640) · `6e2042d` RED(COR-1, 상한 3640) · `8c29a93` 코드(COR-1, 상한 3640)
 
 - 테스트 커밋 `c45663d`는 고치기 전의 코드에서도 초록이다. 구현이 맞고 테스트가 약한 결함이라 RED가 없으며, 아래의 돌연변이 반증이 증거다.
 - RED 커밋 `d834e9c`에서는 14개가 기대한 이유로 빨갰다. ARC-2의 자리 테스트 1개는 네 이름이 `router.py`에 없고 `service.py`에 있어서, ARC-3의 구조 테스트 1개는 `{'check_default_embedding_model': ['If', 'Raise', 'UnaryOp']}`로, 새 함수의 테스트 12개는 `NotImplementedError`로 빨갰다. 옮긴 상수의 값 테스트 2개는 RED 커밋에서도 초록이다.
@@ -90,14 +91,14 @@
 
 ## 검증
 
-`scripts/check.sh --all`을 COR-1의 코드 커밋(`b14f76e`) 뒤에 돌렸다. COR-1을 고치기 전에는 문서 커밋(`66e1409`)과 처분 기록 커밋(`b09b13a`) 뒤에 한 번씩 돌렸고, 둘 다 네 검사가 exit 0에 5036개 통과였다.
+`scripts/check.sh --all`을 COR-1의 마지막 코드 커밋(`8c29a93`) 뒤에 돌렸다. COR-1을 고치기 전에는 문서 커밋(`66e1409`)과 처분 기록 커밋(`b09b13a`) 뒤에 한 번씩 돌렸고, 둘 다 네 검사가 exit 0에 5036개 통과였다.
 
 | 명령 | 결과 |
 |---|---|
 | `ruff check` | exit 0 |
 | `ruff format --check` | exit 0 |
 | `pyright` | exit 0 — 오류 0, 경고 0 |
-| `pytest` | 5039개 통과 (처분 전 5021개). testcontainers로 띄운 PostgreSQL의 통합 테스트를 포함한다. 153.10초 |
+| `pytest` | 5039개 통과 (처분 전 5021개). testcontainers로 띄운 PostgreSQL의 통합 테스트를 포함한다. 180.79초 |
 
 늘어난 18개는 새 함수의 테스트 12개, 설정 클래스의 구조 테스트 1개, 상수의 자리 테스트 1개, `app/core/`의 파일마다 도는 `test_core_module_imports_nothing_outside_core`의 새 파일 몫 1개, 그리고 COR-1의 상한 테스트 3개다.
 
@@ -106,7 +107,7 @@
   - TST-2: `find_embedding_model_id`에 모듈 수준의 사전을 두고, 찾은 이름과 ID를 담아 다음부터 질의 없이 돌려주게 했다. TC-6.4.12 테스트가 `assert new4_deleted is None`에서 `assert 7 is None`으로 빨갰다(지운 모델의 ID를 돌려줌). 그 두 단언을 잠깐 빼고 돌리니 문장 수의 단언이 `('m4_again', [])`, `assert 0 == 1`로 빨갰다. 같은 돌연변이에서 고치기 전의 테스트 파일은 13개가 모두 초록이었다.
   - TST-4: `update_refresh_token`에서 `.where(SpotifyConnectionModel.user_id == user_id)`를 뺐다. 잠금 테스트 하나만 `timeout 120`으로 돌리니 12.83초에 `TimeoutError`(`holder.update_refresh_token`을 감싼 `wait_for`)로 실패하고 pytest가 끝났다. 같은 돌연변이에서 고치기 전의 테스트는 45초 상한까지 끝나지 않았다(exit 124).
 - 실행으로 확인한 것:
-  - COR-1: 후보 1개, 3,640개, 3,641개의 `INSERT`를 asyncpg 방언으로 컴파일해 매개변수를 셌다. 9개, 32,760개, 32,769개다. 데이터베이스에는 보내지 않았다. 상한 1000에서 한 문장의 매개변수가 상한에 닿지 않는다는 것은 이 수로 계산했다(임베딩 후보 1000개에 지정 곡 2,640개까지). 후보 1000개를 실제 데이터베이스에 저장하는 통합 테스트는 더하지 않았다.
+  - COR-1: 후보 1개, 3,640개, 3,641개의 `INSERT`를 asyncpg 방언으로 컴파일해 매개변수를 셌다. 9개, 32,760개, 32,769개다. 데이터베이스에는 보내지 않았다. 상한 3640은 임베딩 후보만 있을 때 한 문장에 들어가는 가장 큰 수다. 지정 곡 후보는 k에 세지 않고 같은 문장으로 저장하므로, k가 3640이고 지정 곡 후보가 하나라도 있는 장면에서는 3,641행이 되어 여전히 실패한다. 후보 3,640개를 실제 데이터베이스에 저장하는 통합 테스트는 더하지 않았다.
   - ARC-6: 고친 뒤 testcase.md에서 "데이터베이스 세션"이 아닌 "세션"을 찾으니 0줄이다.
 
 ## 새로 발견한 것
@@ -114,6 +115,7 @@
 - 취소한 콜백(TC-6.8.4)과 등록되지 않은 계정의 콜백(TC-6.8.7)의 로그에서 `state`와 쿠키를 찾는 테스트는 경로 층에도 service 층에도 없다. TC-6.8.19가 나열한 흐름(TC-6.8.3, 5, 6, 9, 12, 13)에 이 둘이 없어서다. 그 갈래에서만 `state`를 로그에 남기는 구현은 지금도 초록일 것이다(돌려 보지는 않았다). 고치지 않았다.
 - E6 문서의 T6.3.1 산출물에는 새 파일 `app/core/default_embedding_model.py`가 없다. Epic 1의 문서도 `app/core/frontend_url.py`를 산출물로 적지 않아 그대로 두었다.
 - `step26.md`는 네 상수를 service에 두라고 적은 채다. 닫힌 step의 기록이라 고치지 않았고, 지금의 자리는 E6 문서의 T6.8.3과 `app/spotify/router.py`가 기준이다.
-- CONFIGURATION.md 3.4절은 상한의 이유를 ADR-071로 링크한다. 그런데 ADR-071의 본문에는 "SQL 한 문장으로 저장한다"가 글자로 없고, 그 규칙을 적은 곳은 E6 문서 S6.4의 못 박을 것("여러 행을 SQL 한 문장으로 넣습니다(ADR-071)")이다. 상한 1000이라는 설정값의 범위도 ADR이나 DECISIONS에는 기록하지 않았다. 기록할지는 사람이 정한다.
+- 상한의 기록: 사용자가 ADR로 기록하지 않기로 정했다. CONFIGURATION.md 3.4절이 asyncpg의 인자 상한 때문이라는 한 문장으로 적는다.
+- `RECOMMENDATION_TOP_K`가 3640에 가깝고 장면에 지정 곡 후보가 있으면 한 문장의 인자가 상한을 넘는다(위 "실행으로 확인한 것"의 COR-1). 고치지 않았다.
 
 <!-- disposition: fixed=8 rejected=0 needs-human=0 -->
