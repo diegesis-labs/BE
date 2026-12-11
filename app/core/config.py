@@ -61,8 +61,9 @@ class Settings(BaseSettings):
 
     # 선곡(docs/CONFIGURATION.md 3.4절). 위치 알림 응답에 담는, 벡터 검색으로 찾은 후보 구간의 최대
     # 수다. 지정 곡 후보는 이 수에 세지 않는다. 0 이하이면 벡터 검색의 후보가 언제나 없으므로 서버가
-    # 뜨지 않아야 한다. 상한은 두지 않는다.
-    recommendation_top_k: int = Field(default=10, ge=1)
+    # 뜨지 않아야 한다. 상한은 1000이다. 후보의 선곡 기록을 SQL 한 문장으로 저장하므로, 한 문장이
+    # 받는 매개변수의 수를 넘지 않게 한다.
+    recommendation_top_k: int = Field(default=10, ge=1, le=1000)
     # 사용자의 선곡 설정이 생기기 전에 모든 사용자의 위치 알림이 후보를 고르는 임베딩 모델의
     # 이름이다(ADR-072). 그 이름이 embedding_models에 등록되어 있는지는 여기서 확인하지 않는다.
     # 모델은 테이블에 행을 더해 늘리며(docs/ARCHITECTURE.md 7절), 등록되지 않은 이름은 위치 알림이
