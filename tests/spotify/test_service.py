@@ -633,6 +633,29 @@ async def test_new_refresh_token_is_encrypted_and_saved_before_returning() -> No
     ]
 
 
+async def test_expiry_is_computed_before_the_new_refresh_token_is_saved() -> None:
+    """만료 시각을 계산할 수 없으면 새 refresh token을 암호화하거나 저장하기 전에 실패한다.
+
+    어댑터는 이런 유효 시간을 SpotifyError로 거른다(tests/adapters/test_spotify.py). service도 쓰기
+    전에 계산할 것을 먼저 계산한다. 저장한 뒤에 실패하면 요청의 트랜잭션이 되돌려지면서 방금 쓴 값이
+    사라진다(2차 리뷰 COR-1).
+    """
+    fakes = spotify_fakes({READER: READER_CONNECTION, OTHER: OTHER_CONNECTION})
+    fakes.provider.access_by_refresh_token[SPOTIFY_REFRESH_TOKEN] = SpotifyAccessToken(
+        access_token=SPOTIFY_REFRESHED_ACCESS_TOKEN,
+        # 2026년에 더하면 9999년을 넘는다.
+        expires_in_seconds=10**12,
+        refresh_token=NEW_REFRESH_TOKEN,
+    )
+    service = make_service(fakes, Clock())
+
+    with pytest.raises(OverflowError):
+        await service.issue_token(READER)
+
+    assert fakes.calls == [LOCK, DECRYPT, REFRESH]
+    assert fakes.store.connections == {READER: READER_CONNECTION, OTHER: OTHER_CONNECTION}
+
+
 # --- TC-6.8.11 연결이 없는 사용자 ----------------------------------------------------------------
 
 

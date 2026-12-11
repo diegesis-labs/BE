@@ -16,6 +16,7 @@ refuse_network, spotify_env_values, use_env를 쓴다.
 """
 
 import base64
+import json
 import logging
 import re
 import socket
@@ -120,6 +121,11 @@ PROFILE_BODY: dict[str, object] = {
 }
 
 ADAPTER_LOGGER = "app.adapters.spotify"
+
+# 어댑터가 받는 가장 긴 유효 시간(1년). access token은 한 시간쯤 유효하며(docs/API.md 4.13절),
+# 이보다 긴 값은 해석할 수 없는 응답이다. 상한이 없으면 service가 만료 시각을 계산하다 날짜의
+# 범위를 넘는다(2차 리뷰 COR-1).
+ONE_YEAR_SECONDS = 365 * 24 * 60 * 60
 
 
 # --- 도우미: 가짜 Spotify, 네트워크 막기, 설정 ----------------------------------------------
@@ -445,6 +451,21 @@ EXCHANGE_FAILURES = [
         id="200-number-access-token",
     ),
     pytest.param(respond(200, json={**MARKED_EXCHANGE_BODY, "scope": ""}), id="200-empty-scope"),
+    # 데이터베이스가 담을 수 없는 글자(U+0000, 짝이 없는 서로게이트)가 든 권한은 해석할 수 없는
+    # 응답이다. 그대로 넘기면 저장할 때 데이터베이스의 오류가 되어 failed가 아니라 500이다(2차 리뷰
+    # COR-1). 짝이 없는 서로게이트는 UTF-8로 적을 수 없으므로 JSON의 이스케이프로 보낸다.
+    pytest.param(
+        respond(
+            200, content=json.dumps({**MARKED_EXCHANGE_BODY, "scope": "streaming\x00x"}).encode()
+        ),
+        id="200-scope-with-nul",
+    ),
+    pytest.param(
+        respond(
+            200, content=json.dumps({**MARKED_EXCHANGE_BODY, "scope": "streaming\ud800"}).encode()
+        ),
+        id="200-scope-with-lone-surrogate",
+    ),
     pytest.param(redirect_once(TOKEN_ENDPOINT, respond(200, json=MARKED_EXCHANGE_BODY)), id="302"),
 ]
 
@@ -614,6 +635,14 @@ async def test_refresh_posts_the_form_with_basic_authorization() -> None:
             SpotifyAccessToken(access_token="at2", expires_in_seconds=3600, refresh_token=None),
             id="null-new-refresh-token",
         ),
+        # 받는 가장 긴 유효 시간이다. 1초 더 길면 실패다(TC-6.6.7의 표).
+        pytest.param(
+            {"access_token": "at2", "expires_in": ONE_YEAR_SECONDS},
+            SpotifyAccessToken(
+                access_token="at2", expires_in_seconds=ONE_YEAR_SECONDS, refresh_token=None
+            ),
+            id="a-year-is-the-longest-lifetime",
+        ),
     ],
 )
 async def test_refresh_returns_a_new_refresh_token_only_when_spotify_gives_one(
@@ -702,6 +731,18 @@ REFRESH_FAILURES = [
         respond(200, json={**MARKED_REFRESH_BODY, "expires_in": 3600.5}),
         SpotifyError,
         id="200-float-expires-in",
+    ),
+    # 1년보다 긴 유효 시간은 해석할 수 없는 응답이다. 10**12초를 그대로 넘기면 service가 만료 시각을
+    # 계산하다 OverflowError로 500이 된다(2차 리뷰 COR-1).
+    pytest.param(
+        respond(200, json={**MARKED_REFRESH_BODY, "expires_in": ONE_YEAR_SECONDS + 1}),
+        SpotifyError,
+        id="200-expires-in-over-a-year",
+    ),
+    pytest.param(
+        respond(200, json={**MARKED_REFRESH_BODY, "expires_in": 10**12}),
+        SpotifyError,
+        id="200-expires-in-beyond-the-date-range",
     ),
     pytest.param(
         respond(200, text=f"<html>{ACCESS_TOKEN_MARKER}</html>"), SpotifyError, id="200-not-json"
