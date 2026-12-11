@@ -337,7 +337,19 @@ def matching(started: Started, people: People) -> tuple[dict[str, str], str | No
     return {"code": SPOTIFY_CODE, "state": started.state}, started.cookie
 
 
-def run_callback(
+@dataclass(frozen=True)
+class CallbackRun:
+    """콜백 하나를 부른 결과와, 그 콜백에서 로그에 남으면 안 되는 값."""
+
+    response: httpx.Response
+    fakes: SpotifyFakes
+    # 연결을 시작할 때 받은 state와 diegesis_spotify_state의 값, 그리고 콜백에 실제로 보낸 쿼리의
+    # state와 쿠키의 값이다. 케이스에 따라 보낸 값이 받은 값과 다르므로 넷을 모두 담는다. 빈 값은
+    # 어디에나 들어 있으므로 뺀다.
+    states: tuple[str, ...]
+
+
+def traced_callback(
     people: People,
     case: CallbackCase,
     *,
@@ -345,11 +357,15 @@ def run_callback(
     arrange: Callable[[SpotifyFakes], None] | None = None,
     caller: str = READER_TOKEN,
     raise_server_exceptions: bool = True,
-) -> tuple[httpx.Response, SpotifyFakes]:
+) -> CallbackRun:
     """새 가짜와 앱에서 caller로 연결을 시작한 뒤 case의 콜백을 부른다.
 
     연결을 시작할 때의 호출은 지우므로, 돌려주는 가짜의 기록은 콜백의 것뿐이다. arrange는 연결을
     시작한 뒤, 콜백 전에 가짜를 바꾼다.
+
+    states는 TC-6.8.19가 로그에서 찾는 값이다. 콜백 경로가 받은 state와 쿠키를 로그에 남겼는지는 그
+    콜백에 쓴 값으로만 볼 수 있다. 다른 클라이언트에서 시작한 연결의 값으로는 볼 수 없다(1차 리뷰
+    TST-3).
     """
     fakes = spotify_fakes(connections)
     app = make_app(people, fakes)
@@ -362,7 +378,33 @@ def run_callback(
             arrange(fakes)
         query, state_cookie = case(started, people)
         response = callback(client, query, state_cookie=state_cookie, token=caller)
-    return response, fakes
+    # 전제: 연결을 시작할 때 받은 두 값은 비어 있지 않다. 비어 있으면 로그에서 찾을 값이 없다.
+    assert started.state and started.cookie
+    sent = (started.state, started.cookie, query.get("state", ""), state_cookie or "")
+    # 같은 값은 한 번만 담는다(맞는 콜백은 받은 값을 그대로 보낸다).
+    states = tuple(dict.fromkeys(value for value in sent if value))
+    return CallbackRun(response=response, fakes=fakes, states=states)
+
+
+def run_callback(
+    people: People,
+    case: CallbackCase,
+    *,
+    connections: Mapping[UUID, SpotifyConnection] | None = None,
+    arrange: Callable[[SpotifyFakes], None] | None = None,
+    caller: str = READER_TOKEN,
+    raise_server_exceptions: bool = True,
+) -> tuple[httpx.Response, SpotifyFakes]:
+    """traced_callback의 응답과 가짜만 돌려준다. 로그를 보지 않는 테스트가 쓴다."""
+    run = traced_callback(
+        people,
+        case,
+        connections=connections,
+        arrange=arrange,
+        caller=caller,
+        raise_server_exceptions=raise_server_exceptions,
+    )
+    return run.response, run.fakes
 
 
 @dataclass(frozen=True)
@@ -1285,7 +1327,8 @@ def test_success_and_error_flows_log_no_secrets(
 ) -> None:
     """TC-6.8.19. 맞는 콜백, 토큰, 502, 404, 저장의 500을 돌린 로그와 오류 응답의 본문."""
     capture_logs(caplog)
-    callback_response, _ = run_callback(people, matching)
+    connected = traced_callback(people, matching)
+    callback_response = connected.response
     fakes = spotify_fakes({people.reader: READER_CONNECTION})
     with TestClient(make_app(people, fakes)) as client:
         started = start(client)
@@ -1293,7 +1336,10 @@ def test_success_and_error_flows_log_no_secrets(
         not_connected = send(client, "POST", TOKEN_PATH, token=OTHER_TOKEN)
         fakes.provider.refresh_error = SpotifyError(SPOTIFY_FAILURE_TEXT)
         bad_gateway = send(client, "POST", TOKEN_PATH)
-    stored, _ = run_callback(people, matching, arrange=store_fails, raise_server_exceptions=False)
+    store_failed = traced_callback(
+        people, matching, arrange=store_fails, raise_server_exceptions=False
+    )
+    stored = store_failed.response
 
     assert_callback(callback_response, "connected")
     assert [issued.status_code, not_connected.status_code, bad_gateway.status_code] == [
@@ -1308,6 +1354,9 @@ def test_success_and_error_flows_log_no_secrets(
         *SECRETS,
         started.state,
         started.cookie,
+        # 두 콜백이 받은 state와 쿠키. 콜백 경로가 이 값을 로그에 남기면 여기서 드러난다.
+        *connected.states,
+        *store_failed.states,
         TEST_SPOTIFY_CLIENT_SECRET,
         spotify_env["SPOTIFY_TOKEN_ENCRYPTION_KEY"],
     )
@@ -1321,15 +1370,15 @@ def test_failed_callback_logs_the_kind_of_failure_without_secrets(
     """TC-6.8.19. 실패한 콜백의 로그에는 실패의 종류와 사용자의 ID가 있고, 비밀값이 없다."""
     capture_logs(caplog)
 
-    response, _ = run_callback(people, case.make)
+    run = traced_callback(people, case.make)
 
-    assert_callback(response, "failed")
+    assert_callback(run.response, "failed")
     messages = [record.getMessage() for record in caplog.records if record.name.startswith("app.")]
     assert any(
         "실패" in message and case.cause in message and str(people.reader) in message
         for message in messages
     ), messages
-    assert_absent(log_texts(caplog), *SECRETS)
+    assert_absent(log_texts(caplog), *SECRETS, *run.states)
 
 
 @pytest.mark.parametrize("failure", PROVIDER_FAILURES, ids=lambda failure: failure.id)
@@ -1339,11 +1388,11 @@ def test_spotify_failure_in_callback_logs_the_kind_without_the_exception_text(
     """TC-6.8.19. Spotify의 실패를 failed로 보낸 콜백의 로그."""
     capture_logs(caplog)
 
-    response, _ = run_callback(people, matching, arrange=failure.arrange)
+    run = traced_callback(people, matching, arrange=failure.arrange)
 
-    assert_callback(response, "failed")
+    assert_callback(run.response, "failed")
     assert failure.cause in caplog.text
-    assert_absent(log_texts(caplog), *SECRETS, SPOTIFY_FAILURE_TEXT)
+    assert_absent(log_texts(caplog), *SECRETS, *run.states, SPOTIFY_FAILURE_TEXT)
 
 
 # --- TC-6.8.20 의존의 방향 -----------------------------------------------------------------

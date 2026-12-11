@@ -417,7 +417,13 @@ async def test_find_embedding_model_id_reads_the_table_on_every_call(
     """같은 저장소 객체로 찾는다. 찾기 전에 없던 new4를 SQL로 넣으면 다음 호출에서 찾는다(ADR-043).
 
     이름은 글자 그대로 견준다. 데이터베이스가 담을 수 없는 이름은 문장을 보내지 않고 None이며, 그
-    뒤에도 같은 세션으로 정상으로 찾는다. 찾기는 호출마다 한 문장이다.
+    뒤에도 같은 세션으로 정상으로 찾는다.
+
+    찾기는 호출마다 embedding_models를 읽는 한 문장이다. 처음 찾는 이름뿐 아니라 이미 찾은 이름을
+    다시 찾는 호출(m4_again, after_unstorable)도 센다. 찾은 이름과 ID를 담아 두고 다음부터 질의 없이
+    돌려주는 구현은 그 호출에 문장이 없어 드러난다. 그리고 찾은 모델을 SQL로 지우면 "없음"이고,
+    같은 이름으로 다시 넣으면 새 ID를 찾는다. 담아 둔 ID를 돌려주는 구현은 지운 모델의 ID를 돌려주어
+    드러난다(1차 리뷰 TST-2).
     """
     normal = await normal_state(db_session_factory)
     async with db_engine.connect() as connection:
@@ -427,20 +433,35 @@ async def test_find_embedding_model_id_reads_the_table_on_every_call(
 
     async with db_session_factory() as session:
         repository = RecommendationRepository(session)
-        async with recorded_statements(db_engine) as statements:
-            m4 = await repository.find_embedding_model_id(M4)
-            none_model = await repository.find_embedding_model_id("none-model")
-            new4_before = await repository.find_embedding_model_id("new4")
+        statements_of: dict[str, list[str]] = {}
+
+        async def find(label: str, name: str) -> int | None:
+            """이름으로 찾고, 그 호출이 보낸 문장을 label로 담아 둔다."""
+            async with recorded_statements(db_engine) as statements:
+                found = await repository.find_embedding_model_id(name)
+            assert label not in statements_of
+            statements_of[label] = statements
+            return found
+
+        m4 = await find("m4", M4)
+        none_model = await find("none_model", "none-model")
+        new4_before = await find("new4_before", "new4")
         added = await add_embedding_models(db_session_factory, [("new4", 4)])
-        new4_after = await repository.find_embedding_model_id("new4")
-        m4_again = await repository.find_embedding_model_id(M4)
-        seeded = await repository.find_embedding_model_id("muq-mulan")
-        upper = await repository.find_embedding_model_id("M4")
-        padded = await repository.find_embedding_model_id(" m4")
+        new4_after = await find("new4_after", "new4")
+        m4_again = await find("m4_again", M4)
+        seeded = await find("seeded", "muq-mulan")
+        upper = await find("upper", "M4")
+        padded = await find("padded", " m4")
         async with recorded_statements(db_engine) as unstorable_statements:
             unstorable = await repository.find_embedding_model_id("m4\x00")
             surrogate = await repository.find_embedding_model_id("m4\ud800")
-        after_unstorable = await repository.find_embedding_model_id(M4)
+        after_unstorable = await find("after_unstorable", M4)
+        # 찾은 적이 있는 new4를 지우고, 같은 이름으로 다시 넣는다. 새 행의 ID는 지운 행과 다르다.
+        async with db_engine.begin() as connection:
+            await connection.execute(text("DELETE FROM embedding_models WHERE name = 'new4'"))
+        new4_deleted = await find("new4_deleted", "new4")
+        added_again = await add_embedding_models(db_session_factory, [("new4", 4)])
+        new4_again = await find("new4_again", "new4")
 
     assert m4 == normal.m4
     assert none_model is None
@@ -452,7 +473,27 @@ async def test_find_embedding_model_id_reads_the_table_on_every_call(
     assert (unstorable, surrogate) == (None, None)
     assert unstorable_statements == []
     assert after_unstorable == normal.m4
-    assert len(statements) == 3, statements
+    # 전제: 다시 넣은 모델의 ID가 지운 모델의 ID와 달라야 아래의 단언이 담아 둔 ID를 가른다.
+    assert added_again["new4"] != added["new4"]
+    assert new4_deleted is None
+    assert new4_again == added_again["new4"]
+    assert list(statements_of) == [
+        "m4",
+        "none_model",
+        "new4_before",
+        "new4_after",
+        "m4_again",
+        "seeded",
+        "upper",
+        "padded",
+        "after_unstorable",
+        "new4_deleted",
+        "new4_again",
+    ]
+    for label, statements in statements_of.items():
+        assert len(statements) == 1, (label, statements)
+        assert statements[0].lstrip().upper().startswith("SELECT"), (label, statements)
+        assert "embedding_models" in statements[0], (label, statements)
 
 
 # --- 등록표를 따른다 (ADR-075) ------------------------------------------------------------------

@@ -302,8 +302,13 @@ async def test_lock_connection_waits_for_the_holder_and_locks_only_that_users_ro
             assert missing is None
             assert not second_read.done()
 
-            await holder.update_refresh_token(reader, "enc-new")
-            await first.commit()
+            # 두 호출에 시간 상한을 둔다. 셋째 세션이 other의 줄을 잠근 채이므로, 사용자를 조건에
+            # 넣지 않아 other의 줄까지 바꾸려는 구현은 그 잠금에서 끝없이 기다린다. 상한이 없으면
+            # 그런 구현에서 이 테스트가 실패하지 않고 pytest 전체가 멈춘다(1차 리뷰 TST-4).
+            await asyncio.wait_for(
+                holder.update_refresh_token(reader, "enc-new"), timeout=SAVE_TIMEOUT_SECONDS
+            )
+            await asyncio.wait_for(first.commit(), timeout=SAVE_TIMEOUT_SECONDS)
             second_result = await asyncio.wait_for(second_read, timeout=SAVE_TIMEOUT_SECONDS)
             await second.commit()
             await third.commit()
