@@ -1,7 +1,7 @@
 # 6-position 리뷰 처분 — 1차
 
 > `review-1.md`의 결함 8건(critical 0 · major 2 · minor 6)에 대한 처분. 2026-12-11.
-> 고친 것 7건, 기각 0건, 사람 판단 필요 1건.
+> 고친 것 8건, 기각 0건, 사람 판단 필요 0건. 무인 처분이 사람 판단으로 넘겼던 COR-1은 사용자가 같은 날 정했고, 그 결과를 "고쳤다"로 옮겼다.
 
 ## 고쳤다
 
@@ -14,6 +14,7 @@
 | ARC-3 | minor | 공백 판정을 `app/core/default_embedding_model.py`의 `check_default_embedding_model`로 옮기고 validator는 부르기만 한다. 재현은 `tests/core/test_config.py::test_settings_class_does_not_judge_and_only_calls_the_core_functions`와 `tests/core/test_default_embedding_model.py` | `d834e9c` `673dfc3` |
 | ARC-6 | minor | testcase.md의 TC-6.7.3, TC-6.7.4, TC-6.8.12에서 수식어 없이 쓴 "세션" 열한 곳을 "데이터베이스 세션"으로 바꿨다 | `66e1409` |
 | TST-1 | minor | 커밋은 소급하지 않는다. `.claude/commands/harness.md`의 step 설계 규칙 10에 "저장소와 경로의 로직을 만들거나 바꾸는 step도 RED를 남기게 지시하고, RED를 빼는 사유는 DEVELOPMENT 4.1절의 계측 작업과 4.2절의 선언 전용 파일뿐이다"를 더했다 | `66e1409` |
+| COR-1 | minor | 사용자가 A로 정했다(상한 1000). CONFIGURATION 3.4절을 "1 이상 1000 이하"로 고치고 설정 클래스에 `le=1000`을 뒀다. 재현은 `tests/core/test_config.py::test_recommendation_top_k_above_the_upper_bound_is_rejected` | `b35de58` `92fdaf0` `b14f76e` |
 
 ### TST-3 상세
 
@@ -54,6 +55,7 @@
 - 원인은 step 설계 규칙 10의 범위였다. 규칙의 제목과 본문이 "순수 로직 step"만 말해, 저장소와 경로의 step이 규칙 밖으로 읽혔다. Epic 5의 1차 처분(TST-4)이 같은 규칙을 넓힌 전례를 따라 문장을 더했다.
 - **다음 Epic의 step 설계에 남기는 말**: step 파일에 "RED 커밋을 남기지 않는다"고 적을 수 있는 것은 계측으로 닫는 step과 선언과 조립만 하는 파일(DEVELOPMENT.md 4.2절의 표)만 고치는 step뿐이다. 통합 테스트로 확인하는 저장소 step과 경로 step도 테스트를 먼저 쓰고 `test(scope): RED`로 커밋하게 지시한다.
 - 통합 테스트로 닫는 step에서 RED를 빼는 것을 허용하려면 DEVELOPMENT.md 4.1절을 고쳐야 하며, 그것은 사람이 정한다. 이번 처분은 지금의 4.1절에 규칙 10을 맞췄다.
+- 사용자가 2026-12-11에 규칙 10을 넓힌 대로 두기로 정했다(team-lead가 전했다). 더 고친 것은 없다.
 
 ## 기각했다
 
@@ -61,11 +63,16 @@
 
 ## 사람 판단 필요
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
-|---|---|---|---|
-| COR-1 | minor | `RECOMMENDATION_TOP_K`에 상한을 둘지. 지금은 상한이 없고 저장은 한 문장이라, 한 번에 저장하는 후보가 3,640개를 넘으면 `play`가 500이다 | A: 상한을 둔다 / B: 상한 없이 한계만 문서에 적는다 / C: 저장을 여러 문장으로 나눈다 |
+없음. 무인 처분이 넘긴 COR-1은 사용자가 2026-12-11에 A(상한 1000)로 정했고(team-lead가 전했다), 위의 "고쳤다" 표로 옮겼다. 아래의 상세에서 앞의 넷은 처분한 결과이고, 그 뒤는 넘길 때의 기록이다.
 
 ### COR-1 상세
+
+- **사용자가 정한 것.** A안이며 상한은 1000이다. 1000은 받고 1001은 설정을 만들 때 검증 오류다. 사용자가 정했으므로 결정을 맡은 문서인 CONFIGURATION.md 3.4절을 고쳤다. ADR.md와 DECISIONS.md는 고치지 않았다.
+- **고친 순서.** 문서(`b35de58`)를 먼저 고쳤다. CONFIGURATION.md 3.4절, testcase.md의 TC-6.3.1(입력에 `1000`과 `1001`, 합격 기준과 반증 조건에 상한), E6 문서 S6.3의 못 박을 것이다. 그다음 RED(`92fdaf0`)에서 `1001`, `3641`, `2147483648`을 받는지 보는 테스트 3개가 `DID NOT RAISE ValidationError`로 빨갰고, 수정(`b14f76e`)에서 `Field(default=10, ge=1, le=1000)`으로 초록이 됐다.
+- **기존 테스트.** 상한을 넘는 값을 받는다고 단언하던 케이스는 없었다. `("1000", 1000)` 케이스는 그대로 두고 주석만 "상한을 두지 않는다"에서 "받는 가장 큰 값"으로 고쳤다. TC-6.3.1 머리 주석의 "상한이 없다"도 같이 고쳤다.
+- **고치지 않은 것.** `save_candidates`는 그대로 SQL 한 문장이다. 한 행의 매개변수가 9개이므로 임베딩 후보 1000개는 9,000개이고, 한 문장의 상한(32,767개, 3,640행)까지 지정 곡 2,640개의 여유가 있다. `search_segments`가 k를 32비트로 좁히는 코드도 그대로이며, 독스트링의 "설정에 상한이 없기 때문"만 "포트는 설정의 범위와 상관없이 어떤 k든 받기 때문"으로 고쳤다. `app/music/repository.py` 모듈 독스트링 40행은 "검색의 k는 32비트의 상한으로 좁혀 보낸다"뿐이라 지금도 맞아서 그대로 두었다. 닫힌 step 파일(`step10.md` 등)은 고치지 않았다.
+
+아래는 넘길 때의 기록이다.
 
 - **무엇이 어긋나 있는가.** 리포트의 진술대로다. `save_candidates`(`app/recommendation/repository.py:103`)는 후보를 모두 한 `INSERT`로 넣고, 한 행의 매개변수는 9개다. 문장을 컴파일해 세어 보니 후보 3,640개는 매개변수 32,760개, 3,641개는 32,769개로 asyncpg의 상한(32,767)을 넘는다. 실제 데이터베이스에서 나는 `InterfaceError`는 리뷰어가 쟀고, 이번에 다시 재현하지는 않았다. 지정 곡 후보는 k에 세지 않으므로, 넘는 기준은 k가 아니라 지정 곡과 임베딩 후보를 더한 수다.
 - **무인 처분이 고치지 않은 이유.** 어느 쪽으로 닫아도 결정을 맡은 문서를 고쳐야 한다. CONFIGURATION.md 3.4절은 이 값을 "1 이상의 정수"로만 정했고, `app/core/config.py:64`의 주석과 `tests/core/test_config.py`의 `("1000", 1000)` 케이스는 "상한을 두지 않는다"를 따른다. 상한을 둘지는 사용자가 정한 적이 없다.
@@ -75,30 +82,31 @@
 
 ## 커밋
 
-`c45663d` 테스트(TST-3 · TST-2 · TST-4) · `d834e9c` RED(ARC-2 · ARC-3) · `673dfc3` 코드(ARC-2 · ARC-3) · `66e1409` 문서(ARC-2 · ARC-6 · TST-1)
+`c45663d` 테스트(TST-3 · TST-2 · TST-4) · `d834e9c` RED(ARC-2 · ARC-3) · `673dfc3` 코드(ARC-2 · ARC-3) · `66e1409` 문서(ARC-2 · ARC-6 · TST-1) · `b35de58` 문서(COR-1) · `92fdaf0` RED(COR-1) · `b14f76e` 코드(COR-1)
 
 - 테스트 커밋 `c45663d`는 고치기 전의 코드에서도 초록이다. 구현이 맞고 테스트가 약한 결함이라 RED가 없으며, 아래의 돌연변이 반증이 증거다.
 - RED 커밋 `d834e9c`에서는 14개가 기대한 이유로 빨갰다. ARC-2의 자리 테스트 1개는 네 이름이 `router.py`에 없고 `service.py`에 있어서, ARC-3의 구조 테스트 1개는 `{'check_default_embedding_model': ['If', 'Raise', 'UnaryOp']}`로, 새 함수의 테스트 12개는 `NotImplementedError`로 빨갰다. 옮긴 상수의 값 테스트 2개는 RED 커밋에서도 초록이다.
+- COR-1은 계약 문서가 먼저다. 문서 커밋 `b35de58` 뒤의 RED 커밋 `92fdaf0`에서 새 테스트 3개가 `DID NOT RAISE ValidationError`로 빨갰다. 1000을 받는 기존 케이스는 그때도 초록이다.
 
 ## 검증
 
-`scripts/check.sh --all`을 문서 커밋(`66e1409`) 뒤에 돌렸다.
+`scripts/check.sh --all`을 COR-1의 코드 커밋(`b14f76e`) 뒤에 돌렸다. COR-1을 고치기 전에는 문서 커밋(`66e1409`)과 처분 기록 커밋(`b09b13a`) 뒤에 한 번씩 돌렸고, 둘 다 네 검사가 exit 0에 5036개 통과였다.
 
 | 명령 | 결과 |
 |---|---|
 | `ruff check` | exit 0 |
 | `ruff format --check` | exit 0 |
 | `pyright` | exit 0 — 오류 0, 경고 0 |
-| `pytest` | 5036개 통과 (처분 전 5021개). testcontainers로 띄운 PostgreSQL의 통합 테스트를 포함한다. 193.34초 |
+| `pytest` | 5039개 통과 (처분 전 5021개). testcontainers로 띄운 PostgreSQL의 통합 테스트를 포함한다. 153.10초 |
 
-늘어난 15개는 새 함수의 테스트 12개, 설정 클래스의 구조 테스트 1개, 상수의 자리 테스트 1개, 그리고 `app/core/`의 파일마다 도는 `test_core_module_imports_nothing_outside_core`의 새 파일 몫 1개다.
+늘어난 18개는 새 함수의 테스트 12개, 설정 클래스의 구조 테스트 1개, 상수의 자리 테스트 1개, `app/core/`의 파일마다 도는 `test_core_module_imports_nothing_outside_core`의 새 파일 몫 1개, 그리고 COR-1의 상한 테스트 3개다.
 
 - 돌연변이 반증 (모두 `app/`에 넣어 본 뒤 `git restore`로 되돌렸고, 커밋마다 `git diff -- app/`가 비어 있는 것을 확인했다):
   - TST-3: `finish_connect`의 첫머리에서 쿼리의 `state`와 `diegesis_spotify_state` 쿠키의 값을 `logger.warning`으로 남겼다. `tests/spotify/test_router.py`의 TC-6.8.19 테스트 13개(`test_success_and_error_flows_log_no_secrets` 1, `test_failed_callback_logs_the_kind_of_failure_without_secrets` 10, `test_spotify_failure_in_callback_logs_the_kind_without_the_exception_text` 2)가 `assert_absent`에서 그 값을 로그에서 찾아 빨갰다. 쿠키가 없는 케이스는 쿼리의 `state`로, 두 `state`가 모두 빈 케이스는 보낸 쿠키의 값으로 잡혔다. 같은 돌연변이에서 고치기 전의 테스트 파일은 76개가 모두 초록이었다.
   - TST-2: `find_embedding_model_id`에 모듈 수준의 사전을 두고, 찾은 이름과 ID를 담아 다음부터 질의 없이 돌려주게 했다. TC-6.4.12 테스트가 `assert new4_deleted is None`에서 `assert 7 is None`으로 빨갰다(지운 모델의 ID를 돌려줌). 그 두 단언을 잠깐 빼고 돌리니 문장 수의 단언이 `('m4_again', [])`, `assert 0 == 1`로 빨갰다. 같은 돌연변이에서 고치기 전의 테스트 파일은 13개가 모두 초록이었다.
   - TST-4: `update_refresh_token`에서 `.where(SpotifyConnectionModel.user_id == user_id)`를 뺐다. 잠금 테스트 하나만 `timeout 120`으로 돌리니 12.83초에 `TimeoutError`(`holder.update_refresh_token`을 감싼 `wait_for`)로 실패하고 pytest가 끝났다. 같은 돌연변이에서 고치기 전의 테스트는 45초 상한까지 끝나지 않았다(exit 124).
 - 실행으로 확인한 것:
-  - COR-1: 후보 1개, 3,640개, 3,641개의 `INSERT`를 asyncpg 방언으로 컴파일해 매개변수를 셌다. 9개, 32,760개, 32,769개다. 데이터베이스에는 보내지 않았다.
+  - COR-1: 후보 1개, 3,640개, 3,641개의 `INSERT`를 asyncpg 방언으로 컴파일해 매개변수를 셌다. 9개, 32,760개, 32,769개다. 데이터베이스에는 보내지 않았다. 상한 1000에서 한 문장의 매개변수가 상한에 닿지 않는다는 것은 이 수로 계산했다(임베딩 후보 1000개에 지정 곡 2,640개까지). 후보 1000개를 실제 데이터베이스에 저장하는 통합 테스트는 더하지 않았다.
   - ARC-6: 고친 뒤 testcase.md에서 "데이터베이스 세션"이 아닌 "세션"을 찾으니 0줄이다.
 
 ## 새로 발견한 것
@@ -106,6 +114,6 @@
 - 취소한 콜백(TC-6.8.4)과 등록되지 않은 계정의 콜백(TC-6.8.7)의 로그에서 `state`와 쿠키를 찾는 테스트는 경로 층에도 service 층에도 없다. TC-6.8.19가 나열한 흐름(TC-6.8.3, 5, 6, 9, 12, 13)에 이 둘이 없어서다. 그 갈래에서만 `state`를 로그에 남기는 구현은 지금도 초록일 것이다(돌려 보지는 않았다). 고치지 않았다.
 - E6 문서의 T6.3.1 산출물에는 새 파일 `app/core/default_embedding_model.py`가 없다. Epic 1의 문서도 `app/core/frontend_url.py`를 산출물로 적지 않아 그대로 두었다.
 - `step26.md`는 네 상수를 service에 두라고 적은 채다. 닫힌 step의 기록이라 고치지 않았고, 지금의 자리는 E6 문서의 T6.8.3과 `app/spotify/router.py`가 기준이다.
-- `tests/core/test_config.py`의 TC-6.3.1 머리 주석과 `("1000", 1000)` 케이스는 "상한을 두지 않는다"를 단언한다. COR-1을 A로 정하면 이 케이스의 기대가 바뀐다.
+- CONFIGURATION.md 3.4절은 상한의 이유를 ADR-071로 링크한다. 그런데 ADR-071의 본문에는 "SQL 한 문장으로 저장한다"가 글자로 없고, 그 규칙을 적은 곳은 E6 문서 S6.4의 못 박을 것("여러 행을 SQL 한 문장으로 넣습니다(ADR-071)")이다. 상한 1000이라는 설정값의 범위도 ADR이나 DECISIONS에는 기록하지 않았다. 기록할지는 사람이 정한다.
 
-<!-- disposition: fixed=7 rejected=0 needs-human=1 -->
+<!-- disposition: fixed=8 rejected=0 needs-human=0 -->
