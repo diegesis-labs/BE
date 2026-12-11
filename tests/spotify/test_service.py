@@ -306,16 +306,23 @@ CallbackArguments = Callable[[Started], dict[str, Any]]
         ),
     ],
 )
-async def test_access_denied_is_denied_before_anything_else(arguments: CallbackArguments) -> None:
+async def test_access_denied_is_denied_before_anything_else(
+    caplog: pytest.LogCaptureFixture, arguments: CallbackArguments
+) -> None:
+    """취소는 다른 것을 보기 전에 denied다. 로그에는 받은 state와 쿠키가 없다(2차 리뷰 TST-1)."""
     fakes = spotify_fakes({READER: OLD_CONNECTION})
     service = make_service(fakes)
     started = start(service, fakes)
+    sent = arguments(started)
+    caplog.set_level(logging.DEBUG)
 
-    outcome = await callback(service, error="access_denied", **arguments(started))
+    outcome = await callback(service, error="access_denied", **sent)
 
     assert outcome == "denied"
     assert fakes.calls == []
     assert fakes.store.connections == {READER: OLD_CONNECTION}
+    # 연결을 시작할 때 받은 두 값과, 콜백에 실제로 보낸 값(케이스에 따라 다른 state)을 모두 찾는다.
+    assert_no_secrets_logged(caplog, started.state, started.cookie, *sent.values())
 
 
 # --- TC-6.8.5 Spotify에 요청하지 않는 실패 -------------------------------------------------------

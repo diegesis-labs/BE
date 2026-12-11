@@ -722,13 +722,22 @@ def test_callback_location_ignores_the_request_host(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("case", DENIED_CASES, ids=lambda case: case.id)
-def test_access_denied_is_denied_before_anything_else(people: People, case: DeniedCase) -> None:
-    """TC-6.8.4. 쿠키가 없거나 state가 달라도 취소는 denied이고 Spotify와 저장소를 안 부른다."""
-    response, fakes = run_callback(people, case.make, connections={people.reader: OLD_CONNECTION})
+def test_access_denied_is_denied_before_anything_else(
+    caplog: pytest.LogCaptureFixture, people: People, case: DeniedCase
+) -> None:
+    """TC-6.8.4. 쿠키가 없거나 state가 달라도 취소는 denied이고 Spotify와 저장소를 안 부른다.
 
-    assert_callback(response, "denied")
-    assert fakes.calls == [ENSURE]
-    assert fakes.store.connections == {people.reader: OLD_CONNECTION}
+    로그에는 그 콜백이 받은 state와 쿠키가 없다. 반드시 지킬 규칙(쿠키 값을 로그에 남기지 않는다)은
+    취소의 갈래에도 걸린다(2차 리뷰 TST-1).
+    """
+    capture_logs(caplog)
+
+    run = traced_callback(people, case.make, connections={people.reader: OLD_CONNECTION})
+
+    assert_callback(run.response, "denied")
+    assert run.fakes.calls == [ENSURE]
+    assert run.fakes.store.connections == {people.reader: OLD_CONNECTION}
+    assert_absent(log_texts(caplog), *SECRETS, *run.states)
 
 
 # --- TC-6.8.5 Spotify에 요청하기 전의 실패 ------------------------------------------------
@@ -802,9 +811,16 @@ def test_store_failure_in_callback_is_500_not_a_failed_redirect(people: People) 
         pytest.param(OTHER_TOKEN, id="other-without-connection"),
     ],
 )
-def test_unregistered_account_is_not_stored(people: People, caller: str) -> None:
-    """TC-6.8.7. 암호화와 저장이 불리지 않고, reader의 전의 연결도 other의 "없음"도 그대로다."""
-    response, fakes = run_callback(
+def test_unregistered_account_is_not_stored(
+    caplog: pytest.LogCaptureFixture, people: People, caller: str
+) -> None:
+    """TC-6.8.7. 암호화와 저장이 불리지 않고, reader의 전의 연결도 other의 "없음"도 그대로다.
+
+    로그에는 그 콜백이 받은 state와 쿠키가 없다(2차 리뷰 TST-1).
+    """
+    capture_logs(caplog)
+
+    run = traced_callback(
         people,
         matching,
         connections={people.reader: OLD_CONNECTION},
@@ -812,9 +828,10 @@ def test_unregistered_account_is_not_stored(people: People, caller: str) -> None
         caller=caller,
     )
 
-    assert_callback(response, "not_registered")
-    assert fakes.calls == [ENSURE, EXCHANGE, REGISTRATION]
-    assert fakes.store.connections == {people.reader: OLD_CONNECTION}
+    assert_callback(run.response, "not_registered")
+    assert run.fakes.calls == [ENSURE, EXCHANGE, REGISTRATION]
+    assert run.fakes.store.connections == {people.reader: OLD_CONNECTION}
+    assert_absent(log_texts(caplog), *SECRETS, *run.states)
 
 
 # --- TC-6.8.8 콜백의 관문과 Location --------------------------------------------------------

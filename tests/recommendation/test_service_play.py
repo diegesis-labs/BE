@@ -361,13 +361,16 @@ def test_designated_tracks_drops_later_tracks_sharing_a_ref_with_an_earlier_one(
 
 
 def test_designated_tracks_compares_every_ref_of_a_track_whatever_the_service() -> None:
-    # TC-6.4.27의 넷. Song G는 쌍이 Song F와 같아서, Song I는 쌍이 Song H의 둘째 쌍과 같아서 빠진다.
+    # TC-6.4.27의 다섯. Song G는 쌍이 Song F와 같아서, Song I는 쌍이 Song H의 둘째 쌍과 같아서
+    # 빠진다. Song J는 첫 쌍은 새것이지만 둘째 쌍이 Song H의 둘째 쌍과 같아서 빠진다. 들어오는 곡의
+    # 첫 쌍만 견주는 구현은 Song J를 남겨 드러난다(2차 리뷰 TST-2).
     song_f = track("Song F", fake_ref("f123"))
     song_g = track("Song G", fake_ref("f123"))
     song_h = track("Song H", fake_ref("f456"), spotify(ID1))
     song_i = track("Song I", spotify(ID1))
+    song_j = track("Song J", fake_ref("f999"), spotify(ID1))
 
-    result = designated_tracks([song_f, song_g, song_h, song_i])
+    result = designated_tracks([song_f, song_g, song_h, song_i, song_j])
 
     assert result == (song_f, song_h)
     assert result[1].refs == (fake_ref("f456"), spotify(ID1))
@@ -739,11 +742,13 @@ async def test_similarity_is_passed_as_the_search_returned_it() -> None:
 # --- TC-6.4.27 service는 쌍을 값으로만 다룬다 ---------------------------------------------------
 
 
-FGHI = (
+FGHIJ = (
     track("Song F", fake_ref("f123"), artist="Artist F"),
     track("Song G", fake_ref("f123"), artist="Artist G"),
     track("Song H", fake_ref("f456"), spotify(ID1), artist="Artist H"),
     track("Song I", spotify(ID1), artist="Artist I"),
+    # 첫 쌍은 새것이고 둘째 쌍이 Song H의 것과 같다(2차 리뷰 TST-2).
+    track("Song J", fake_ref("f999"), spotify(ID1), artist="Artist J"),
 )
 
 
@@ -754,7 +759,7 @@ async def test_designated_candidates_carry_every_ref_whatever_the_registry(
     if registered:
         add_fake_service(monkeypatch)
     env = make_env(
-        books=replace_scene(normal_state_books(), "s1", mentioned_tracks=FGHI),
+        books=replace_scene(normal_state_books(), "s1", mentioned_tracks=FGHIJ),
         signed=S1_SIGNED,
     )
 
