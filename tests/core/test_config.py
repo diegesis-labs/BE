@@ -763,7 +763,7 @@ def test_audio_url_ttl_seconds_out_of_range_fails_validation(
 
 # --- TC-6.3.1: 선곡의 설정값 (docs/CONFIGURATION.md 3.4절, ADR-072) ----------------------
 #
-# RECOMMENDATION_TOP_K는 1 이상의 정수이고 상한이 없다. DEFAULT_EMBEDDING_MODEL은 빈 값과
+# RECOMMENDATION_TOP_K는 1 이상 1000 이하의 정수다. DEFAULT_EMBEDDING_MODEL은 빈 값과
 # 공백만 있는 값을 받지 않는다. 어긋나면 서버가 시작하지 않는다. 그 이름의 모델이
 # embedding_models에 등록되어 있는지는 시작할 때 확인하지 않는다. 모델은 테이블에 행을 더해
 # 늘리며(ARCHITECTURE.md 7절), 등록되지 않은 이름은 위치 알림이 실패로 알린다. 그래서 아래
@@ -786,7 +786,8 @@ def test_selection_values_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         # 1은 받는 가장 작은 값이다. 하한을 1보다 크게 잡은 구현을 걸러 낸다.
         ("1", 1),
         ("25", 25),
-        # 상한을 두지 않는다(docs/CONFIGURATION.md 3.4절).
+        # 1000은 받는 가장 큰 값이다(docs/CONFIGURATION.md 3.4절). 상한을 1000보다 작게 잡은 구현을
+        # 걸러 낸다.
         ("1000", 1000),
     ],
 )
@@ -807,6 +808,26 @@ def test_recommendation_top_k_must_be_positive_integer(
 
     k가 0이면 위치 알림이 벡터 검색으로 찾는 후보가 언제나 없다. 값이 잘못됐으면 위치 알림을 받는
     순간이 아니라 서버가 시작하는 순간에 알아야 한다.
+    """
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("RECOMMENDATION_TOP_K", value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_settings()
+
+    assert error_locations(excinfo.value) == [("recommendation_top_k",)]
+
+
+@pytest.mark.parametrize("value", ["1001", "3641", "2147483648"])
+def test_recommendation_top_k_above_the_upper_bound_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """1000을 넘는 값은 설정을 만들 때 검증 오류가 나서 서버가 뜨지 않는다.
+
+    위치 알림은 후보의 선곡 기록을 SQL 한 문장으로 저장하고, 한 문장이 받는 매개변수의 수에는
+    상한이 있다. 큰 k로 뜬 서버는 후보가 많은 장면에서 위치 알림이 실패하므로, 그 순간이 아니라
+    서버가 시작하는 순간에 알아야 한다. 1001은 상한 바로 위의 값이다. 상한을 두지 않거나 1000보다
+    크게 잡은 구현은 이 값을 받아 드러난다(1차 리뷰 COR-1).
     """
     set_required_env(monkeypatch)
     monkeypatch.setenv("RECOMMENDATION_TOP_K", value)
