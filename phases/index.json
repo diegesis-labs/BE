@@ -32,7 +32,8 @@
     },
     {
       "dir": "6-position",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-11T14:15:09+0900"
     }
   ]
 }
