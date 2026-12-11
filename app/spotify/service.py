@@ -195,17 +195,18 @@ class SpotifyService:
                 "Spotify 연결을 지움: Spotify가 그 연결을 더는 받지 않음 (user_id=%s)", user_id
             )
             return None
-        # 만료 시각은 Spotify의 응답을 받은 뒤의 시각에서 센다.
-        received_at = self._now()
+        # 만료 시각은 Spotify의 응답을 받은 뒤의 시각에서 센다. 저장하기 전에 계산한다. 저장한 뒤에
+        # 실패하면 요청의 트랜잭션이 되돌려지면서 방금 쓴 새 refresh token이 사라진다.
+        issued = IssuedToken(
+            access_token=access.access_token,
+            expires_at=self._now() + timedelta(seconds=access.expires_in_seconds),
+        )
         if access.refresh_token is not None:
             # 새 refresh token이 왔으면 암호화해서 저장한 뒤에 돌려준다. 옛 값은 더는 쓸 수 없다.
             await self._store.update_refresh_token(
                 user_id, self._cipher.encrypt(access.refresh_token)
             )
-        return IssuedToken(
-            access_token=access.access_token,
-            expires_at=received_at + timedelta(seconds=access.expires_in_seconds),
-        )
+        return issued
 
     async def disconnect(self, user_id: UUID) -> None:
         """그 사용자의 연결을 지운다. 연결이 없어도 오류 없이 끝난다. Spotify에 요청하지 않는다."""

@@ -32,6 +32,7 @@ Fernet은 app/adapters/token_cipher.py를 거쳐서만 쓰며, 이 파일은 암
 import base64
 import json
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -65,6 +66,16 @@ REQUEST_TIMEOUT_SECONDS = 10.0
 
 # Spotify가 그 refresh token을 더는 받지 않는다고 알리는 OAuth의 오류 코드(RFC 6749 5.2절).
 _REVOKED_GRANT_ERROR = "invalid_grant"
+
+# 받는 가장 긴 유효 시간(초), 1년이다. access token은 한 시간쯤 유효하므로(docs/API.md 4.13절)
+# 이보다 긴 값은 해석할 수 없는 응답으로 본다. 상한이 없으면 부르는 쪽이 만료 시각을 계산하다
+# 날짜의 범위를 넘어 OverflowError가 난다.
+_MAX_EXPIRES_IN_SECONDS = 365 * 24 * 60 * 60
+
+# 데이터베이스가 담을 수 없는 글자. U+0000은 text에 담기지 않고, 짝이 없는 서로게이트는 UTF-8로
+# 나타낼 수 없다. 이런 글자가 든 권한은 해석할 수 없는 응답으로 본다. 저장할 때 데이터베이스의
+# 오류가 되면 콜백이 failed가 아니라 500이 되기 때문이다.
+_UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
 # 설정값의 이름. 문제가 되면 이 순서로 알린다.
 _CLIENT_ID = "SPOTIFY_CLIENT_ID"
@@ -102,11 +113,19 @@ def _nonempty_text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _positive_integer(value: object) -> int | None:
-    """0보다 큰 정수이면 그 값, 아니면 None. 불리언은 정수로 보지 않는다."""
+def _storable_text(value: object) -> str | None:
+    """비어 있지 않고 데이터베이스가 담을 수 없는 글자가 없는 문자열이면 그 값, 아니면 None."""
+    text = _nonempty_text(value)
+    if text is None or _UNSTORABLE_CHARACTER.search(text):
+        return None
+    return text
+
+
+def _lifetime_seconds(value: object) -> int | None:
+    """0보다 크고 1년 이하인 정수이면 그 값, 아니면 None. 불리언은 정수로 보지 않는다."""
     if isinstance(value, bool) or not isinstance(value, int):
         return None
-    return value if value > 0 else None
+    return value if 0 < value <= _MAX_EXPIRES_IN_SECONDS else None
 
 
 class SpotifyWebProvider:
@@ -169,11 +188,12 @@ class SpotifyWebProvider:
             raise SpotifyError("코드 교환의 응답이 JSON 객체가 아님")
         access_token = _nonempty_text(body.get("access_token"))
         refresh_token = _nonempty_text(body.get("refresh_token"))
-        scope = _nonempty_text(body.get("scope"))
+        # 권한은 저장하므로 데이터베이스가 담을 수 있는 글자만 받는다.
+        scope = _storable_text(body.get("scope"))
         if access_token is None or refresh_token is None or scope is None:
             fields = {"access_token": access_token, "refresh_token": refresh_token, "scope": scope}
             missing = ", ".join(name for name, value in fields.items() if value is None)
-            raise SpotifyError(f"코드 교환의 응답에 비어 있지 않은 {missing}이(가) 없음")
+            raise SpotifyError(f"코드 교환의 응답에 쓸 수 있는 {missing}이(가) 없음")
         # 권한은 Spotify가 응답한 값 그대로다. 요청한 SCOPE가 아니다.
         return SpotifyTokens(access_token=access_token, refresh_token=refresh_token, scope=scope)
 
@@ -213,9 +233,9 @@ class SpotifyWebProvider:
         access_token = _nonempty_text(body.get("access_token"))
         if access_token is None:
             raise SpotifyError("토큰 갱신의 응답에 access_token이 없음")
-        expires_in = _positive_integer(body.get("expires_in"))
+        expires_in = _lifetime_seconds(body.get("expires_in"))
         if expires_in is None:
-            raise SpotifyError("토큰 갱신의 응답에 0보다 큰 정수인 expires_in이 없음")
+            raise SpotifyError("토큰 갱신의 응답에 0보다 크고 1년 이하인 정수인 expires_in이 없음")
         return SpotifyAccessToken(
             access_token=access_token,
             expires_in_seconds=expires_in,
