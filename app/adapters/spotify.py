@@ -113,6 +113,22 @@ def _nonempty_text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _encodable_text(value: object) -> str | None:
+    """비어 있지 않고 UTF-8로 바꿀 수 있는 문자열이면 그 값, 아니면 None.
+
+    짝이 없는 서로게이트가 든 문자열은 UTF-8로 바꿀 수 없다. 그런 토큰을 그대로 넘기면 암호화하거나
+    헤더와 응답의 본문으로 적을 때 인코딩 오류가 나서, 부르는 쪽이 500이 된다.
+    """
+    text = _nonempty_text(value)
+    if text is None:
+        return None
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return None
+    return text
+
+
 def _storable_text(value: object) -> str | None:
     """비어 있지 않고 데이터베이스가 담을 수 없는 글자가 없는 문자열이면 그 값, 아니면 None."""
     text = _nonempty_text(value)
@@ -186,8 +202,9 @@ class SpotifyWebProvider:
         body = _loads_json_object(response.content)
         if body is None:
             raise SpotifyError("코드 교환의 응답이 JSON 객체가 아님")
-        access_token = _nonempty_text(body.get("access_token"))
-        refresh_token = _nonempty_text(body.get("refresh_token"))
+        # 토큰은 암호화하거나 헤더로 보내므로 UTF-8로 바꿀 수 있는 값만 받는다.
+        access_token = _encodable_text(body.get("access_token"))
+        refresh_token = _encodable_text(body.get("refresh_token"))
         # 권한은 저장하므로 데이터베이스가 담을 수 있는 글자만 받는다.
         scope = _storable_text(body.get("scope"))
         if access_token is None or refresh_token is None or scope is None:
@@ -230,17 +247,22 @@ class SpotifyWebProvider:
         body = _loads_json_object(response.content)
         if body is None:
             raise SpotifyError("토큰 갱신의 응답이 JSON 객체가 아님")
-        access_token = _nonempty_text(body.get("access_token"))
+        access_token = _encodable_text(body.get("access_token"))
         if access_token is None:
-            raise SpotifyError("토큰 갱신의 응답에 access_token이 없음")
+            raise SpotifyError("토큰 갱신의 응답에 쓸 수 있는 access_token이 없음")
         expires_in = _lifetime_seconds(body.get("expires_in"))
         if expires_in is None:
             raise SpotifyError("토큰 갱신의 응답에 0보다 크고 1년 이하인 정수인 expires_in이 없음")
+        # 비어 있지 않은 문자열이 아니면 새 refresh token이 없는 것이다. 값이 있는데 UTF-8로 바꿀 수
+        # 없으면 없는 것으로 넘기지 않고 해석할 수 없는 응답으로 본다.
+        new_refresh_token = _nonempty_text(body.get("refresh_token"))
+        if new_refresh_token is not None and _encodable_text(new_refresh_token) is None:
+            raise SpotifyError("토큰 갱신의 응답에 쓸 수 있는 refresh_token이 없음")
         return SpotifyAccessToken(
             access_token=access_token,
             expires_in_seconds=expires_in,
             # 없으면 None이다. 보낸 옛 값을 새 값인 것처럼 담지 않는다.
-            refresh_token=_nonempty_text(body.get("refresh_token")),
+            refresh_token=new_refresh_token,
         )
 
     async def _request_tokens(self, purpose: str, form: Mapping[str, str]) -> httpx.Response:
