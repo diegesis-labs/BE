@@ -91,7 +91,7 @@ sequenceDiagram
   else 새 장면이거나 재생 중인 곡이 없음
     BE->>DB: 장면 벡터와 가까운 음악 구간 검색 (싫어요한 구간은 검색에서 제외)
     DB-->>BE: 가장 가까운 구간 k개
-    BE->>BE: 지정 곡 후보를 맨 앞에 두고, 구간마다 서명된 주소 발급
+    BE->>BE: 싫어요하지 않은 지정 곡 후보를 맨 앞에 두고, 구간마다 서명된 주소 발급
     BE->>DB: 후보마다 선곡 기록 저장
     BE-->>FE: play (후보 목록: 곡 정보, 서명된 음원 주소, 구간의 시작과 끝. 지정 곡은 Spotify 트랙 ID)
     alt 지정 곡 후보가 있음
@@ -104,8 +104,8 @@ sequenceDiagram
   end
   U->>FE: 싫어요 또는 좋아요
   FE->>BE: POST /recommendations/{id}/events
-  BE->>DB: 이벤트 저장, 싫어요면 그 구간을 제외 목록에 추가
-  FE->>FE: 싫어요면 남은 후보 가운데 하나를 무작위로 재생
+  BE->>DB: 반응 기록 저장, 좋아요나 싫어요한 대상(곡, 구간, 지정 곡) 저장
+  FE->>FE: 싫어요면 남은 후보 가운데 다음 것을 재생
 ```
 
 위 그림의 각 단계를 순서대로 설명하면 다음과 같습니다. 요청과 응답의 정확한 형식과 프론트엔드의 재생 규칙은 [API.md](API.md#47-위치-알림)에 있습니다.
@@ -122,14 +122,14 @@ sequenceDiagram
 5. **후보를 고릅니다.** 새 장면이라면 사용자가 설정한 임베딩 모델로 후보 구간 k개를 고르고, 그 장면에 지정 곡이 있으면 맨 앞에 둡니다. 자세한 방법은 바로 아래 4절에서 설명합니다.
 6. **기록하고 응답합니다.** 백엔드는 구간마다 서명된 음원 주소를 발급하고, 후보마다 선곡 기록을 저장한 다음, 후보의 목록을 응답합니다. 우리 음악 목록의 구간인 후보에는 곡의 제목과 아티스트, 서명된 음원 주소와 그 만료 시각, 장면과 맞아떨어진 구간의 시작과 끝, 라이선스 표기가 들어 있습니다. 지정 곡인 후보에는 곡의 제목과 아티스트, Spotify 트랙 ID가 들어 있습니다. 서명을 기록보다 먼저 하는 것은 응답하지 못한 후보가 기록에 남지 않게 하기 위해서입니다. 이 단계들의 세부를 이렇게 정한 이유는 [ADR-072](ADR.md#adr-072-위치-알림의-판단-세부)에 있습니다.
 7. **프론트엔드가 재생합니다.** 프론트엔드는 지정 곡인 후보가 있으면 맨 앞의 것을, 없으면 후보 가운데 하나를 무작위로 골라 재생합니다. 우리 음악 목록의 구간은 곡의 맨 앞이 아니라 **그 구간이 시작하는 위치부터** 시작해서 구간이 끝나는 위치에서 멈춥니다. 음악을 구간으로 나누어 임베딩하므로, 장면과 맞는다고 판단한 대상이 곡 전체가 아니라 그 구간이기 때문입니다. 지정 곡은 Spotify로 곡의 처음부터 한 번 재생하고, 그 곡을 재생할 수 없을 때에만 다음 후보로 넘어갑니다([DECISIONS.md](DECISIONS.md)의 D-70). 지정 곡이 끝난 뒤에도 같은 장면이 이어지는 동안에는 그 곡을 다시 틀지 않고 다른 곡도 틀지 않습니다(D-73).
-8. **반응을 기록합니다.** 프론트엔드는 구간의 재생이 시작됐을 때, 구간이 끝까지 재생됐을 때, 좋아요나 싫어요를 눌렀을 때 각각 이벤트를 보냅니다. 여러 후보 가운데 실제로 재생된 것은 재생 시작 이벤트로 알 수 있습니다. 특히 싫어요 이벤트를 받으면 백엔드는 그 구간을 해당 사용자에게 다시 내주지 않도록 제외 목록에 넣습니다. 한편 프론트엔드는 음악을 멈추지 않고 남은 후보 가운데 하나를 무작위로 틀며, 후보를 모두 싫어요로 넘기면 다음 위치 알림 때까지 곡을 틀지 않습니다. 일시정지는 반응으로 보지 않으므로 기록하지 않습니다.
+8. **반응을 기록합니다.** 프론트엔드는 후보의 재생이 시작됐을 때, 끝까지 재생됐을 때, 좋아요나 싫어요를 눌렀을 때 각각 반응을 보냅니다. 여러 후보 가운데 실제로 재생된 것은 재생 시작의 기록으로 알 수 있습니다. 좋아요는 곡에 답니다. 우리 음악 목록의 후보는 그 곡에, 지정 곡 후보는 그 Spotify 곡에 답니다. 싫어요는 우리 음악 목록의 후보는 그 구간에, 지정 곡 후보는 그 Spotify 곡에 달며, 백엔드는 다음 위치 알림부터 싫어요한 구간과 Spotify 곡을 그 사용자의 후보에서 뺍니다. 한편 프론트엔드는 음악을 멈추지 않고 남은 후보 가운데 다음 것을 틀며, 후보를 모두 싫어요로 넘기면 다음 위치 알림 때까지 곡을 틀지 않습니다. 일시정지는 반응으로 보지 않으므로 기록하지 않습니다. 요청의 형식은 [API.md 4.8절](API.md#48-반응-기록)에, 이렇게 정한 이유는 [ADR-077](ADR.md#adr-077-반응-기록의-계약과-테이블)과 [DECISIONS.md](DECISIONS.md)의 D-74에 있습니다.
 
 ## 4. 후보를 고르는 방법
 
 ```mermaid
 flowchart TD
   S["새 후보가 필요함"] --> D{"장면에 Spotify 트랙 ID가 적힌<br/>언급된 곡이 있는가"}
-  D -- "예" --> DES["그 곡마다 지정 곡 후보를 만들어<br/>묶음에 적힌 순서대로 맨 앞에 둠"]
+  D -- "예" --> DES["사용자가 싫어요하지 않은 그 곡마다<br/>지정 곡 후보를 만들어<br/>묶음에 적힌 순서대로 맨 앞에 둠"]
   D -- "아니오" --> Q
   DES --> Q["벡터 검색<br/>싫어요한 구간을 빼고, 가장 가까운 구간을 채움"]
   Q --> LOG["후보마다 선곡 기록 저장<br/>(모델, 뽑힌 이유, 목록 안의 순서, 유사도)"]
@@ -156,8 +156,8 @@ JOIN tracks t ON t.id = v.track_id
 WHERE e.embedding_model_id = :model_id
   AND v.is_current                                      -- 곡마다 최신 버전의 구간만 본다
   AND NOT t.is_excluded                                 -- 검색에서 뺀 곡은 보지 않는다
-  AND NOT EXISTS (SELECT 1 FROM segment_blocks b
-                  WHERE b.user_id = :user_id AND b.segment_id = s.id)
+  AND NOT EXISTS (SELECT 1 FROM dislikes d               -- 그 사용자가 싫어요한 구간은 보지 않는다
+                  WHERE d.user_id = :user_id AND d.segment_id = s.id)
 ORDER BY distance
 LIMIT :k;
 ```
@@ -166,9 +166,9 @@ LIMIT :k;
 
 검색의 대상은 곡마다 최신 버전의 구간이며, 검색에서 빼기로 표시한 곡(`tracks.is_excluded`)의 구간은 대상에서 빠집니다(6절의 음악 영역).
 
-그리고 이전에 이미 나온 곡을 따로 빼지는 않습니다. 사용자마다 제외하는 것은 그 사용자가 싫어요를 누른 구간뿐입니다.
+그리고 이전에 이미 나온 곡을 따로 빼지는 않습니다. 사용자마다 제외하는 것은 그 사용자가 싫어요를 누른 구간과, 지정 곡 가운데 그 사용자가 싫어요를 누른 Spotify 곡뿐입니다.
 
-**지정 곡**은 직접 언급 장면의 본문에 언급된 바로 그 곡입니다. 책 묶음은 장면마다 언급된 곡의 제목과 아티스트를 담고, 사람이 Spotify에서 그 곡을 확인했다면 Spotify 트랙 ID도 함께 담습니다(`scenes.mentioned_tracks`). 백엔드는 고른 장면의 언급된 곡 가운데 Spotify 트랙 ID가 있는 곡마다 지정 곡 후보를 하나씩 만들어, 묶음에 적힌 순서대로 후보 목록의 맨 앞에 둡니다. 묶음에 적힌 순서가 곧 재생의 우선순위이며, 지정 곡 후보는 k에 세지 않습니다. 지정 곡은 우리 음악 목록이 아니라 Spotify로 재생하므로, 지정 곡 후보에는 구간과 음원 주소가 없습니다. 백엔드는 곡을 찾으려고 Spotify를 검색하지 않으며, Spotify 트랙 ID가 없는 곡은 후보로 만들지 않습니다. 지정 곡이 없거나 재생할 수 없을 때에도 장면의 벡터로 찾은 후보가 뒤에 있으므로, 분위기가 비슷한 곡을 틀 수 있습니다. 그리고 선곡 기록에는 "이 후보가 뽑힌 이유"를 지정 곡과 임베딩 가운데 하나로 남깁니다. 이렇게 정한 이유는 [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식), [ADR-068](ADR.md#adr-068-책-묶음의-언급된-곡에-spotify-트랙-id를-받는다), [ADR-069](ADR.md#adr-069-지정-곡-후보의-형식과-순서)에 있습니다.
+**지정 곡**은 직접 언급 장면의 본문에 언급된 바로 그 곡입니다. 책 묶음은 장면마다 언급된 곡의 제목과 아티스트를 담고, 사람이 Spotify에서 그 곡을 확인했다면 Spotify 트랙 ID도 함께 담습니다(`scenes.mentioned_tracks`). 백엔드는 고른 장면의 언급된 곡 가운데 Spotify 트랙 ID가 있는 곡마다 지정 곡 후보를 하나씩 만들어, 묶음에 적힌 순서대로 후보 목록의 맨 앞에 둡니다. 다만 그 사용자가 싫어요한 Spotify 곡은 후보로 만들지 않습니다. 묶음에 적힌 순서가 곧 재생의 우선순위이며, 지정 곡 후보는 k에 세지 않습니다. 지정 곡은 우리 음악 목록이 아니라 Spotify로 재생하므로, 지정 곡 후보에는 구간과 음원 주소가 없습니다. 백엔드는 곡을 찾으려고 Spotify를 검색하지 않으며, Spotify 트랙 ID가 없는 곡은 후보로 만들지 않습니다. 지정 곡이 없거나 재생할 수 없을 때에도 장면의 벡터로 찾은 후보가 뒤에 있으므로, 분위기가 비슷한 곡을 틀 수 있습니다. 그리고 선곡 기록에는 "이 후보가 뽑힌 이유"를 지정 곡과 임베딩 가운데 하나로 남깁니다. 이렇게 정한 이유는 [ADR-042](ADR.md#adr-042-직접-언급된-곡을-받는-방식), [ADR-068](ADR.md#adr-068-책-묶음의-언급된-곡에-spotify-트랙-id를-받는다), [ADR-069](ADR.md#adr-069-지정-곡-후보의-형식과-순서)에 있습니다.
 
 후보의 수 k는 설정값이며 [CONFIGURATION.md](CONFIGURATION.md#34-선곡)에서 바꿀 수 있습니다.
 
@@ -222,8 +222,8 @@ erDiagram
   users ||--o| spotify_connections : "Spotify를 연결한다"
   users ||--o{ reading_progress : "읽는다"
   users ||--o{ recommendations : "선곡을 받는다"
-  users ||--o{ segment_blocks : "싫어요한다"
-  users ||--o{ track_likes : "좋아한다"
+  users ||--o{ likes : "좋아요한다"
+  users ||--o{ dislikes : "싫어요한다"
   users {
     uuid id PK
     text email UK "Google 이메일. 소문자만 (CHECK)"
@@ -294,11 +294,11 @@ erDiagram
 
   tracks ||--o{ track_versions : "버전을 가진다"
   tracks |o--o{ recommendations : "선곡된다"
-  tracks ||--o{ track_likes : "좋아요를 받는다"
+  tracks |o--o{ likes : "좋아요를 받는다"
   track_versions ||--o{ track_segments : "포함한다"
   track_segments ||--o{ segment_embeddings : "벡터를 가진다"
   track_segments |o--o{ recommendations : "후보가 된다"
-  track_segments ||--o{ segment_blocks : "싫어요를 받는다"
+  track_segments |o--o{ dislikes : "싫어요를 받는다"
   tracks {
     text id PK "AI 레포가 붙인 ID. 영소문자, 숫자, 밑줄, 하이픈만 (CHECK)"
     text title
@@ -373,21 +373,27 @@ erDiagram
     timestamptz created_at "기본값 now()"
   }
   playback_events {
-    uuid id PK
-    uuid recommendation_id FK
-    string type "started, completed, liked, unliked, disliked"
-    int position_ms
-    timestamp created_at
+    uuid id PK "서버가 만듦"
+    uuid recommendation_id FK "선곡 기록을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text type "started, completed, liked, unliked, disliked (CHECK)"
+    int position_ms "곡 전체에서의 재생 위치. 0 이상 (CHECK)"
+    timestamptz created_at "기본값 now()"
   }
-  track_likes {
-    uuid user_id PK
-    string track_id PK
-    timestamp created_at
+  likes {
+    uuid id PK "서버가 만듦"
+    uuid user_id FK "users 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text track_id FK "우리 곡의 좋아요에만 있음 (NULL). 곡을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text streaming_service "지정 곡의 좋아요에만 있음 (NULL). 지금은 spotify만 (CHECK)"
+    text streaming_track_id "지정 곡의 좋아요에만 있음 (NULL). 그 서비스의 곡 ID"
+    timestamptz created_at "기본값 now()"
   }
-  segment_blocks {
-    uuid user_id PK
-    uuid segment_id PK
-    timestamp created_at
+  dislikes {
+    uuid id PK "서버가 만듦"
+    uuid user_id FK "users 행을 지우면 함께 지움 (ON DELETE CASCADE)"
+    uuid segment_id FK "우리 구간의 싫어요에만 있음 (NULL). 구간을 지우면 함께 지움 (ON DELETE CASCADE)"
+    text streaming_service "지정 곡의 싫어요에만 있음 (NULL). 지금은 spotify만 (CHECK)"
+    text streaming_track_id "지정 곡의 싫어요에만 있음 (NULL). 그 서비스의 곡 ID"
+    timestamptz created_at "기본값 now()"
   }
 ```
 
@@ -470,7 +476,7 @@ erDiagram
     - 구간에도 장면과 같은 평가 라벨 네 컬럼이 붙습니다(책 영역의 "평가 라벨").
   - **검색에서 빼기:** `tracks.is_excluded`가 `true`인 곡은 최신 버전의 구간이 있더라도 검색에 나오지 않습니다.
     - 이 값은 묶음 적재로 바뀌지 않으며, 백엔드 담당자가 SQL로만 바꿉니다. 저작권 같은 문제가 생긴 곡을 묶음을 다시 올리지 않고 곧바로 빼기 위한 것입니다([DECISIONS.md](DECISIONS.md)의 D-62).
-    - 싫어요(`segment_blocks`)는 사용자마다 구간을 빼는 것이고, 이 값은 모든 사용자에게서 곡을 빼는 것입니다.
+    - 싫어요(`dislikes`)는 사용자마다 구간을 빼는 것이고, 이 값은 모든 사용자에게서 곡을 빼는 것입니다.
   - **지우기:** 음악 영역 안의 외래 키는 모두 `ON DELETE CASCADE`입니다.
     - 그래서 `tracks`의 행 하나를 지우면 그 곡의 버전, 구간, 구간 벡터가 함께 지워집니다. 운영 중에 곡을 지우는 기능은 없으며, 지울 때에는 SQL을 씁니다.
     - 다만 선곡 기록이 가리키는 곡과 구간은 지워지지 않습니다(기록 영역의 "지우기"). 그런 곡은 지우지 않고 검색에서 뺍니다.
@@ -501,8 +507,21 @@ erDiagram
     - **유사도:** `similarity`는 장면의 벡터와 구간의 벡터의 코사인 유사도, 곧 `1 − 코사인 거리`입니다. 1에 가까울수록 가깝습니다.
     - **지우기:** 선곡 기록이 가리키는 외래 키에는 `ON DELETE CASCADE`를 걸지 않습니다. 그래서 선곡 기록이 남아 있는 사용자, 장면, 임베딩 모델, 곡, 구간은 지워지지 않습니다. 예시 묶음의 책과 곡을 지울 때에는 그것을 가리키는 선곡 기록을 먼저 지우며, 그 SQL은 [README](../README.md)에 있습니다.
     - 제약을 이렇게 정한 이유는 [ADR-071](ADR.md#adr-071-읽기-상태와-선곡-기록-테이블의-제약)에 있습니다.
-  - **재생 기록:** 후보 가운데 실제로 재생된 것은 `playback_events`의 `started`로 압니다.
-  - **좋아요와 싫어요:** `segment_blocks`는 사용자가 싫어요를 누른 구간을, `track_likes`는 사용자가 좋아요를 누른 곡을 담습니다. 싫어요는 구간에, 좋아요는 곡에 답니다([ADR-022](ADR.md#adr-022-싫어요는-구간-단위로-기록한다)).
+  - **반응 기록:** `playback_events`는 프론트엔드가 보낸 반응([API.md 4.8절](API.md#48-반응-기록))을 한 줄씩 담는 기록입니다.
+    - 검증을 통과한 요청마다 한 줄을 더하며, 고치거나 지우지 않습니다. 같은 반응이 두 번 오면 두 줄입니다.
+    - 후보 가운데 실제로 재생된 것은 `started`로 압니다.
+    - 반응이 가리키는 사용자, 장면, 곡은 선곡 기록(`recommendation_id`)을 따라가서 압니다.
+    - 선곡 기록을 지우면 그 기록의 반응도 함께 지워집니다(`ON DELETE CASCADE`). 반응은 선곡 기록에 딸린 것이고, README의 예시 묶음을 지우는 SQL이 선곡 기록을 먼저 지우기 때문입니다.
+  - **좋아요와 싫어요:** `likes`와 `dislikes`는 사용자가 지금 무엇을 좋아요하고 싫어요한 상태인지를 담습니다.
+    - 반응 기록이 요청을 받을 때마다 남기는 로그라면, 이 두 테이블은 그 결과로 남은 상태입니다. 위치 알림은 이 두 테이블만 읽습니다.
+    - 좋아요는 곡에 답니다. 우리 곡은 `track_id`에, 지정 곡은 서비스와 그 서비스의 곡 ID의 쌍(`streaming_service`, `streaming_track_id`)에 답니다.
+    - 싫어요는 우리 곡은 구간(`segment_id`)에, 지정 곡은 쌍에 답니다([ADR-022](ADR.md#adr-022-싫어요는-구간-단위로-기록한다)).
+    - 한 줄의 대상은 정확히 하나입니다. 우리 곡(또는 구간)의 열만 있거나, 쌍의 두 열만 있어야 하며, 이 조건을 `CHECK` 제약이 지킵니다.
+    - 같은 사용자가 같은 대상을 두 번 담지 않습니다(`UNIQUE (user_id, track_id)` 또는 `(user_id, segment_id)`, 그리고 `UNIQUE (user_id, streaming_service, streaming_track_id)`). 그래서 같은 반응을 여러 번 받아도 상태는 한 번 받은 것과 같습니다.
+    - 테이블의 이름은 "싫어요한 것을 후보에서 뺀다"는 정책이 아니라 "싫어요했다"는 사실을 담도록 지었습니다. 정책은 후보를 고르는 쿼리(4절)에만 있습니다.
+    - 외래 키는 모두 `ON DELETE CASCADE`입니다. 이 두 테이블은 선곡 기록 같은 평가의 원본이 아니라 사용자에게 딸린 상태이기 때문입니다(읽기 상태의 `reading_progress`와 같습니다).
+    - `streaming_service`의 값과 쌍을 다루는 방법은 [ADR-075](ADR.md#adr-075-스트리밍-서비스를-더할-수-있는-구조)의 등록표를 따릅니다.
+    - 이렇게 정한 이유는 [ADR-077](ADR.md#adr-077-반응-기록의-계약과-테이블)에 있습니다.
 
 ## 7. 임베딩 모델을 쉽게 추가하는 구조
 
@@ -606,7 +625,7 @@ BE/
 │   ├── books/             # 책, 챕터 본문, 장면 조회, 읽은 위치
 │   ├── music/             # 곡, 구간, 음원 주소, 벡터 검색
 │   ├── recommendation/    # 위치 알림, 장면 선택, 선곡 기록
-│   ├── playback/          # 재생 이벤트, 좋아요, 싫어요한 구간 제외
+│   ├── playback/          # 반응 기록, 좋아요와 싫어요의 상태
 │   ├── spotify/           # Spotify 연결, 재생용 토큰 발급
 │   ├── admin/             # 묶음 적재, 적재된 책과 음악 조회, 평가 자료 내보내기
 │   └── adapters/          # 포트의 구현체 (storage, google, spotify, token_cipher, bundle)

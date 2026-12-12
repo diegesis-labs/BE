@@ -737,7 +737,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | `duration_ms` | 곡의 길이입니다. | `null` |
     | `segment` | 구간이 시작하는 위치와 끝나는 위치입니다. | `null` |
     | `license`, `attribution` | 라이선스의 SPDX 식별자와 저작자 표기입니다. | `null` |
-    | `liked` | 사용자가 그 곡에 좋아요를 누른 상태인지입니다. | `false` |
+    | `liked` | 사용자가 그 곡에 좋아요를 누른 상태인지입니다. | 사용자가 그 Spotify 곡에 좋아요를 누른 상태인지입니다. |
 
     위 예시의 `spotify_track_id`는 형태를 보여 주기 위한 값이며 실제 곡의 ID가 아닙니다.
 
@@ -759,24 +759,27 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     1. `selection_reason`이 `designated`인 후보가 있으면 그 후보를 먼저 재생합니다. `designated`인 후보가 여럿이면 목록의 순서가 우선순위입니다. 맨 앞의 것을 재생하고, 그 곡을 재생할 수 없을 때에만 다음 `designated`인 후보로 넘어갑니다. `designated`인 후보가 없거나 모두 재생할 수 없으면 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
     2. `designated`인 후보는 `track.spotify_track_id`의 곡을 Spotify로 재생합니다. 곡의 처음부터 한 번 재생하고, 끝나면 멈춥니다. 곡이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다. 이 후보는 Spotify를 연결한 사용자에게만 재생할 수 있습니다. Spotify를 연결하지 않은 사용자와 곡 전체를 재생할 수 없는 계정에서는 재생할 수 없는 후보로 보고 1번에 따라 다음 후보로 넘어갑니다([DECISIONS.md](DECISIONS.md)의 D-70, D-72). 재생하는 방법은 4.13절의 "프론트엔드가 지정 곡을 재생하는 방법"에 있습니다. 지정 곡에는 아래 두 가지가 더 적용됩니다([DECISIONS.md](DECISIONS.md)의 D-73).
        - 끝까지 재생한 뒤에도, 다음 `play`를 받을 때까지 그 후보의 `recommendation_id`를 `current_recommendation_id`로 계속 보냅니다. 그래서 같은 장면을 읽는 동안에는 `keep`을 받아 그 곡이 다시 나오지 않고 다른 곡도 나오지 않습니다. 다른 장면에 이르면 `play`를 받습니다.
-       - 이 후보가 아직 재생되고 있을 때 `play`를 받았는데, 1번에 따라 재생할 후보가 같은 곡이면(`designated`이고 `track.spotify_track_id`가 같으면) 멈추지 않고 그대로 이어 재생합니다. 그 뒤의 위치 알림에는 새로 받은 후보의 `recommendation_id`를 보냅니다.
+       - 이 후보가 아직 재생되고 있을 때 `play`를 받았는데, 1번에 따라 재생할 후보가 같은 곡이면(`designated`이고 `track.spotify_track_id`가 같으면) 멈추지 않고 그대로 이어 재생합니다. 그 뒤의 위치 알림과 반응 기록에는 새로 받은 후보의 `recommendation_id`를 보내며, 이어 재생을 시작할 때 새 후보의 `started`를 보냅니다(4.8절).
     3. `embedding`인 후보는 구간이 시작하는 위치(`segment.start_ms`)에서 재생을 시작하고, 구간이 끝나는 위치(`segment.end_ms`)에서 멈춥니다. 구간이 끝났다고 해서 다음 후보를 이어서 틀지 않습니다.
     4. Spotify의 곡과 우리 음원을 동시에 틀지 않으며, 한쪽에서 다른 쪽으로 넘어갈 때 크로스페이드로 잇지 않습니다. 앞의 곡을 멈춘 뒤에 다음 곡을 시작합니다. 그리고 `designated`인 후보를 재생하는 동안에는 Spotify가 출처임을 표시하고, 그 곡의 Spotify 주소(`https://open.spotify.com/track/{spotify_track_id}`)로 가는 링크를 보여 줍니다([DECISIONS.md](DECISIONS.md)의 D-69). 이는 모두 [Spotify의 개발 정책](https://developer.spotify.com/policy)에 의한 것입니다. 
-    5. 사용자가 `embedding`인 후보에 싫어요를 누르면 그 후보의 반응 기록으로 `disliked`를 보내고(4.8절), 아직 틀지 않은 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
+    5. 사용자가 재생 중인 후보에 싫어요를 누르면 그 후보의 반응 기록으로 `disliked`를 보내고(4.8절), 음악을 멈추지 않고 다음 후보를 재생합니다([DECISIONS.md](DECISIONS.md)의 D-46, D-74).
+       - `designated`인 후보에 싫어요를 눌렀다면 그 후보를 재생할 수 없는 후보로 보고 1번에 따라 넘어갑니다. 곧 목록에서 다음 `designated`인 후보를 재생하고, 남은 것이 없으면 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
+       - `embedding`인 후보에 싫어요를 눌렀다면 아직 틀지 않은 `embedding`인 후보 가운데 하나를 무작위로 골라 재생합니다.
     6. 후보를 모두 싫어요로 넘겼다면, 다음 위치 알림을 보낼 때까지 곡을 틀지 않습니다.
     7. `candidates`가 빈 목록이면 6번과 같이 다룹니다.
+    8. `liked`는 응답을 만든 순간의 상태입니다. 사용자가 좋아요를 누르거나 취소하면 반응 기록으로 `liked`나 `unliked`를 보내고(4.8절), 프론트엔드가 들고 있는 후보 가운데 같은 곡의 표시를 직접 바꿉니다. 같은 곡이란 `embedding`인 후보는 `track.id`가 같은 후보이고, `designated`인 후보는 `track.spotify_track_id`가 같은 후보입니다.
 
   - **설명**
     - 백엔드는 화면에 보이는 범위와 겹치는 장면 가운데 하나를 고릅니다. 고르는 우선순위는 [ARCHITECTURE.md 3절](ARCHITECTURE.md#3-책을-읽는-동안의-흐름)에 있습니다. 장면은 모든 문장을 덮지 않으므로 겹치는 장면이 하나도 없을 수 있으며, 그때에는 `keep`을 응답합니다.
     - 백엔드는 `current_recommendation_id`로 지금 재생 중인 곡이 어느 장면의 후보인지를 찾습니다. 그 장면이 이번에 고른 장면과 같다면 `keep`을 응답합니다. 반면에 `current_recommendation_id`가 `null`이면 장면이 같더라도 새 후보 목록을 `play`로 응답합니다. 프론트엔드는 재생 중인 곡이 없을 때 `null`을 보내며, 재생중인 음악 구간이 끝나서 멈춘 뒤와 후보를 모두 싫어요로 넘긴 뒤가 그런 때입니다. 그래서 독자가 같은 장면을 계속 읽고 있어도, 음악 구간이 끝난 뒤에 페이지를 넘기면 새 후보 목록을 받아 다시 곡이 나옵니다. 반면에 끝까지 재생한 지정 곡은 그 후보의 값을 계속 보내므로(재생 규칙 2번), 같은 장면에서는 `keep`을 받습니다. `current_recommendation_id`가 백엔드에 없는 선곡 기록이거나 다른 사용자의 기록이면 `null`을 보낸 것과 같이 다룹니다.
-    - 프론트엔드는 쪽을 넘기자마자 곡을 틀 수 있도록, 다음 화면의 범위로 미리 호출해 응답을 받아 둘 수 있습니다. 다만 응답은 요청한 순간에 재생 중인 곡이 있었는지(`current_recommendation_id`)에 따라 달라지므로, 곡이 재생되는 동안 받아 둔 `keep`은 그 곡이 끝난 뒤에는 맞지 않습니다. 그래서 구간이 끝나거나 후보를 모두 싫어요로 넘겨서 재생 중인 곡이 없어지면, 받아 둔 응답을 버리고 `current_recommendation_id`를 `null`로 두어 다음 화면의 범위로 다시 호출합니다. 미리 받고서 넘어가지 않은 화면의 후보도 선곡 기록에 남으며, 후보 가운데 실제로 재생된 것은 4.10절의 방법으로 압니다.
+    - 프론트엔드는 쪽을 넘기자마자 곡을 틀 수 있도록, 다음 화면의 범위로 미리 호출해 응답을 받아 둘 수 있습니다. 다만 응답은 요청한 순간에 재생 중인 곡이 있었는지(`current_recommendation_id`)에 따라 달라지므로, 곡이 재생되는 동안 받아 둔 `keep`은 그 곡이 끝난 뒤에는 맞지 않습니다. 그래서 구간이 끝나거나 후보를 모두 싫어요로 넘겨서 재생 중인 곡이 없어지면, 받아 둔 응답을 버리고 `current_recommendation_id`를 `null`로 두어 다음 화면의 범위로 다시 호출합니다. 또한 싫어요를 보낸 뒤에도 받아 둔 `play` 응답을 버리고, 그때 재생 중인 후보의 `recommendation_id`(없으면 `null`)로 다시 호출합니다. 받아 둔 응답에는 방금 싫어요한 구간이나 지정 곡이 들어 있을 수 있기 때문입니다. 미리 받고서 넘어가지 않은 화면의 후보도 선곡 기록에 남으며, 후보 가운데 실제로 재생된 것은 4.10절의 방법으로 압니다.
     - `selection_reason`은 그 후보가 뽑힌 이유이며 `designated`와 `embedding` 두 값이 있습니다.
-      - `designated`는 고른 장면의 본문에 직접 언급된 바로 그 곡, 곧 지정 곡입니다. 책 묶음에서 그 장면의 언급된 곡 가운데 Spotify 트랙 ID가 적힌 곡마다 후보가 하나이며, 묶음에 적힌 순서대로 목록의 맨 앞에 둡니다. Spotify 트랙 ID가 적히지 않은 곡은 후보가 되지 않습니다([AI_CONTRACT.md 4.3절](AI_CONTRACT.md#43-scenesjsonl)).
+      - `designated`는 고른 장면의 본문에 직접 언급된 바로 그 곡, 곧 지정 곡입니다. 책 묶음에서 그 장면의 언급된 곡 가운데 Spotify 트랙 ID가 적힌 곡마다 후보가 하나이며, 묶음에 적힌 순서대로 목록의 맨 앞에 둡니다. Spotify 트랙 ID가 적히지 않은 곡은 후보가 되지 않습니다([AI_CONTRACT.md 4.3절](AI_CONTRACT.md#43-scenesjsonl)). 그 사용자가 싫어요한 Spotify 곡도 후보가 되지 않습니다(4.8절).
       - `embedding`은 장면의 벡터와 가까워서 뽑힌 우리 음악 목록의 구간이고, `designated`인 후보의 뒤에 장면의 임베딩 벡터와 유사도가 높은 순서로 둡니다. 최대 k개이며, k는 설정값입니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). `designated`인 후보는 이 수에 세지 않으므로, 후보는 `designated`, `embedding`을 모두 합쳐 k개보다 많을 수 있습니다.
       - 두 가지 후보가 모두 없으면 `candidates`는 빈 목록입니다.
     - 백엔드는 사용자가 Spotify를 연결했는지와 관계없이 `designated`인 후보를 똑같이 내줍니다. 그 곡을 어떤 방법으로 재생할지는 프론트엔드가 정합니다.
     - `embedding`인 후보는 그 사용자의 선곡 설정(4.4절)에 있는 임베딩 모델로 고릅니다. 선곡 설정이 구현되기 전에는 모든 사용자에게 설정값 `DEFAULT_EMBEDDING_MODEL`의 모델을 씁니다([CONFIGURATION.md](CONFIGURATION.md#34-선곡)). 고른 장면에 그 모델의 벡터가 없으면 `embedding`인 후보는 없습니다.
-    - 그 사용자가 싫어요를 누른 적이 있는 구간은 후보에 들어 있지 않습니다. `liked`는 사용자가 그 곡에 좋아요를 누른 상태인지를 나타냅니다. 반응 기록(4.8절)이 구현되기 전에는 싫어요로 빠지는 구간이 없고 `liked`는 언제나 `false`입니다.
+    - 그 사용자가 싫어요를 누른 적이 있는 구간과 Spotify 곡은 후보에 들어 있지 않습니다. 싫어요한 구간을 빼고 나서 가까운 구간을 k개까지 채웁니다. `liked`는 사용자가 그 곡(`designated`인 후보는 그 Spotify 곡)에 좋아요를 누른 상태인지를 나타냅니다. 좋아요와 싫어요는 4.8절의 반응 기록으로 정해집니다.
     - `segment`는 그 후보의 구간 위치입니다. 프론트엔드는 곡의 맨 앞이 아니라 이 구간이 시작하는 위치(`start_ms`)부터 재생합니다.
     - 후보의 `recommendation_id`는 다음 위치 알림의 `current_recommendation_id`와 4.8절의 반응 기록에 씁니다.
     - `embedding`인 후보의 `license`와 `attribution`은 비어 있지 않습니다. `license`는 라이선스의 SPDX 식별자이며, 올 수 있는 값은 [AI_CONTRACT.md 3.2절](AI_CONTRACT.md#32-tracksjsonl)의 라이선스 목록입니다. 프론트엔드는 재생 중인 곡의 정보와 함께 `attribution`을 보여 줍니다.
@@ -818,8 +821,9 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
               BE-->>FE: 200 (keep)
             else 다른 장면이거나, 기록이 없거나, null임
               BE->>DB: 임베딩 모델과 장면의 벡터를 조회
-              BE->>DB: 장면의 벡터와 가까운 구간 k개와 곡의 정보를 조회
-              BE->>BE: 지정 곡 후보를 맨 앞에 두고, 구간마다 서명된 음원 주소를 발급
+              BE->>DB: 이 사용자가 싫어요한 구간을 빼고, 장면의 벡터와 가까운 구간 k개와 곡의 정보를 조회
+              BE->>DB: 이 사용자가 싫어요한 Spotify 곡과, 후보의 곡에 누른 좋아요를 조회
+              BE->>BE: 싫어요하지 않은 지정 곡 후보를 맨 앞에 두고, 구간마다 서명된 음원 주소를 발급
               BE->>DB: 후보마다 선곡 기록을 저장하고 커밋
               Note over BE,DB: 한 후보 목록의 선곡 기록은 트랜잭션 하나로 저장합니다.<br/>저장하지 못하면 한 줄도 남지 않습니다.
               BE-->>FE: 200 (play, candidates)
@@ -886,7 +890,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
 
 ### 4.8 반응 기록
 
-- **`POST /api/recommendations/{id}/events`**: 재생, 좋아요, 싫어요 같은 반응을 기록합니다. 경로의 `id`는 반응이 가리키는 후보의 `recommendation_id`입니다.
+- **`POST /api/recommendations/{id}/events`**: 재생, 좋아요, 싫어요 같은 반응을 기록합니다. 경로의 `id`는 반응이 가리키는 후보의 `recommendation_id`입니다(4.7절). `embedding`인 후보와 `designated`인 후보에 모두 보냅니다.
   - **Request Header**
 
     ```http
@@ -897,24 +901,74 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **Request Body**
 
     ```json
-    { "type": "disliked", "position_ms": 42000 }
+    { "type": "disliked", "position_ms": 58200 }
     ```
 
     | 요청 필드 | 설명 |
     | --- | --- |
     | `type` | 반응의 종류입니다. 아래 표의 다섯 가지 가운데 하나를 보냅니다. |
-    | `position_ms` | 그 순간 곡의 재생 위치입니다. |
+    | `position_ms` | 그 순간의 재생 위치입니다. 0 이상의 정수이며, 구간 안에서의 위치가 아니라 **곡 전체에서의 위치**입니다. `embedding`인 후보는 `segment.start_ms`, `segment.end_ms`와 같은 기준이므로, 구간을 처음부터 재생하기 시작한 순간의 값은 `segment.start_ms`입니다. `designated`인 후보는 Spotify의 곡에서의 위치이며, Web Playback SDK가 알려 주는 재생 상태의 `position`을 그대로 보냅니다. |
 
     | `type` | 언제 보내는가 |
     | --- | --- |
-    | `started` | 후보의 구간이 실제로 재생되기 시작했을 때 보냅니다. 여러 후보 가운데 실제로 재생된 것은 이 이벤트로 알 수 있습니다. |
-    | `completed` | 구간이 끝나는 위치까지 재생됐을 때 보냅니다. |
+    | `started` | 후보가 실제로 재생되기 시작했을 때 보냅니다. 여러 후보 가운데 실제로 재생된 것은 이 이벤트로 알 수 있습니다. 재생 중이던 지정 곡을 새로 받은 후보로 끊지 않고 이어 재생할 때(4.7절의 재생 규칙 2번)에도, 새 후보의 `recommendation_id`로 그때의 위치를 담아 보냅니다. |
+    | `completed` | `embedding`인 후보는 구간이 끝나는 위치(`segment.end_ms`)까지 재생됐을 때, `designated`인 후보는 곡이 끝까지 재생됐을 때 보냅니다. |
     | `liked` | 사용자가 좋아요를 눌렀을 때 보냅니다. |
     | `unliked` | 사용자가 좋아요를 취소했을 때 보냅니다. |
-    | `disliked` | 사용자가 싫어요를 눌렀을 때 보냅니다. 이 후보의 구간은 그 사용자에게 다시 나오지 않습니다. 프론트엔드는 음악을 멈추지 않고 다른 후보를 틉니다(4.7절의 재생 규칙). |
+    | `disliked` | 사용자가 싫어요를 눌렀을 때 보냅니다. 프론트엔드는 음악을 멈추지 않고 다른 후보를 틉니다(4.7절의 재생 규칙 5번). |
+
+    좋아요와 싫어요가 무엇에 적용되는지는 후보의 `selection_reason`에 따라 다릅니다. 적용된 결과는 이 요청 뒤의 위치 알림부터 나타납니다.
+
+    | `type` | `embedding`인 후보 | `designated`인 후보 |
+    | --- | --- | --- |
+    | `started`, `completed` | 기록만 남깁니다. | 기록만 남깁니다. |
+    | `liked` | 그 **곡**(`track.id`)을 좋아요한 상태로 둡니다. 그 곡의 어느 구간이 후보로 나와도 `liked`가 `true`입니다. | 그 **Spotify 곡**(`track.spotify_track_id`)을 좋아요한 상태로 둡니다. 어느 책, 어느 장면에서 그 곡이 지정 곡 후보로 나와도 `liked`가 `true`입니다. |
+    | `unliked` | 그 곡의 좋아요를 취소합니다. | 그 Spotify 곡의 좋아요를 취소합니다. |
+    | `disliked` | 그 **구간**을 싫어요한 상태로 둡니다. 그 구간은 그 사용자의 후보에 다시 나오지 않습니다. 같은 곡의 다른 구간은 다시 나올 수 있습니다. | 그 **Spotify 곡**을 싫어요한 상태로 둡니다. 그 곡은 그 사용자에게 다시 지정 곡 후보로 나오지 않습니다. 그 장면의 `embedding`인 후보는 그대로 나옵니다. |
 
   - **Response Body**: `204 No Content`이며 본문이 없습니다.
-  - **설명**: 일시정지와 다시 재생은 반응으로 보지 않으므로 보내지 않습니다. 좋아요는 곡 단위로, 싫어요는 구간 단위로 적용합니다. 그래서 좋아요를 누른 곡은 다른 구간이 후보로 나와도 `liked`가 `true`이고, 싫어요를 누른 구간과 같은 곡의 다른 구간은 다시 후보로 나올 수 있습니다.
+  - **Response Body** (`404 Not Found`): `id`의 선곡 기록이 없거나 다른 사용자의 기록이면 2.3절의 `NOT_FOUND`를 응답합니다. 두 경우를 구분하지 않습니다.
+  - **Response Body** (`400 Bad Request`): 아래의 경우에 2.3절의 `VALIDATION_ERROR`를 응답합니다.
+    - 경로의 `id`가 UUID의 형식이 아닌 경우입니다. `detail`의 `field`는 `id`입니다.
+    - 본문이 JSON이 아니거나, 필드가 빠졌거나, `type`이 위의 다섯 가지가 아니거나, `position_ms`가 0 이상의 정수가 아닌 경우입니다.
+  - **설명**
+    - 일시정지와 다시 재생은 반응으로 보지 않으므로 보내지 않습니다([DECISIONS.md](DECISIONS.md)의 D-46).
+    - 검증을 통과한 요청은 모두 반응 기록 한 줄로 남습니다. 같은 반응을 두 번 보내면 기록도 두 줄입니다.
+    - 좋아요와 싫어요의 상태는 같은 요청을 여러 번 받아도 한 번 받은 것과 같습니다. 이미 좋아요한 곡에 `liked`를 보내도, 좋아요하지 않은 곡에 `unliked`를 보내도, 이미 싫어요한 것에 `disliked`를 보내도 `204`를 응답합니다.
+    - 반응의 순서는 검사하지 않습니다. `started` 없이 `completed`가 와도, 예전에 받은 후보 목록의 후보에 반응을 보내도 기록합니다.
+    - 좋아요와 싫어요는 서로 영향을 주지 않습니다. 좋아요한 곡의 한 구간에 싫어요를 눌러도 그 곡의 좋아요는 그대로이며, 좋아요한 지정 곡에 싫어요를 눌러도 좋아요는 그대로입니다.
+    - 싫어요를 취소하는 반응은 없습니다.
+    - 싫어요는 그 후보가 가리키는 구간에만 적용됩니다. 곡이 다시 적재되어 새 버전의 구간이 생기면, 새 구간은 싫어요한 구간이 아니므로 다시 후보로 나올 수 있습니다([ADR-022](ADR.md#adr-022-싫어요는-구간-단위로-기록한다)).
+    - 반응 기록 한 줄과 좋아요나 싫어요의 상태는 함께 저장되거나 함께 저장되지 않습니다.
+    - 반응 기록은 4.10절의 `playback-events` CSV로 내보냅니다.
+    - 이렇게 정한 이유는 [ADR-077](ADR.md#adr-077-반응-기록의-계약과-테이블)과 [DECISIONS.md](DECISIONS.md)의 D-74에 있습니다.
+  - **동작 순서**
+
+    ```mermaid
+    sequenceDiagram
+      participant FE as 프론트엔드
+      participant BE as 백엔드
+      participant DB as PostgreSQL
+
+      FE->>BE: POST /api/recommendations/{id}/events (Cookie: diegesis_session)
+      Note over BE,DB: 출처 확인(2.4절)과 관문(2.2절)을 거칩니다. 통과하지 못하면 403이나 401을 응답합니다.
+      alt id가 UUID가 아니거나 본문의 형식이 틀림
+        BE-->>FE: 400 VALIDATION_ERROR
+      else 형식이 맞음
+        BE->>DB: 이 사용자의 그 선곡 기록을 조회
+        alt 기록이 없거나 다른 사용자의 기록
+          BE-->>FE: 404 NOT_FOUND
+        else 기록이 있음
+          BE->>DB: 반응 기록 한 줄을 저장
+          opt type이 liked, unliked, disliked
+            BE->>DB: 선곡 기록이 가리키는 곡, 구간, Spotify 곡의 좋아요나 싫어요를 넣거나 지움 (이미 그 상태면 그대로)
+          end
+          BE->>DB: 커밋
+          Note over BE,DB: 반응 기록과 좋아요나 싫어요의 상태는 트랜잭션 하나로 저장합니다.
+          BE-->>FE: 204
+        end
+      end
+    ```
 
 ### 4.9 관리자: 산출물 묶음 적재
 
@@ -1853,6 +1907,7 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
      ```
 
   4. 곡이 끝났는지는 SDK의 `player_state_changed` 이벤트로 압니다.
+  5. 재생이 시작되면 그 후보의 `started`를, 곡이 끝까지 재생되면 `completed`를 반응 기록으로 보냅니다(4.8절). `position_ms`에는 `player_state_changed`로 받은 재생 상태의 `position`을 담습니다.
 - **연결 직후의 확인:** `/?spotify=connected`로 돌아오면 곧바로 위의 1번과 2번을 해서 재생 기기를 만듭니다. `ready` 이벤트가 오면 연결됐다고 안내하고, `account_error` 이벤트가 오면 Premium 계정이 아니어서 지정 곡을 재생할 수 없다고 안내합니다. 그 연결은 그대로 두며, 끊을지는 사용자가 정합니다.
 - **곡 전체를 재생할 수 없는 계정:** SDK의 `account_error` 이벤트(Premium이 아닌 계정)나 재생 요청의 `403`(연결한 뒤에 앱의 등록에서 빠진 계정)으로 압니다. 이때에는 연결하지 않은 사용자와 같이 다룹니다.
 - **연결하지 않은 사용자:** 지정 곡을 재생하지 않습니다. `POST /api/spotify/token`의 `404 SPOTIFY_NOT_CONNECTED`로 연결하지 않았음을 알고, `designated`인 후보를 건너뛰어 `embedding`인 후보를 재생합니다(4.7절의 재생 규칙 1번). Spotify의 Embed(iframe)와 미리듣기는 쓰지 않습니다([DECISIONS.md](DECISIONS.md)의 D-72).
@@ -1863,4 +1918,3 @@ Spotify 쪽의 조건은 다음과 같습니다. 이 조건은 백엔드가 바�
 
 - 독자가 페이지를 빠르게 연달아 넘길 때 위치 알림 요청을 얼마나 묶어서 보낼지 정해야 합니다.
 - 지정 곡의 재생(4.13절의 Web Playback SDK)이 사용자의 조작 없이 시작되는지를 브라우저마다 확인해야 합니다. 시작되지 않는 브라우저에서 지정 곡을 어떻게 다룰지도 함께 정합니다.
-- `designated`인 후보에 대한 좋아요와 싫어요를 어떻게 다룰지 정해야 합니다. 반응 기록(4.8절)을 만드는 Epic에서 정합니다.
