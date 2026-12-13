@@ -33,6 +33,7 @@ import pytest
 from app.core.errors import NOT_FOUND, AppError, FieldProblem, range_validation_error
 from app.core.ports import (
     ObjectStorage,
+    ReactionStateReader,
     RecommendationStore,
     SceneReader,
     SceneToStore,
@@ -50,6 +51,7 @@ from app.recommendation.service import (
 )
 from tests.support.imports import imported_modules
 from tests.support.music import FakeObjectStorage
+from tests.support.playback import FakeReactionStateReader
 from tests.support.recommendation import (
     BOOK_A,
     M4,
@@ -94,6 +96,8 @@ def make_env() -> Env:
         search=fakes.search,
         store=fakes.store,
         storage=storage,
+        # 상태 읽기의 가짜는 calls와 따로 기록한다. 이 파일이 견주는 호출의 목록은 E6의 것 그대로다.
+        reactions=FakeReactionStateReader(),
         default_embedding_model=M4,
         top_k=TOP_K,
     )
@@ -468,6 +472,7 @@ def test_constructor_takes_exactly_the_four_ports_and_two_settings() -> None:
         "search",
         "store",
         "storage",
+        "reactions",
         "default_embedding_model",
         "top_k",
     ]
@@ -482,6 +487,7 @@ def test_constructor_takes_exactly_the_four_ports_and_two_settings() -> None:
         "search": VectorSearch,
         "store": RecommendationStore,
         "storage": ObjectStorage,
+        "reactions": ReactionStateReader,
         "default_embedding_model": str,
         "top_k": int,
         "return": type(None),
@@ -530,6 +536,7 @@ def test_constructor_takes_exactly_the_four_ports_and_two_settings() -> None:
                 "license": str | None,
                 "attribution": str | None,
                 "liked": bool,
+                "disliked": bool,
             },
         ),
         (Keep, {}),

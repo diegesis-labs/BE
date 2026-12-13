@@ -43,6 +43,7 @@ from app.core.storage import get_object_storage
 from app.core.streaming import streaming_fields
 from app.main import create_app
 from app.music.repository import get_music_repository
+from app.playback.repository import get_playback_repository
 from app.recommendation.repository import get_recommendation_repository
 from app.recommendation.router import get_position_service
 from app.recommendation.schemas import PositionRequest, PositionTrack
@@ -70,6 +71,7 @@ from tests.support.auth_fakes import FakeAuthStore
 from tests.support.imports import imported_modules
 from tests.support.music import FAKE_STORAGE_BUCKET, FAKE_STORAGE_HOST, FakeObjectStorage
 from tests.support.openapi import documented_errors, mismatches, operation, response_schema
+from tests.support.playback import FakeReactionStateReader
 from tests.support.recommendation import BOOK_A, BOOK_B, M4, OTHER4, NormalFakes, normal_fakes
 from tests.support.settings import TEST_FRONTEND_URL
 from tests.support.streaming import ID1, ID2, add_fake_service, fake_ref
@@ -115,6 +117,7 @@ TRACK_FIELDS = {
     "license",
     "attribution",
     "liked",
+    "disliked",
 }
 CANDIDATE_FIELDS = {"recommendation_id", "selection_reason", "track"}
 # 이 step이 더한 응답과 요청의 형식.
@@ -132,6 +135,7 @@ ALLOWED_APP_MODULES = (
     "app.core",
     "app.books.repository",
     "app.music.repository",
+    "app.playback.repository",
     "app.recommendation.repository",
     "app.recommendation.schemas",
     "app.recommendation.service",
@@ -167,6 +171,7 @@ def designated_candidate(
         license=None,
         attribution=None,
         liked=False,
+        disliked=False,
     )
 
 
@@ -186,6 +191,7 @@ def embedding_candidate() -> Candidate:
         license="CC-BY-4.0",
         attribution="Quiet Streets by Example Artist, CC BY 4.0",
         liked=False,
+        disliked=False,
     )
 
 
@@ -205,6 +211,7 @@ DESIGNATED_JSON: dict[str, Any] = {
         "license": None,
         "attribution": None,
         "liked": False,
+        "disliked": False,
     },
 }
 EMBEDDING_JSON: dict[str, Any] = {
@@ -225,6 +232,7 @@ EMBEDDING_JSON: dict[str, Any] = {
         "license": "CC-BY-4.0",
         "attribution": "Quiet Streets by Example Artist, CC BY 4.0",
         "liked": False,
+        "disliked": False,
     },
 }
 
@@ -317,6 +325,8 @@ def real_app(
     app.dependency_overrides[get_music_repository] = lambda: fakes.search
     app.dependency_overrides[get_recommendation_repository] = lambda: fakes.store
     app.dependency_overrides[get_object_storage] = lambda: storage
+    # 상태 읽기도 가짜로 바꾼다. 바꾸지 않으면 실제 저장소가 데이터베이스에 닿는다.
+    app.dependency_overrides[get_playback_repository] = lambda: FakeReactionStateReader()
     return app
 
 

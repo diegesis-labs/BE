@@ -45,6 +45,7 @@ from app.core.ports import CandidateToStore, ObjectStorage, ObjectStorageError
 from app.core.storage import set_object_storage_factory
 from app.main import create_app
 from app.music.repository import MusicRepository
+from app.playback.repository import PlaybackRepository
 from app.recommendation.repository import RecommendationRepository, get_recommendation_repository
 from app.recommendation.router import get_position_service
 from app.recommendation.service import (
@@ -413,6 +414,7 @@ class Counter:
             MusicRepository(self.session),
             RecommendationRepository(self.session),
             FakeObjectStorage(),
+            reactions=PlaybackRepository(self.session),
         )
 
     async def count(
@@ -441,8 +443,8 @@ async def test_statement_count_does_not_grow_with_scenes_segments_or_k(
     db_session_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """TC-6.4.33. 장면이 없는 범위는 한 문장, 같은 장면의 keep은 두 문장 이하, play는 여섯 문장
-    이하다.
+    """TC-6.4.33. 장면이 없는 범위는 한 문장, 같은 장면의 keep은 두 문장 이하, play는 일곱 문장
+    이하다(ADR-078).
 
     장면 300개가 모두 화면에 걸친 범위와 구간 2,000개, k 1과 10에서도 종류마다 수가 같다.
     """
@@ -499,9 +501,9 @@ async def test_statement_count_does_not_grow_with_scenes_segments_or_k(
     assert len(empty.statements) == 1, empty.statements
     assert len(keep.statements) <= 2, keep.statements
     assert not has_insert(keep.statements)
-    assert len(play_null.statements) <= 6, play_null.statements
+    assert len(play_null.statements) <= 7, play_null.statements
     assert len(inserts_into_recommendations(play_null.statements)) == 1, play_null.statements
-    assert len(play_with_id.statements) <= 6, play_with_id.statements
+    assert len(play_with_id.statements) <= 7, play_with_id.statements
     assert len(inserts_into_recommendations(play_with_id.statements)) == 1
 
     # 장면과 구간의 수, k가 달라져도 종류마다 같은 수다.

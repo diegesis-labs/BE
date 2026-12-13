@@ -80,6 +80,7 @@ from app.core.ports import (
     EmbeddingCandidate,
     MentionedTrack,
     ObjectStorage,
+    ReactionStateReader,
     RecommendationStore,
     SceneReader,
     SceneSpan,
@@ -136,6 +137,7 @@ class Candidate:
     license: str | None
     attribution: str | None
     liked: bool
+    disliked: bool
 
 
 @dataclass(frozen=True)
@@ -193,6 +195,7 @@ class PositionService:
         search: VectorSearch,
         store: RecommendationStore,
         storage: ObjectStorage,
+        reactions: ReactionStateReader,
         default_embedding_model: str,
         top_k: int,
     ) -> None:
@@ -200,6 +203,7 @@ class PositionService:
         self._search = search
         self._store = store
         self._storage = storage
+        self._reactions = reactions
         self._default_embedding_model = default_embedding_model
         self._top_k = top_k
 
@@ -331,6 +335,7 @@ def _designated_builder(track: MentionedTrack) -> Callable[[UUID], Candidate]:
             license=None,
             attribution=None,
             liked=False,
+            disliked=False,
         )
 
     return build
@@ -358,6 +363,7 @@ def _embedding_builder(match: SegmentMatch, url: SignedUrl) -> Callable[[UUID], 
             license=match.license,
             attribution=match.attribution,
             liked=False,
+            disliked=False,
         )
 
     return build

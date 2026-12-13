@@ -57,6 +57,7 @@ from app.core.ports import ObjectStorage
 from app.core.storage import get_object_storage
 from app.core.streaming import fields_from_refs
 from app.music.repository import MusicRepository, get_music_repository
+from app.playback.repository import PlaybackRepository, get_playback_repository
 from app.recommendation.repository import (
     RecommendationRepository,
     get_recommendation_repository,
@@ -82,6 +83,7 @@ def get_position_service(
     search: Annotated[MusicRepository, Depends(get_music_repository)],
     store: Annotated[RecommendationRepository, Depends(get_recommendation_repository)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
+    reactions: Annotated[PlaybackRepository, Depends(get_playback_repository)],
 ) -> PositionService:
     """위치 알림 service. FastAPI 의존성이다.
 
@@ -96,6 +98,7 @@ def get_position_service(
         search=search,
         store=store,
         storage=storage,
+        reactions=reactions,
         default_embedding_model=settings.default_embedding_model,
         top_k=settings.recommendation_top_k,
     )
