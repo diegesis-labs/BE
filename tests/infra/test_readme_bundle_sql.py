@@ -2,13 +2,17 @@
 본다.
 
 docs/backlog/epic-3/testcase.md의 TC-3.7.1과 TC-3.7.2, docs/backlog/epic-5/testcase.md의 TC-5.8.3,
-docs/backlog/epic-6/testcase.md의 TC-6.5.1과 TC-6.5.2를 확인하고, README의 "예시 묶음 만들고
-올리기" 절과 "로컬에서 위치 알림 쓰기" 절에서 단언할 수 있는 것을 본다. TC-3.7.2와 TC-5.8.3은 같은
-절("예시 책과 예시 음악 지우기")을 한 번에 확인한다. 예시 책과 예시 곡을 함께 저장한 뒤 그 절을
-실행하기 때문이다. TC-6.5.1과 TC-6.5.2는 같은 절을 선곡 기록이 있는 상태에서 실행한다. 선곡 기록이
-가리키는 장면, 곡, 모델은 지워지지 않기 때문이다(ADR-071). TC-6.5.2의 "곡 지우기" 절의 확인도 이
-파일에 둔다. test_readme_track_sql.py는 이 파일을 import하지 못하고, 선곡 기록을 넣는 도우미
-(save_recommendation)가 이 파일에 있기 때문이다.
+docs/backlog/epic-6/testcase.md의 TC-6.5.1과 TC-6.5.2, docs/backlog/epic-7/testcase.md의 TC-7.1.5와
+TC-7.1.6을 확인하고, README의 "예시 묶음 만들고 올리기" 절과 "로컬에서 위치 알림 쓰기" 절에서 단언할
+수 있는 것을 본다. TC-3.7.2와 TC-5.8.3은 같은 절("예시 책과 예시 음악 지우기")을 한 번에 확인한다.
+예시 책과 예시 곡을 함께 저장한 뒤 그 절을 실행하기 때문이다. TC-6.5.1과 TC-6.5.2는 같은 절을 선곡
+기록이 있는 상태에서 실행한다. 선곡 기록이 가리키는 장면, 곡, 모델은 지워지지 않기 때문이다
+(ADR-071). TC-6.5.2의 "곡 지우기" 절의 확인도 이 파일에 둔다. test_readme_track_sql.py는 이 파일을
+import하지 못하고, 선곡 기록을 넣는 도우미(save_recommendation)가 이 파일에 있기 때문이다.
+TC-7.1.5는 같은 절을 TC-6.5.1의 상태에 반응(playback_events)과 좋아요(likes), 싫어요(dislikes)를
+더한 상태에서 실행한다. 지워지는 선곡 기록의 반응과 예시 곡의 좋아요와 싫어요는 ON DELETE
+CASCADE로 함께 지워지고, 지정 곡의 좋아요와 싫어요는 남아야 하기 때문이다(ADR-077). TC-7.1.6은 그
+절의 글이 이것을 알리는지 본다.
 
 README의 SQL은 사람이 운영에서도 그대로 실행한다. 그래서 테스트는 SQL을 자기 안에 옮겨 적지 않고,
 README의 절을 제목으로 찾아 그 `sql` 블록을 적힌 그대로, 적힌 순서대로 실행한다(E3 S3.7, E6 S6.5
@@ -22,6 +26,7 @@ README를 일부러 틀리게 바꾼 문서로 같은 확인을 돌려, 확인�
 
 import re
 import shlex
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -946,6 +951,275 @@ async def test_delete_recorded_track_check_fails_on_wrong_readme(
 
     with pytest.raises(error):
         await check_delete_track_with_recommendation(clean_db, db_session_factory, markdown)
+
+
+# --- TC-7.1.5, TC-7.1.6 반응과 상태가 있는 데이터베이스에서 예시 지우기 ------------------------
+
+# 반응과 상태의 세 테이블. 테이블마다 (행을 가르는 열의 수, SQL)이다. 행마다 맨 앞에 그 행을 가르는
+# 열(반응은 선곡 ID, 좋아요와 싫어요는 사용자와 대상)을 붙이고, 그 뒤에 모든 열을 붙여 읽는다.
+REACTION_ROWS = {
+    "playback_events": (
+        1,
+        "SELECT e.recommendation_id, e.* FROM playback_events e ORDER BY e.id",
+    ),
+    "likes": (
+        4,
+        "SELECT l.user_id, l.track_id, l.streaming_service, l.streaming_track_id, l.* "
+        "FROM likes l ORDER BY l.id",
+    ),
+    "dislikes": (
+        4,
+        "SELECT d.user_id, d.segment_id, d.streaming_service, d.streaming_track_id, d.* "
+        "FROM dislikes d ORDER BY d.id",
+    ),
+}
+
+INSERT_EVENT = (
+    "INSERT INTO playback_events (recommendation_id, type, position_ms) "
+    "VALUES (:recommendation_id, :type, :position_ms)"
+)
+INSERT_TRACK_LIKE = "INSERT INTO likes (user_id, track_id) VALUES (:user_id, :track_id)"
+INSERT_STREAMING_LIKE = (
+    "INSERT INTO likes (user_id, streaming_service, streaming_track_id) "
+    "VALUES (:user_id, :service, :track_id)"
+)
+INSERT_SEGMENT_DISLIKE = "INSERT INTO dislikes (user_id, segment_id) VALUES (:user_id, :segment_id)"
+INSERT_STREAMING_DISLIKE = (
+    "INSERT INTO dislikes (user_id, streaming_service, streaming_track_id) "
+    "VALUES (:user_id, :service, :track_id)"
+)
+
+type ReactionRows = dict[str, list[Row]]  # 테이블 → 행
+type Key = tuple[str | None, ...]
+
+
+async def reaction_rows(url: str) -> ReactionRows:
+    return {table: await fetch(url, sql) for table, (_, sql) in REACTION_ROWS.items()}
+
+
+def row_key(table: str, row: Row) -> Key:
+    """행을 가르는 맨 앞의 열들. UUID는 글자로 바꾸고, NULL은 None으로 둔다."""
+    width, _ = REACTION_ROWS[table]
+    return tuple(None if value is None else str(value) for value in row[:width])
+
+
+async def save_reactions(
+    session_factory: async_sessionmaker[AsyncSession], records: Mapping[str, UUID]
+) -> UUID:
+    """TC-6.5.1의 상태(save_recorded_state) 위에 반응과 상태를 SQL로 더하고 커밋한다. 싫어요한 예시
+    곡의 구간의 ID를 돌려준다.
+
+    - playback_events: (가)에 하나, (라)에 하나. (가)는 예시 책의 장면을 가리켜 지워지는 기록이고,
+      (라)는 남는 기록이다.
+    - likes: reader의 예시 곡, reader의 (spotify, ID1), reader의 track_a.
+    - dislikes: reader의 예시 곡 구간 하나, reader의 (spotify, ID1).
+
+    (spotify, ID1)은 (가)의 지정 곡과 같은 쌍이다. 예시 책의 지정 곡을 좋아요하고 싫어요한 상태다.
+    """
+    sample_segment = await scalar(session_factory, SAMPLE_SEGMENT, track_id=SAMPLE_TRACK_ID)
+    assert isinstance(sample_segment, UUID)
+    designated: dict[str, object] = {"user_id": READER_ID, "service": "spotify", "track_id": ID1}
+    statements: list[tuple[str, dict[str, object]]] = [
+        (INSERT_EVENT, {"recommendation_id": records["가"], "type": "liked", "position_ms": 0}),
+        (
+            INSERT_EVENT,
+            {"recommendation_id": records["라"], "type": "started", "position_ms": 10000},
+        ),
+        (INSERT_TRACK_LIKE, {"user_id": READER_ID, "track_id": SAMPLE_TRACK_ID}),
+        (INSERT_STREAMING_LIKE, designated),
+        (INSERT_TRACK_LIKE, {"user_id": READER_ID, "track_id": TRACK_A}),
+        (INSERT_SEGMENT_DISLIKE, {"user_id": READER_ID, "segment_id": sample_segment}),
+        (INSERT_STREAMING_DISLIKE, designated),
+    ]
+    async with session_factory() as session:
+        for statement, params in statements:
+            await session.execute(sql_text(statement), params)
+        await session.commit()
+    return sample_segment
+
+
+async def check_delete_section_with_reactions(
+    url: str, session_factory: async_sessionmaker[AsyncSession], markdown: str
+) -> None:
+    """TC-6.5.1의 상태에 반응과 상태를 더한 뒤 "예시 책과 예시 음악 지우기" 절의 `sql` 블록을
+    실행하고, 반응과 상태의 세 테이블을 통째로 본다.
+
+    (가)의 반응, 예시 곡의 좋아요, 예시 곡 구간의 싫어요는 없어지고, (라)의 반응, 지정 곡 쌍의
+    좋아요와 싫어요, track_a의 좋아요는 모든 열이 실행하기 전과 같아야 한다. 책, 곡, 모델, 선곡
+    기록, 사용자는 check_delete_section_with_recommendations가 본다. 어긋나면 AssertionError를,
+    SQL이 실패하면 asyncpg.PostgresError를 올린다.
+    """
+    blocks = section_sql(markdown, DELETE_SECTION)
+    records = await save_recorded_state(session_factory)
+    await assert_recorded_state(url, await snapshot(url), records)
+    sample_segment = await save_reactions(session_factory, records)
+    before = await reaction_rows(url)
+
+    reader = str(READER_ID)
+    designated: Key = (reader, None, "spotify", ID1)
+    # 전제: 반응 둘, 좋아요 셋, 싫어요 둘을 넣었고, 행마다 대상이 다르다. 그래야 "없어졌다"와
+    # "그대로다"가 빈 검사로 통과하지 않는다.
+    inserted: dict[str, list[Key]] = {
+        "playback_events": [(str(records["가"]),), (str(records["라"]),)],
+        "likes": [(reader, SAMPLE_TRACK_ID, None, None), designated, (reader, TRACK_A, None, None)],
+        "dislikes": [(reader, str(sample_segment), None, None), designated],
+    }
+    for table, keys in inserted.items():
+        assert Counter(row_key(table, row) for row in before[table]) == Counter(keys), table
+
+    assert await run_blocks(url, blocks) == []
+
+    after = await reaction_rows(url)
+    kept: dict[str, set[Key]] = {
+        "playback_events": {(str(records["라"]),)},
+        "likes": {designated, (reader, TRACK_A, None, None)},
+        "dislikes": {designated},
+    }
+    for table, keys in kept.items():
+        # 남는 행만 있고, 그 행의 모든 열이 실행하기 전과 같다.
+        expected = [row for row in before[table] if row_key(table, row) in keys]
+        assert len(expected) == len(keys), table
+        assert after[table] == expected, table
+
+
+@pytest.mark.integration
+async def test_readme_sample_sql_removes_reactions_and_states_of_samples_only(
+    clean_db: str, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """TC-7.1.5. README의 SQL은 고치지 않았다. 세 테이블의 외래 키가 ON DELETE CASCADE이므로 지금의
+    SQL이 그대로 동작해야 한다."""
+    await check_delete_section_with_reactions(clean_db, db_session_factory, read_readme())
+
+
+@pytest.mark.integration
+async def test_delete_with_reactions_check_fails_on_wrong_readme(
+    clean_db: str, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """선곡 기록을 조건 없이 지우는 문서로는 (라)의 반응까지 지워져 TC-7.1.5의 확인이 실패한다.
+    확인이 README의 블록을 읽어 실행한다는 뜻이다."""
+    markdown = mutate(
+        read_readme(),
+        DELETE_SECTION,
+        r"^(?:DELETE FROM recommendations\b[^;]*;\n)+",
+        "DELETE FROM recommendations;\n",
+    )
+
+    with pytest.raises(AssertionError):
+        await check_delete_section_with_reactions(clean_db, db_session_factory, markdown)
+
+
+# 지정 곡을 가리키는 말. 한 문장 안에 이 가운데 하나와 REMAIN_WORD가 함께 있으면 지정 곡의 좋아요와
+# 싫어요가 남는다는 문장으로 본다.
+DESIGNATED_WORDS = ("Spotify", "지정 곡")
+REMAIN_WORD = "남"
+REACTION_TABLES = ("playback_events", "likes", "dislikes")
+ADR_077_LINK = ("docs/ADR.md", "adr-077-반응-기록의-계약과-테이블")
+
+
+def prose(lines: Sequence[str]) -> str:
+    """코드 블록 밖의 줄들. 코드 블록 안의 SQL 주석은 사람에게 알리는 글로 보지 않는다."""
+    kept: list[str] = []
+    in_code = False
+    for line in lines:
+        if line.strip().startswith(FENCE):
+            in_code = not in_code
+            continue
+        if not in_code:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def sentences(text: str) -> list[str]:
+    """글을 문장으로 나눈다. 마침표, 물음표, 느낌표 뒤의 공백과 줄바꿈에서 끊는다."""
+    return [sentence for sentence in re.split(r"(?<=[.!?])\s+|\n", text) if sentence.strip()]
+
+
+def tells_designated_states_remain(text: str) -> bool:
+    """글 안에 지정 곡을 가리키는 말과 "남"이 함께 있는 문장이 있는가."""
+    return any(
+        any(word in sentence for word in DESIGNATED_WORDS) and REMAIN_WORD in sentence
+        for sentence in sentences(text)
+    )
+
+
+def check_delete_section_tells_reactions(markdown: str) -> None:
+    """README의 "예시 책과 예시 음악 지우기" 절의 글이 반응과 상태가 어떻게 되는지 알리는지 본다.
+    어긋나면 AssertionError다. 절을 찾지 못하면 ValueError다.
+
+    - 절의 글(코드 블록 밖)에 `playback_events`, `likes`, `dislikes`가 있다. 백틱까지 보므로
+      `dislikes`가 `likes`로 세어지지 않는다.
+    - 지정 곡(Spotify 곡)의 좋아요와 싫어요가 남는다는 문장이 있다.
+    - 그 이유를 ADR-077로 링크하고, 링크가 가리키는 제목이 docs/ADR.md에 있다.
+    """
+    text = prose(section_lines(markdown, DELETE_SECTION))
+    for table in REACTION_TABLES:
+        assert f"`{table}`" in text, table
+    assert tells_designated_states_remain(text), sentences(text)
+    path, fragment = ADR_077_LINK
+    link = f"({path}#{fragment})"
+    assert link in text, link
+    target = (README.parent / path).read_text(encoding="utf-8")
+    assert fragment in {anchor(title) for _, title in headings(target)}, link
+
+
+def test_sample_delete_section_tells_what_happens_to_reactions_and_states() -> None:
+    """TC-7.1.6."""
+    check_delete_section_tells_reactions(read_readme())
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "지정 곡(Spotify 곡)의 좋아요와 싫어요는 책이나 곡을 가리키지 않으므로 남습니다.",
+            True,
+            id="designated-remain",
+        ),
+        pytest.param("Spotify 곡의 좋아요와 싫어요는 남습니다.", True, id="spotify-remain"),
+        pytest.param(
+            "반응도 함께 지워집니다. 지정 곡의 좋아요와 싫어요는 남습니다.",
+            True,
+            id="second-sentence",
+        ),
+        pytest.param("", False, id="empty"),
+        pytest.param("반응과 좋아요, 싫어요도 함께 지워집니다.", False, id="no-designated"),
+        pytest.param(
+            "지정 곡(Spotify 곡)의 좋아요와 싫어요도 함께 지워집니다.",
+            False,
+            id="designated-deleted",
+        ),
+        pytest.param(
+            "지정 곡의 좋아요와 싫어요도 지워집니다. 그 밖의 기록은 남습니다.",
+            False,
+            id="remain-in-another-sentence",
+        ),
+        pytest.param(
+            "지정 곡의 좋아요와 싫어요도 지워집니다.\n그 밖의 기록은 남습니다",
+            False,
+            id="remain-on-another-line",
+        ),
+    ],
+)
+def test_designated_states_remain_detector(text: str, expected: bool) -> None:
+    """판정 함수가 언제나 참이거나 언제나 거짓이 아니고, 문장 단위로 본다."""
+    assert tells_designated_states_remain(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("pattern", "replacement"),
+    [
+        pytest.param(r"^[^\n]*`playback_events`[^\n]*\n", "", id="no-reaction-sentences"),
+        pytest.param(r" ?지정 곡\(Spotify 곡\)[^\n]*", "", id="no-remain-sentence"),
+        pytest.param(r"(지정 곡\(Spotify 곡\)[^\n]*?)남습니다", r"\1지워집니다", id="deleted"),
+        pytest.param(r"`dislikes`", "싫어요", id="no-dislikes"),
+    ],
+)
+def test_reactions_text_check_fails_on_wrong_readme(pattern: str, replacement: str) -> None:
+    """README의 그 절에서 반응과 상태의 문장을 지우거나 틀리게 바꾸면 TC-7.1.6의 확인이 실패한다."""
+    markdown = mutate(read_readme(), DELETE_SECTION, pattern, replacement)
+
+    with pytest.raises(AssertionError):
+        check_delete_section_tells_reactions(markdown)
 
 
 # --- 절을 찾지 못할 때 ------------------------------------------------------------------------
