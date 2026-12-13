@@ -13,7 +13,10 @@
     {
       "step": 1,
       "name": "readme-reactions",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-14T00:07:53+0900",
+      "summary": "README의 \"예시 책과 예시 음악 지우기\" 절에 한 문단을 더했다(지워지는 선곡 기록의 반응(`playback_events`)과 예시 곡의 좋아요(`likes`), 예시 곡 구간의 싫어요(`dislikes`)는 함께 지워지고, 지정 곡(Spotify 곡)의 좋아요와 싫어요는 남는다. ADR-077 링크). SQL 블록은 고치지 않았다. tests/infra/test_readme_bundle_sql.py에 TC-7.1.5용 save_reactions(TC-6.5.1 상태 위에 (가)와 (라)의 반응 하나씩, reader의 예시 곡·(spotify, ID1)·track_a 좋아요, 예시 곡 구간 하나·(spotify, ID1) 싫어요를 SQL로 넣는다), check_delete_section_with_reactions(세 테이블을 통째로 견준다), test_readme_sample_sql_removes_reactions_and_states_of_samples_only, test_delete_with_reactions_check_fails_on_wrong_readme와 TC-7.1.6용 check_delete_section_tells_reactions, tells_designated_states_remain, test_sample_delete_section_tells_what_happens_to_reactions_and_states, test_designated_states_remain_detector, test_reactions_text_check_fails_on_wrong_readme를 더했다. RED 커밋에서 TC-7.1.5는 세 테이블의 외래 키가 ON DELETE CASCADE라서 처음부터 통과했다.",
+      "completed_at": "2026-12-14T00:15:51+0900"
     },
     {
       "step": 2,
