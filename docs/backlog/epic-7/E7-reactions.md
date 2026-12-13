@@ -118,10 +118,11 @@ PR을 연 뒤와 `main`에 합친 뒤에 확인하는 것은 다음과 같습니
 - 자동 테스트(`unit`, `integration`)가 R2, Spotify, 그 밖의 네트워크에 요청하지 않습니다([ADR-064](../../ADR.md#adr-064-로컬에서도-r2의-음원-버킷을-읽는다)).
 - 로그에 남기는 것은 사용자 ID, 선곡 ID, 반응의 종류, 수입니다. 곡의 제목, 지정 곡의 곡 ID, 서명된 주소, 쿠키의 값은 로그와 예외의 문구에 남기지 않습니다. 이유는 Epic 6과 같습니다.
 - 책과 음악의 적재, 독자용 조회, 관리자용 조회, 읽은 위치, Spotify 연결, 위치 알림의 `keep` 판단과 후보의 순서를 바꾸지 않습니다. 앞 Epic의 테스트는 아래 목록을 빼면 고치지 않은 채 통과해야 합니다. 목록에 없는 테스트의 기대값을 고쳐야 한다면 step을 멈추고 사람에게 알립니다. 이유는 앞 Epic의 테스트가 그 Epic의 계약을 지키는 유일한 장치이기 때문입니다.
-  - 후보의 `liked`가 `false`라고 단언하거나 `track`의 필드 목록을 고정한 위치 알림의 테스트(`tests/recommendation/test_router.py`, `test_service_play.py`, `test_router_integration.py`). `liked`와 `disliked`의 값과 필드 하나(`disliked`)를 더하는 만큼만 고칩니다.
-  - `PositionService`를 만드는 테스트와 도우미(`tests/recommendation/test_service_keep.py`, `test_service_play.py`, `test_router.py`, `test_router_integration.py`, `tests/support/recommendation.py`, `tests/support/test_recommendation.py`). 새 포트의 가짜를 넘기는 만큼만 고칩니다.
+  - 후보의 `liked`가 `false`라고 단언하거나 `track`과 후보 레코드(`Candidate`)의 필드 목록을 고정한 위치 알림의 테스트(`tests/recommendation/test_router.py`, `test_service_keep.py`, `test_service_play.py`, `test_router_integration.py`). `liked`와 `disliked`의 값과 필드 하나(`disliked`)를 더하는 만큼만 고칩니다.
+  - `PositionService`를 만드는 테스트와 도우미(`tests/recommendation/test_service_keep.py`, `test_service_play.py`, `test_router.py`, `test_router_integration.py`, `tests/support/recommendation.py`, `tests/support/test_recommendation.py`). 새 포트의 가짜를 넘기는 만큼과, 생성자의 매개변수와 그 타입을 고정한 단언(`test_service_keep.py`의 `test_constructor_takes_exactly_the_four_ports_and_two_settings`)에 새 포트 하나를 더하는 만큼만 고칩니다.
   - 위치 알림의 SQL 문장 수를 고정한 테스트(TC-6.4.33). `play`의 상한을 여섯에서 일곱으로 바꾸는 만큼만 고칩니다.
   - 포트와 레코드의 모양을 고정한 테스트(`tests/core/test_ports.py`)
+  - `RecommendationRepository`의 공개 메서드를 `RecommendationStore`의 것으로 고정한 테스트(`tests/recommendation/test_repository.py`의 `test_repository_has_only_the_three_functions_of_the_port`). 비교하는 대상을 `RecommendationStore`와 `ReactionTargetReader`의 메서드를 합친 것으로 바꾸는 만큼만 고치며, `RecommendationStore`의 세 기능을 고정한 단언은 그대로 둡니다.
   - 앱에 등록된 경로와 상태를 바꾸는 경로의 목록, OpenAPI 문서를 고정한 테스트(`tests/test_main_routes.py`, `tests/test_main_openapi.py`)
   - 한 모듈이 import하는 `app/`의 모듈을 고정한 테스트(예: `tests/recommendation/test_router.py`). 이 Epic이 더한 모듈을 그 목록에 더하는 만큼만 고칩니다.
   - README의 예시 지우기 SQL을 읽는 테스트(`tests/infra/test_readme_bundle_sql.py`). 반응이 있는 상태를 더하는 만큼만 고칩니다.
@@ -166,6 +167,7 @@ Story의 순서가 실행하는 순서입니다. 이 Epic은 줄이지 않습니
 **못 박을 것**:
 
 - 대상은 뽑힌 이유로 정해집니다. `embedding`인 기록의 대상은 곡 ID와 구간 ID이고 쌍이 없습니다. `designated`인 기록의 대상은 선곡 기록의 서비스 열을 등록표로 읽은 쌍이고, 곡 ID와 구간 ID가 없습니다.
+- 선곡 기록의 서비스 열의 값이 등록표의 형식에 맞지 않으면, 그 열은 쌍이 없는 것으로 읽습니다. 그때 대상은 곡도 구간도 쌍도 없으며, 예외를 올리지 않습니다. 상태를 넣고 지우는 기능은 이런 대상을 받으면 문장을 보내지 않고 아무것도 바꾸지 않습니다. 이유는 반응의 행을 평가 자료로 남기기 위해서입니다(ADR-078).
 - 대상은 선곡 ID와 사용자를 함께 조건으로 찾습니다. 없는 선곡 ID와 다른 사용자의 선곡 ID는 구별되지 않고 둘 다 "없음"입니다. 호출 하나에 SQL 한 문장이며 행을 잠그지 않습니다.
 - 좋아요의 대상은 곡(`track_id`)이나 쌍이고, 싫어요의 대상은 구간(`segment_id`)이나 쌍입니다. 같은 곡의 다른 구간에 누른 좋아요는 같은 행이고, 같은 곡의 다른 구간에 누른 싫어요는 다른 행입니다.
 - 상태를 넣고 지우는 기능은 그 사용자의 그 대상의 행만 다룹니다. 다른 사용자의 행과 다른 대상의 행을 건드리지 않습니다. 쌍이 여럿인 대상은 쌍마다 한 행이며, 그래도 호출 하나에 SQL 한 문장입니다.
