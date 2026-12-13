@@ -32,7 +32,7 @@ description: 재생의 시작과 끝, 좋아요와 싫어요와 그 취소를 �
   - 서비스와 곡 ID의 쌍(`app/core/ports.py`의 `StreamingTrackRef`)과 서비스 등록표(`app/core/streaming.py`의 `read_refs`, `fields_from_refs`, `streaming_fields`)
   - 위치 알림의 테스트 도우미(`tests/support/recommendation.py`)와 SQL 문장을 세는 도우미(`tests/support/statements.py`)
   - 위치 알림의 MANUAL 점검에 쓴 Postman 컬렉션(`phases/6-position/manual.postman_collection.json`)
-- 이 Epic의 계약을 정한 문서가 `main`에 합쳐져 있습니다. 엔드포인트의 형식과 동작 순서는 [API.md 4.7절](../../API.md#47-위치-알림)과 [4.8절](../../API.md#48-반응-기록)에, 흐름과 테이블과 코드 구조는 [ARCHITECTURE.md](../../ARCHITECTURE.md) 3절, 4절, 6절, 8절에 있습니다. 계약은 프론트엔드 담당자의 리뷰를 받았습니다(PR #31). `position_ms`의 상한은 그 뒤에 ADR-078이 보충했습니다.
+- 이 Epic의 계약을 정한 문서가 `main`에 합쳐져 있습니다. 엔드포인트의 형식과 동작 순서는 [API.md 4.7절](../../API.md#47-위치-알림)과 [4.8절](../../API.md#48-반응-기록)에, 흐름과 테이블과 코드 구조는 [ARCHITECTURE.md](../../ARCHITECTURE.md) 3절, 4절, 6절, 8절에 있습니다. 계약은 프론트엔드 담당자의 리뷰를 받았습니다(PR #31). `position_ms`의 범위는 ADR-078에 있습니다.
 - 이 Epic에는 새 설정값이 없습니다.
 
 ## 끝나는 조건

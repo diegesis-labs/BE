@@ -84,7 +84,7 @@ description: 프로젝트의 기술적 결정사항을 관리하는 문서다. �
 | 067 | 곡의 `license`는 SPDX 식별자로 적고, 라이선스 목록(CC 여섯 유형의 1.0~4.0, `CC0-1.0`, `CC-PDM-1.0`)에 있는 값만 받는다. 묶음 검증과 `tracks`의 `CHECK` 제약이 함께 막는다 | 확정 | 2026-12-07 |
 | 068 | 책 묶음의 `mentioned_tracks` 항목에 Spotify 트랙 ID(`spotify_track_id`)를 선택 필드로 받는다. 사람이 고른 ID를 적으며, 백엔드는 형식만 검사하고 Spotify를 검색하지 않는다 | 확정 (다른 스트리밍 서비스를 더할 때의 필드 모양은 ADR-075) | 2026-12-08 |
 | 069 | 지정 곡 후보는 임베딩 후보와 같은 `track` 하나의 모양으로 담고, Spotify 트랙 ID가 적힌 언급 곡마다 하나씩 묶음에 적힌 순서대로 맨 앞에 둔다 | 일부 대체 (지정 곡 후보의 `liked`는 ADR-077이 대체) | 2026-12-08 |
-| 070 | 위치 알림의 경로와 `service`, 선곡 기록의 모델과 저장은 `app/recommendation/`에 두고, 장면은 `app/books/`의 저장소가, 벡터 검색은 `app/music/`의 저장소가 포트로 내준다. 읽은 위치를 저장하는 경로는 `app/books/`에 둔다. pgvector 어댑터를 따로 두지 않는다 | 확정 | 2026-12-08 |
+| 070 | 위치 알림의 경로와 `service`, 선곡 기록의 모델과 저장은 `app/recommendation/`에 두고, 장면은 `app/books/`의 저장소가, 벡터 검색은 `app/music/`의 저장소가 포트로 내준다. 읽은 위치를 저장하는 경로는 `app/books/`에 둔다. pgvector 어댑터를 따로 두지 않는다 | 확정 (후보의 상태를 읽는 포트와 `app/playback/`의 저장소를 넣는 것은 ADR-078) | 2026-12-08 |
 | 071 | `reading_progress`는 사용자와 책이 지워지면 함께 지우고, `recommendations`가 가리키는 외래 키에는 `ON DELETE CASCADE`를 걸지 않는다. 선곡 기록은 뽑힌 이유에 맞는 열만 채워졌는지를 `CHECK` 제약으로 지킨다 | 확정 | 2026-12-08 |
 | 072 | 위치 알림은 화면에 장면이 없으면 `keep`을 응답하고, 모르는 선곡 ID는 없는 것으로 보며, 임베딩 모델은 설정값 하나로 정한다. 읽은 위치는 따로 둔 경로가 저장하고, 위치 알림은 저장하지 않는다 | 확정 | 2026-12-08 |
 | 073 | Spotify 연결은 백엔드가 인가 코드 흐름을 맡고, refresh token만 Fernet으로 암호화해 저장한다. 프론트엔드는 재생할 때마다 백엔드에서 access token을 받아 Web Playback SDK로 재생한다 | 확정 | 2026-12-08 |
@@ -3606,7 +3606,7 @@ Epic 7의 계약을 정하면서(2026-12-13) 반응 기록(`POST /api/recommenda
   | `ReactionStateReader` | 사용자와 후보들의 곡, 구간, 쌍을 받아, 그 가운데 좋아요하고 싫어요한 상태인 것을 돌려줍니다. | `app/playback/repository.py`의 `PlaybackRepository` | 위치 알림의 `service` |
 
 - **대상을 찾는 곳:** A안을 씁니다. `recommendations`를 읽는 저장소는 `app/recommendation/repository.py` 하나입니다.
-- **구현체를 넣는 곳:** `app/playback/router.py`가 `app/recommendation/repository.py`와 `app/playback/repository.py`의 의존성 함수로, `app/recommendation/router.py`가 `app/playback/repository.py`의 의존성 함수로 구현체를 넣습니다. 세 저장소의 세션은 요청의 세션 하나이므로, 반응 행과 상태의 변경은 한 트랜잭션입니다.
+- **구현체를 넣는 곳:** `app/playback/router.py`가 `app/recommendation/repository.py`와 `app/playback/repository.py`의 의존성 함수로, `app/recommendation/router.py`가 `app/playback/repository.py`의 의존성 함수로 구현체를 넣습니다. 두 경로가 쓰는 저장소는 모두 요청의 데이터베이스 세션 하나를 쓰므로, 반응 행과 상태의 변경은 한 트랜잭션입니다.
 - **`position_ms`의 상한:** 0 이상 2147483647 이하의 정수만 받고, 그 밖은 `400 VALIDATION_ERROR`(`field`는 `position_ms`)입니다. 열의 타입은 `int` 그대로입니다. [API.md 4.8절](API.md#48-반응-기록)에 이 범위를 적습니다.
 - **SQL 문장의 수:** 반응 기록은 관문 뒤에 세 문장 이하입니다. 위치 알림은 좋아요와 싫어요의 상태를 한 문장으로 함께 읽으므로, `play`는 일곱 문장 이하입니다. 후보가 하나도 없는 `play`와 `keep`은 상태를 읽지 않습니다. 이 수는 후보의 수, 상태 테이블의 행 수와 상관없습니다.
 - **지정 곡의 쌍:** 선곡 기록의 서비스 열은 등록표([ADR-075](#adr-075-스트리밍-서비스를-더할-수-있는-구조))로 쌍으로 바꾸고, 상태 테이블에는 쌍마다 한 행(`streaming_service`, `streaming_track_id`)을 넣거나 지웁니다. 후보의 표시는 그 후보의 쌍 가운데 하나라도 상태가 있으면 `true`입니다. 지금은 지정 곡 후보의 쌍이 언제나 하나입니다. 반응 기록과 위치 알림의 `service`, 두 저장소는 서비스의 이름을 적지 않습니다.
