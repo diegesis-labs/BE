@@ -2,13 +2,48 @@
   "project": "Diegesis BE",
   "phase": "7-reactions",
   "steps": [
-    { "step": 0, "name": "playback-models", "status": "pending" },
-    { "step": 1, "name": "readme-reactions", "status": "pending" },
-    { "step": 2, "name": "reaction-ports", "status": "pending" },
-    { "step": 3, "name": "reaction-target-repository", "status": "pending" },
-    { "step": 4, "name": "playback-repository", "status": "pending" },
-    { "step": 5, "name": "reaction-service", "status": "pending" },
-    { "step": 6, "name": "reaction-router", "status": "pending" },
-    { "step": 7, "name": "position-reactions", "status": "pending" }
-  ]
+    {
+      "step": 0,
+      "name": "playback-models",
+      "status": "completed",
+      "started_at": "2026-12-13T23:48:47+0900",
+      "summary": "app/playback/models.py에 PlaybackEventModel, LikeModel, DislikeModel을 선언했다 (CHECK: ck_playback_events_type_allowed, ck_playback_events_position_ms_nonnegative, ck_likes_one_target, ck_likes_streaming_service_allowed, ck_dislikes_one_target, ck_dislikes_streaming_service_allowed / 유니크: uq_likes_user_id_track_id, uq_likes_user_id_streaming_service_streaming_track_id, uq_dislikes_user_id_segment_id, uq_dislikes_user_id_streaming_service_streaming_track_id / ON DELETE CASCADE 외래 키: fk_playback_events_recommendation_id_recommendations, fk_likes_user_id_users, fk_likes_track_id_tracks, fk_dislikes_user_id_users, fk_dislikes_segment_id_track_segments). 마이그레이션 migrations/versions/28b0e1c5802c_create_playback_tables.py(revision 28b0e1c5802c, down_revision 807593aff587, downgrade는 세 테이블만 지움), migrations/env.py와 tests/conftest.py의 MODEL_MODULES에 playback_models를 더함, app/playback/.gitkeep을 지우고 빈 __init__.py를 둠. 새 테스트 tests/playback/test_models.py(39개, 상수 PLAYBACK_REVISION = \"28b0e1c5802c\")는 선곡 기록 rb1과 ra1을 insert_rb1_and_ra1이 tests/recommendation/test_models.py의 INSERT_RECOMMENDATION과 embedding_row로 SQL(INSERT … RETURNING id)로 넣는다."
+    },
+    {
+      "step": 1,
+      "name": "readme-reactions",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "reaction-ports",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "reaction-target-repository",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "playback-repository",
+      "status": "pending"
+    },
+    {
+      "step": 5,
+      "name": "reaction-service",
+      "status": "pending"
+    },
+    {
+      "step": 6,
+      "name": "reaction-router",
+      "status": "pending"
+    },
+    {
+      "step": 7,
+      "name": "position-reactions",
+      "status": "pending"
+    }
+  ],
+  "created_at": "2026-12-13T23:48:47+0900"
 }
