@@ -1622,6 +1622,26 @@ def test_fake_reaction_target_reader_satisfies_reaction_target_reader_port() -> 
     )
 
 
+def test_recommendation_repository_satisfies_reaction_target_reader_port() -> None:
+    """TC-7.2.8: RecommendationRepository는 RecommendationStore와 함께 반응 기록 service의
+    ReactionTargetReader를 만족하고, 의존성 함수가 그것을 만든다(ADR-033, ADR-078).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가
+    실패한다. 실행에서는 기능이 코루틴 함수인지와, 매개변수의 이름과 받는 방식이 포트와 같은지 본다.
+    """
+    session = cast(AsyncSession, object())
+    repository = RecommendationRepository(session)
+    reader: ReactionTargetReader = repository
+    from_dependency: ReactionTargetReader = get_recommendation_repository(session)
+
+    assert reader is repository
+    assert isinstance(from_dependency, RecommendationRepository)
+    assert inspect.iscoroutinefunction(RecommendationRepository.find_reaction_target)
+    assert parameter_kinds(RecommendationRepository.find_reaction_target) == parameter_kinds(
+        ReactionTargetReader.find_reaction_target
+    )
+
+
 def test_fake_reaction_store_satisfies_reaction_store_port() -> None:
     """TC-7.2.8: FakeReactionStore(tests/support/playback.py)는 ReactionStore를 만족한다.
 

@@ -29,6 +29,7 @@ from app.core.ports import (
     CandidateToStore,
     DesignatedCandidate,
     EmbeddingCandidate,
+    ReactionTargetReader,
     RecommendationStore,
     StreamingTrackRef,
 )
@@ -619,4 +620,8 @@ def test_repository_has_only_the_three_functions_of_the_port() -> None:
     port_methods = public_methods(RecommendationStore)
 
     assert set(port_methods) == {"find_embedding_model_id", "save_candidates", "find_scene_id"}
-    assert public_methods(RecommendationRepository) == port_methods
+    # Epic 7에서 반응의 대상 찾기(ReactionTargetReader)를 함께 구현한다(ADR-078).
+    assert public_methods(RecommendationRepository) == {
+        **port_methods,
+        **public_methods(ReactionTargetReader),
+    }

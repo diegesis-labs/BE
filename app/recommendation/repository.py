@@ -49,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import DbSession
 from app.core.models import EmbeddingModelModel
-from app.core.ports import CandidateToStore, DesignatedCandidate
+from app.core.ports import CandidateToStore, DesignatedCandidate, ReactionTarget
 from app.core.streaming import fields_from_refs
 from app.recommendation.models import RecommendationModel
 
@@ -116,6 +116,11 @@ class RecommendationRepository:
                 RecommendationModel.user_id == user_id,
             )
         )
+
+    async def find_reaction_target(
+        self, recommendation_id: UUID, user_id: UUID
+    ) -> ReactionTarget | None:
+        raise NotImplementedError
 
 
 def _columns_of(candidate: CandidateToStore) -> dict[str, Any]:

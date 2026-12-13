@@ -10,6 +10,10 @@
 - normal_reaction_fakes(): docs/backlog/epic-7/testcase.md 머리의 "정상 상태"의 선곡 기록을 가짜
   대상 찾기에 담고, 받은 호출만 기록하는 가짜 저장소와 함께 돌려준다. 선곡 ID와 대상을 testcase.md의
   이름(rd1, rd2, rb1, ra2, ra1, rd1x, ro1)으로 찾을 수 있다. 부를 때마다 새 객체를 돌려준다.
+- save_normal_reactions(), store_normal_reactions(): "정상 상태"의 모델, 책, 곡, 사용자와 선곡 기록
+  셋을 실제 데이터베이스에 만든다. 선곡 기록은 위치 알림의 저장 기능
+  (RecommendationRepository.save_candidates)으로 넣고, 선곡 ID를 testcase.md의 이름으로 찾을 수
+  있게 StoredReactions로 돌려준다. 저장소와 경로의 통합 테스트가 쓴다.
 - REACTION_TYPES, RECORD_NAMES: API.md 4.8절의 순서로 늘어놓은 반응의 종류와, testcase.md의 선곡
   기록의 이름.
 
@@ -22,13 +26,36 @@ testcase.md의 "대상(rX)"은 normal_reaction_fakes().target_of["rX"]다. 반�
 tests/support/test_playback.py가 본다.
 """
 
+import asyncio
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
-from app.core.ports import ReactionStates, ReactionTarget, ReactionType, StreamingTrackRef
-from tests.support.recommendation import OTHER_ID, READER_ID, fake_segment_id
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.database import create_engine, create_session_factory
+from app.core.ports import (
+    CandidateToStore,
+    DesignatedCandidate,
+    EmbeddingCandidate,
+    ReactionStates,
+    ReactionTarget,
+    ReactionType,
+    StreamingTrackRef,
+)
+from app.recommendation.repository import RecommendationRepository
+from tests.support.recommendation import (
+    M4,
+    OTHER_ID,
+    READER_ID,
+    StoredBooks,
+    StoredTracks,
+    add_normal_users,
+    fake_segment_id,
+    save_normal_books,
+    save_normal_tracks,
+)
 from tests.support.streaming import ID1, ID2
 
 # API.md 4.8절의 순서로 늘어놓은 반응의 종류. 포트의 ReactionType과 같은 값이다.
@@ -244,3 +271,96 @@ def normal_reaction_fakes() -> NormalReactionFakes:
         recommendation_ids=recommendation_ids,
         target_of={name: records[name][1] for name in RECORD_NAMES},
     )
+
+
+# --- 정상 상태를 담은 데이터베이스 --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StoredReactions:
+    """save_normal_reactions가 돌려주는, 저장한 것을 testcase.md의 이름으로 찾는 ID."""
+
+    books: StoredBooks  # 모델과 장면의 ID (save_normal_books가 돌려준 것)
+    tracks: StoredTracks  # 모델과 현재 버전 구간의 ID (save_normal_tracks가 돌려준 것)
+    recommendation_ids: Mapping[str, UUID]  # "rd1" … "ro1" → recommendations.id
+
+
+def _spotify(track_id: str) -> StreamingTrackRef:
+    return StreamingTrackRef(service="spotify", track_id=track_id)
+
+
+async def save_normal_reactions(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> StoredReactions:
+    """testcase.md 머리의 "정상 상태"를 실제 데이터베이스에 만들고 커밋한다.
+
+    - 모델, 책, 곡, 사용자는 tests/support/recommendation.py의 save_normal_books,
+      save_normal_tracks, add_normal_users로 만든다. 그래서 Epic 6의 정상 상태와 같다.
+    - 선곡 기록 셋은 위치 알림의 저장 기능(RecommendationRepository.save_candidates)으로 목록마다 새
+      세션에서 한 번씩 넣고 커밋한다. SQL로 직접 넣지 않는다. 저장된 행의 모양이 위치 알림이 남기는
+      것과 같아야 대상 찾기와 반응 기록의 테스트가 뜻이 있다.
+      - reader, 장면 s2, m4: rd1(지정 곡, (spotify, ID1)), rd2(지정 곡, (spotify, ID2)),
+        rb1(track_b, b1, 1.0), ra2(track_a, a2, 0.8), ra1(track_a, a1, 0.0)의 순서다.
+      - reader, 장면 t1, m4: rd1x(지정 곡, (spotify, ID1)) 하나다.
+      - other, 장면 s1, m4: ro1(track_a, a1, 1.0) 하나다.
+    - 저장 기능이 돌려준 선곡 ID를 받은 순서대로 이름에 붙인다. recommendation_ids의 키는
+      RECORD_NAMES와 같고 그 순서다.
+    - playback_events, likes, dislikes에는 아무것도 넣지 않는다.
+    """
+    books = await save_normal_books(session_factory)
+    tracks = await save_normal_tracks(session_factory)
+    users = await add_normal_users(session_factory)
+    scenes, segments = books.scene_ids, tracks.segment_ids
+    m4 = books.model_ids[M4]
+    candidate_lists: tuple[tuple[UUID, UUID, tuple[tuple[str, CandidateToStore], ...]], ...] = (
+        (
+            users["reader"],
+            scenes["s2"],
+            (
+                ("rd1", DesignatedCandidate((_spotify(ID1),))),
+                ("rd2", DesignatedCandidate((_spotify(ID2),))),
+                ("rb1", EmbeddingCandidate("track_b", segments["b1"], 1.0)),
+                ("ra2", EmbeddingCandidate("track_a", segments["a2"], 0.8)),
+                ("ra1", EmbeddingCandidate("track_a", segments["a1"], 0.0)),
+            ),
+        ),
+        (users["reader"], scenes["t1"], (("rd1x", DesignatedCandidate((_spotify(ID1),))),)),
+        (
+            users["other"],
+            scenes["s1"],
+            (("ro1", EmbeddingCandidate("track_a", segments["a1"], 1.0)),),
+        ),
+    )
+    saved: dict[str, UUID] = {}
+    for user_id, scene_id, named_candidates in candidate_lists:
+        async with session_factory() as session:
+            ids = await RecommendationRepository(session).save_candidates(
+                user_id=user_id,
+                scene_id=scene_id,
+                embedding_model_id=m4,
+                candidates=[candidate for _, candidate in named_candidates],
+            )
+            await session.commit()
+        saved.update(zip((name for name, _ in named_candidates), ids, strict=True))
+    return StoredReactions(
+        books=books,
+        tracks=tracks,
+        recommendation_ids={name: saved[name] for name in RECORD_NAMES},
+    )
+
+
+def store_normal_reactions(url: str) -> StoredReactions:
+    """save_normal_reactions를 앱과 다른 엔진으로 부른다. TestClient로 경로를 부르는 동기 테스트가
+    쓴다.
+
+    tests/support/recommendation.py의 store_normal_books와 같은 방식이다.
+    """
+
+    async def run() -> StoredReactions:
+        engine = create_engine(url)
+        try:
+            return await save_normal_reactions(create_session_factory(engine))
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
