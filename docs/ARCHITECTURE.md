@@ -584,6 +584,9 @@ flowchart TD
 | `ReadingProgressStore` (독자용 `service`가 읽은 위치를 저장하고 읽습니다) | `app/books/repository.py`의 `BooksRepository` (PostgreSQL) | |
 | `SpotifyConnectionStore` (Spotify 연결의 `service`가 사용자의 연결을 잠그고 읽고, 넣거나 바꾸고, 지웁니다) | `app/spotify/repository.py`의 `SpotifyRepository` (PostgreSQL) | |
 | `RecommendationStore` (위치 알림의 `service`가 이름으로 임베딩 모델을 찾고, 후보들의 선곡 기록을 저장하며, 선곡 ID로 그 후보의 장면을 찾습니다) | `app/recommendation/repository.py`의 `RecommendationRepository` (PostgreSQL) | |
+| `ReactionTargetReader` (반응 기록의 `service`가 선곡 ID와 사용자로 그 선곡 기록이 가리키는 곡과 구간, 또는 지정 곡의 쌍을 찾습니다) | `app/recommendation/repository.py`의 `RecommendationRepository` (PostgreSQL) | |
+| `ReactionStore` (반응 기록의 `service`가 반응을 `playback_events`에 더하고, `likes`와 `dislikes`에 대상의 행을 넣거나 지웁니다) | `app/playback/repository.py`의 `PlaybackRepository` (PostgreSQL) | |
+| `ReactionStateReader` (위치 알림의 `service`가 후보의 곡, 구간, 쌍 가운데 사용자가 좋아요하고 싫어요한 상태인 것을 읽습니다) | `app/playback/repository.py`의 `PlaybackRepository` (PostgreSQL) | |
 
 포트(Protocol)는 모두 `app/core/ports.py`에 선언합니다. 기능 폴더의 `service`가 저장소에 기대하는 약속도 포트이며, 그 약속이 주고받는 레코드도 같은 파일에 둡니다. 공통 층(`app/core/`)은 기능 폴더와 어댑터를 import하지 않습니다. 관문처럼 공통 층이 기능 폴더의 저장소를 써야 하면 포트로 선언하고, 구현체는 `app/main.py`의 `create_app()`이 넣습니다([ADR-029](ADR.md#adr-029-공통-층과-기능-폴더의-의존-방향)).
 
@@ -605,7 +608,9 @@ flowchart TD
 
 관리자가 적재된 음악을 조회하는 경로와 `service`는 `app/admin/`의 `tracks_router.py`, `tracks_service.py`, `tracks_schemas.py`에 둡니다. 이 `service`는 `TrackInspector`와, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다(ADR-066).
 
-위치 알림은 세 영역에 닿습니다. 경로와 `service`, 선곡 기록의 모델과 저장소는 `app/recommendation/`에 두고, 화면에 걸친 장면 가운데 하나를 고르는 규칙은 순수 함수로 `app/recommendation/scene_choice.py`에 둡니다. `service`는 장면을 읽는 `SceneReader`, 가까운 구간을 찾는 `VectorSearch`, 선곡 기록을 다루는 `RecommendationStore`, 서명된 음원 주소를 발급하는 `ObjectStorage`에만 기댑니다. `SceneReader`는 `app/books/repository.py`가, 벡터 검색은 `app/music/repository.py`가 구현하며, `app/recommendation/router.py`가 세 폴더의 의존성 함수로 구현체를 넣습니다. 벡터 검색을 위한 어댑터는 따로 두지 않습니다. 읽은 위치를 저장하는 경로는 위치 알림과 따로 `app/books/`의 독자용 경로와 `service`에 두며, 이 `service`가 `ReadingProgressStore`로 읽은 위치를 저장하고 읽습니다([ADR-070](ADR.md#adr-070-위치-알림의-코드-배치)).
+위치 알림은 세 영역에 닿습니다. 경로와 `service`, 선곡 기록의 모델과 저장소는 `app/recommendation/`에 두고, 화면에 걸친 장면 가운데 하나를 고르는 규칙은 순수 함수로 `app/recommendation/scene_choice.py`에 둡니다. `service`는 장면을 읽는 `SceneReader`, 가까운 구간을 찾는 `VectorSearch`, 선곡 기록을 다루는 `RecommendationStore`, 서명된 음원 주소를 발급하는 `ObjectStorage`, 후보의 좋아요와 싫어요 상태를 읽는 `ReactionStateReader`에만 기댑니다. `SceneReader`는 `app/books/repository.py`가, 벡터 검색은 `app/music/repository.py`가 구현하며, `app/recommendation/router.py`가 네 폴더(`app/books/`, `app/music/`, `app/recommendation/`, `app/playback/`)의 의존성 함수로 구현체를 넣습니다. 벡터 검색을 위한 어댑터는 따로 두지 않습니다. 읽은 위치를 저장하는 경로는 위치 알림과 따로 `app/books/`의 독자용 경로와 `service`에 두며, 이 `service`가 `ReadingProgressStore`로 읽은 위치를 저장하고 읽습니다([ADR-070](ADR.md#adr-070-위치-알림의-코드-배치)).
+
+반응 기록의 경로, `service`, `playback_events`와 `likes`와 `dislikes`의 모델과 저장소는 `app/playback/`에 둡니다. 반응 기록의 `service`는 선곡 기록에서 반응의 대상을 찾는 `ReactionTargetReader`와 반응과 상태를 쓰는 `ReactionStore`에만 기댑니다. `ReactionTargetReader`는 `recommendations`를 읽는 유일한 저장소인 `app/recommendation/repository.py`가 구현하고, `app/playback/router.py`가 두 폴더의 의존성 함수로 구현체를 넣습니다. 위치 알림은 후보의 `liked`와 `disliked`를 채울 때 `app/playback/repository.py`가 구현하는 `ReactionStateReader`로 상태를 읽으며, `app/recommendation/router.py`가 그 구현체를 넣습니다. 후보를 고르는 `VectorSearch`와 지정 곡 후보의 조립은 두 상태를 읽지 않습니다([ADR-078](ADR.md#adr-078-반응-기록의-코드-배치와-세부)).
 
 Spotify 연결의 경로, `service`, 모델, 저장소는 `app/spotify/`에 둡니다. `service`는 Spotify와 통신하는 `SpotifyProvider`, refresh token을 암호화하는 `TokenCipher`, 연결을 저장하는 `SpotifyConnectionStore`에만 기댑니다. Spotify와 통신하는 코드는 `app/adapters/spotify.py`에만 두고, `cryptography`를 import하는 곳은 `app/adapters/token_cipher.py`뿐입니다. 저장소는 `TokenCipher`가 만든 암호문만 받으므로, 평문의 토큰이 데이터베이스로 가는 길이 없습니다. Spotify의 설정값이 비어 있으면 부를 때마다 실패하는 구현체를 넣습니다([ADR-073](ADR.md#adr-073-spotify-연결의-흐름과-토큰의-저장)).
 

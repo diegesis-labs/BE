@@ -911,7 +911,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     | 요청 필드 | 설명 |
     | --- | --- |
     | `type` | 반응의 종류입니다. 아래 표의 여섯 가지 가운데 하나를 보냅니다. |
-    | `position_ms` | 그 순간의 재생 위치입니다. 0 이상의 정수이며, 구간 안에서의 위치가 아니라 **곡 전체에서의 위치**입니다. `embedding`인 후보는 `segment.start_ms`, `segment.end_ms`와 같은 기준이므로, 구간을 처음부터 재생하기 시작한 순간의 값은 `segment.start_ms`입니다. `designated`인 후보는 Spotify의 곡에서의 위치이며, Web Playback SDK가 알려 주는 재생 상태의 `position`을 그대로 보냅니다. |
+    | `position_ms` | 그 순간의 재생 위치입니다. 0 이상 2147483647 이하의 정수이며, 구간 안에서의 위치가 아니라 **곡 전체에서의 위치**입니다. `embedding`인 후보는 `segment.start_ms`, `segment.end_ms`와 같은 기준이므로, 구간을 처음부터 재생하기 시작한 순간의 값은 `segment.start_ms`입니다. `designated`인 후보는 Spotify의 곡에서의 위치이며, Web Playback SDK가 알려 주는 재생 상태의 `position`을 그대로 보냅니다. |
 
     | `type` | 언제 보내는가 |
     | --- | --- |
@@ -943,7 +943,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **Response Body** (`404 Not Found`): `id`의 선곡 기록이 없거나 다른 사용자의 기록이면 2.3절의 `NOT_FOUND`를 응답합니다. 두 경우를 구분하지 않습니다.
   - **Response Body** (`400 Bad Request`): 아래의 경우에 2.3절의 `VALIDATION_ERROR`를 응답합니다.
     - 경로의 `id`가 UUID의 형식이 아닌 경우입니다. `detail`의 `field`는 `id`입니다.
-    - 본문이 JSON이 아니거나, 필드가 빠졌거나, `type`이 위의 여섯 가지가 아니거나, `position_ms`가 0 이상의 정수가 아닌 경우입니다.
+    - 본문이 JSON이 아니거나, 필드가 빠졌거나, `type`이 위의 여섯 가지가 아니거나, `position_ms`가 0 이상 2147483647 이하의 정수가 아닌 경우입니다.
   - **설명**
     - 일시정지와 다시 재생은 반응으로 보지 않으므로 보내지 않습니다([DECISIONS.md](DECISIONS.md)의 D-46).
     - 검증을 통과한 요청은 모두 `playback_events`에 행 하나로 남으며, 이 행은 지우거나 고치지 않습니다. 같은 반응을 두 번 보내면 행도 둘이고, `liked` 뒤에 `unliked`를 보내면 `liked` 행과 `unliked` 행이 모두 남습니다. 반응이 어느 장면, 어느 구간에서 났는지는 이 행의 `recommendation_id`로 압니다.
@@ -954,7 +954,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
     - 우리 곡의 싫어요는 그 후보가 가리키는 구간에 답니다. 곡이 다시 적재되어 새 버전의 구간이 생기면, 새 구간은 싫어요한 구간이 아닙니다([ADR-022](ADR.md#adr-022-싫어요는-구간-단위로-기록한다)).
     - `playback_events`의 행과 `likes`나 `dislikes`의 변경은 함께 저장되거나 함께 저장되지 않습니다.
     - 반응 기록은 4.10절의 `playback-events` CSV로 내보냅니다.
-    - 이렇게 정한 이유는 [ADR-077](ADR.md#adr-077-반응-기록의-계약과-테이블)과 [DECISIONS.md](DECISIONS.md)의 D-74, D-75에 있습니다.
+    - 이렇게 정한 이유는 [ADR-077](ADR.md#adr-077-반응-기록의-계약과-테이블), [ADR-078](ADR.md#adr-078-반응-기록의-코드-배치와-세부)과 [DECISIONS.md](DECISIONS.md)의 D-74, D-75에 있습니다.
   - **동작 순서**
 
     ```mermaid
