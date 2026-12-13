@@ -350,11 +350,13 @@ async def test_likes_are_put_on_the_track_or_the_pair_idempotently_and_only_for_
 async def test_dislikes_are_put_on_the_segment_or_the_pair_idempotently_and_only_for_the_user(
     db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
-    """TC-7.2.4: 싫어요를 다섯 단계로 다루고 단계마다 dislikes와 likes를 통째로 견준다.
+    """TC-7.2.4: 싫어요를 여섯 단계로 다루고 단계마다 dislikes와 likes를 통째로 견준다.
 
     싫어요는 구간(segment_id)이나 쌍에 달고 곡을 보지 않는다. 같은 곡 track_a의 두 구간 a1과 a2는
     따로 행이다. (5)는 reader의 a1만 지우고 reader의 a2와 other의 a1을 남긴다. 곡으로 지우면 a2가,
-    사용자를 빼면 other의 행이 함께 지워져 드러난다. likes는 내내 비어 있다. 호출마다 한
+    사용자를 빼면 other의 행이 함께 지워져 드러난다. (6)은 reader의 (spotify, ID1)이 남은 채로
+    대상(rd2)을 넣고 지운다. 지운 뒤에는 (5) 뒤와 같다. 곡 ID를 보지 않고 같은 서비스의 쌍을 모두
+    지우면 ID1의 행이 함께 지워져 드러난다(1차 리뷰 TST-2). likes는 내내 비어 있다. 호출마다 한
     문장이다.
     """
     stored = await save_normal_reactions(db_session_factory)
@@ -391,22 +393,88 @@ async def test_dislikes_are_put_on_the_segment_or_the_pair_idempotently_and_only
     deletes.append(await run(lambda r: r.remove_dislike(READER_ID, target["ra1"])))
     after_5 = await dislike_rows(db_engine)
     likes_after_steps.append(await like_rows(db_engine))
+    # (6)
+    inserts.append(await run(lambda r: r.add_dislike(READER_ID, target["rd2"])))
+    after_6_insert = await dislike_rows(db_engine)
+    deletes.append(await run(lambda r: r.remove_dislike(READER_ID, target["rd2"])))
+    after_6 = await dislike_rows(db_engine)
+    likes_after_steps.append(await like_rows(db_engine))
 
     reader_a1 = (READER_ID, segments["a1"], None, None)
     reader_a2 = (READER_ID, segments["a2"], None, None)
     reader_id1 = (READER_ID, None, "spotify", ID1)
+    reader_id2 = (READER_ID, None, "spotify", ID2)
     other_a1 = (OTHER_ID, segments["a1"], None, None)
     assert after_1 == {reader_a1}
     assert after_2 == {reader_a1, reader_a2}
     assert after_3 == {reader_a1, reader_a2, reader_id1}
     assert after_4 == {reader_a1, reader_a2, reader_id1, other_a1}
     assert after_5 == {reader_a2, reader_id1, other_a1}
-    assert likes_after_steps == [set()] * 5
+    assert after_6_insert == {reader_a2, reader_id1, reader_id2, other_a1}
+    assert after_6 == {reader_a2, reader_id1, other_a1}
+    assert likes_after_steps == [set()] * 6
     for statements in inserts:
         assert_state_insert(statements, DISLIKES)
         assert not LIKES.search(statements[0]), statements
     for statements in deletes:
         assert_state_delete(statements, DISLIKES)
+        assert not LIKES.search(statements[0]), statements
+
+
+# --- TC-7.2.10: 쌍이 여럿인 대상 -------------------------------------------------------------
+
+
+async def test_a_target_with_several_pairs_puts_and_removes_a_row_per_pair_in_one_statement(
+    db_engine: AsyncEngine, db_session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """TC-7.2.10: 쌍이 둘인 대상의 좋아요와 싫어요를 넣고 지운다(1차 리뷰 TST-3).
+
+    쌍이 여럿인 대상은 쌍마다 한 행이며, 그래도 호출 하나에 SQL 한 문장이다(E7 S7.2). 등록된
+    서비스가 하나뿐이라 지금의 선곡 기록에서는 쌍이 둘인 대상이 생기지 않는다. 테이블의 CHECK가
+    등록표 밖의 서비스를 거부하므로, 쌍 둘은 같은 서비스의 두 곡 ID로 만든다. 저장소는 서비스를
+    보지 않으므로 뜻은 같다. 첫 쌍만 넣으면 ID2의 행이 생기지 않고, 첫 쌍만 지우면 ID2의 행이 남아
+    드러난다. 미리 둔 행(reader의 우리 곡과 구간, other의 같은 두 쌍)은 그대로 남는다.
+    """
+    stored = await save_normal_reactions(db_session_factory)
+    segments = stored.tracks.segment_ids
+    two_pairs = ReactionTarget(track_id=None, segment_id=None, refs=(spotify(ID1), spotify(ID2)))
+    other_pairs = {(OTHER_ID, None, "spotify", ID1), (OTHER_ID, None, "spotify", ID2)}
+    kept_likes = {(READER_ID, "track_a", None, None), *other_pairs}
+    kept_dislikes = {(READER_ID, segments["a1"], None, None), *other_pairs}
+    await insert_states(
+        db_engine,
+        likes=sorted(kept_likes, key=repr),
+        dislikes=sorted(kept_dislikes, key=repr),
+    )
+    reader_pairs = {(READER_ID, None, "spotify", ID1), (READER_ID, None, "spotify", ID2)}
+
+    async def run(action: Callable[[PlaybackRepository], Awaitable[object]]) -> list[str]:
+        return await call_and_commit(db_engine, db_session_factory, action)
+
+    like_insert = await run(lambda r: r.add_like(READER_ID, two_pairs))
+    likes_after_insert = await like_rows(db_engine)
+    like_delete = await run(lambda r: r.remove_like(READER_ID, two_pairs))
+    likes_after_delete = await like_rows(db_engine)
+    dislikes_after_likes = await dislike_rows(db_engine)
+    dislike_insert = await run(lambda r: r.add_dislike(READER_ID, two_pairs))
+    dislikes_after_insert = await dislike_rows(db_engine)
+    dislike_delete = await run(lambda r: r.remove_dislike(READER_ID, two_pairs))
+    dislikes_after_delete = await dislike_rows(db_engine)
+    likes_after_dislikes = await like_rows(db_engine)
+
+    assert likes_after_insert == kept_likes | reader_pairs
+    assert likes_after_delete == kept_likes
+    assert dislikes_after_likes == kept_dislikes
+    assert dislikes_after_insert == kept_dislikes | reader_pairs
+    assert dislikes_after_delete == kept_dislikes
+    assert likes_after_dislikes == kept_likes
+    assert_state_insert(like_insert, LIKES)
+    assert_state_delete(like_delete, LIKES)
+    assert_state_insert(dislike_insert, DISLIKES)
+    assert_state_delete(dislike_delete, DISLIKES)
+    for statements in (like_insert, like_delete):
+        assert not DISLIKES.search(statements[0]), statements
+    for statements in (dislike_insert, dislike_delete):
         assert not LIKES.search(statements[0]), statements
 
 

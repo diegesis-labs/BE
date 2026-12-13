@@ -20,10 +20,11 @@ docs/ADR.md의 ADR-077에 있다. 저장소는 아직 없으므로 행을 SQL로
 """
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, get_args
 
 import pytest
 from alembic import command
@@ -38,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from testcontainers.community.postgres import PostgresContainer
 
 from app.core.database import create_engine
+from app.core.ports import ReactionType
 from app.core.streaming import streaming_services
 from tests.books.test_models import Violation, execute, execute_autocommit, rejection
 from tests.recommendation.test_models import (
@@ -453,6 +455,74 @@ async def test_there_are_exactly_six_check_constraints(db_engine: AsyncEngine) -
         DISLIKES.one_target,
         DISLIKES.service_check,
     }
+
+
+# 값 목록의 CHECK를 pg_get_constraintdef가 적는 꼴. 값이 여럿인 IN은 = ANY (ARRAY['a'::text, …])로,
+# 값이 하나인 IN은 = 'a'::text로 적힌다. 다른 꼴(OR로 잇거나 다른 열을 보는 것)이면 맞지 않는다.
+_VALUE_LIST_CHECK = re.compile(
+    r"CHECK \(\((?P<column>\w+) = "
+    r"(?:ANY \(ARRAY\[(?P<values>'[^']*'::text(?:, '[^']*'::text)*)\]\)|(?P<value>'[^']*'::text))"
+    r"\)\)"
+)
+_TEXT_LITERAL = re.compile(r"'([^']*)'::text")
+
+
+def allowed_values(definition: str) -> tuple[str, set[str]]:
+    """값 목록의 CHECK 정의에서 (열, 받는 값의 집합)을 읽는다. 꼴이 다르면 실패한다."""
+    match = _VALUE_LIST_CHECK.fullmatch(definition)
+    assert match is not None, definition
+    literals = match.group("values") or match.group("value")
+    return match.group("column"), set(_TEXT_LITERAL.findall(literals))
+
+
+def test_allowed_values_reads_both_forms_and_rejects_other_shapes() -> None:
+    """판정 함수가 두 꼴을 읽고 다른 꼴을 거부한다. 놓치면 아래의 비교가 아무것도 보지 않는다."""
+    assert allowed_values("CHECK ((type = ANY (ARRAY['a'::text, 'b'::text])))") == (
+        "type",
+        {"a", "b"},
+    )
+    assert allowed_values("CHECK ((streaming_service = 'spotify'::text))") == (
+        "streaming_service",
+        {"spotify"},
+    )
+    for other in (
+        "CHECK ((position_ms >= 0))",
+        "CHECK (((type = 'a'::text) OR (type = 'b'::text)))",
+    ):
+        with pytest.raises(AssertionError):
+            allowed_values(other)
+
+
+async def test_value_lists_of_the_checks_match_the_reaction_type_and_the_registry(
+    db_engine: AsyncEngine,
+) -> None:
+    """TC-7.1.2, TC-7.1.3: 마이그레이션이 만든 값 목록의 CHECK가 받는 값은 ReactionType의 여섯 값,
+    등록표의 서비스와 같다(1차 리뷰 TST-1).
+
+    값을 넣어 받는지와 목록 밖의 몇 값을 거부하는지만 보면, CHECK의 목록에 값을 더해도 초록이다.
+    alembic check도 CHECK의 내용을 견주지 않는다. 그래서 데이터베이스에 실린 정의를 읽어 견준다.
+    """
+    async with db_engine.connect() as connection:
+        definitions = {
+            row.conname: row.definition
+            for row in await connection.execute(
+                text(
+                    "SELECT conname, pg_get_constraintdef(oid) AS definition "
+                    "FROM pg_constraint "
+                    "WHERE conrelid IN ('public.playback_events'::regclass, "
+                    "'public.likes'::regclass, 'public.dislikes'::regclass) "
+                    "AND contype = 'c'"
+                )
+            )
+        }
+
+    assert allowed_values(definitions[TYPE_CHECK]) == ("type", set(get_args(ReactionType)))
+    registered = {entry.service for entry in streaming_services()}
+    for table in STATE_TABLES:
+        assert allowed_values(definitions[table.service_check]) == (
+            "streaming_service",
+            registered,
+        ), table.name
 
 
 async def test_the_database_fills_the_id_and_created_at_of_the_three_tables(

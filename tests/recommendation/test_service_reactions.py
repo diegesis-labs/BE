@@ -21,7 +21,7 @@ from uuid import UUID
 
 import pytest
 
-from app.core.ports import ReactionStates, StreamingTrackRef
+from app.core.ports import BookToStore, MentionedTrack, ReactionStates, StreamingTrackRef
 from app.recommendation.service import (
     Candidate,
     CandidateSegment,
@@ -40,8 +40,10 @@ from tests.support.recommendation import (
     READER_ID,
     NormalFakes,
     normal_fakes,
+    normal_state_books,
+    replace_scene,
 )
-from tests.support.streaming import ID1, ID2
+from tests.support.streaming import ID1, ID2, add_fake_service, fake_ref
 
 SERVICE_LOGGER = "app.recommendation.service"
 
@@ -78,9 +80,17 @@ class Env:
     calls: list[tuple[object, ...]]  # 다섯 가짜가 함께 남기는 기록
 
 
-def make_env(states: ReactionStates | None = None, *, error: Exception | None = None) -> Env:
-    """정상 상태를 담은 가짜 넷과, states를 돌려주는(또는 error를 던지는) 상태 읽기의 가짜."""
-    fakes = normal_fakes()
+def make_env(
+    states: ReactionStates | None = None,
+    *,
+    error: Exception | None = None,
+    books: Sequence[BookToStore] | None = None,
+) -> Env:
+    """정상 상태를 담은 가짜 넷과, states를 돌려주는(또는 error를 던지는) 상태 읽기의 가짜.
+
+    books를 넘기면 정상 상태의 책 대신 그 책들을 담는다.
+    """
+    fakes = normal_fakes(books=books)
     storage = FakeObjectStorage(calls=fakes.calls)
     reactions = FakeReactionStateReader(states, error=error, calls=fakes.calls)
     service = PositionService(
@@ -226,6 +236,51 @@ async def test_states_of_the_other_kind_do_not_mark_a_candidate() -> None:
         (A2, True, True),
         (A1, True, True),
     ]
+
+
+# 쌍이 둘인 지정 곡. t1의 Song D에 가짜 서비스의 쌍을 더한 것이다.
+SONG_D_REFS = (spotify(ID1), fake_ref("f123"))
+SONG_D = ("designated", "Song D", SONG_D_REFS, None, None)
+
+
+@pytest.mark.parametrize(
+    ("liked_refs", "disliked_refs", "expected"),
+    [
+        ({spotify(ID1)}, {spotify(ID1)}, (True, True)),
+        ({fake_ref("f123")}, {fake_ref("f123")}, (True, True)),
+        ({spotify(ID1)}, {fake_ref("f123")}, (True, True)),
+        ({spotify(ID2)}, {spotify(ID2)}, (False, False)),
+    ],
+    ids=["first-pair", "second-pair", "liked-first-disliked-second", "other-pair"],
+)
+async def test_a_designated_candidate_with_several_pairs_is_marked_if_any_pair_has_the_state(
+    monkeypatch: pytest.MonkeyPatch,
+    liked_refs: set[StreamingTrackRef],
+    disliked_refs: set[StreamingTrackRef],
+    expected: tuple[bool, bool],
+) -> None:
+    """TC-7.4.1. 쌍이 여럿인 지정 곡 후보는 쌍 가운데 하나라도 상태가 있으면 true다(1차 리뷰 TST-3).
+
+    등록표에 가짜 서비스를 더하고 t1의 Song D를 쌍 둘로 바꾼다. 상태를 첫 쌍에만, 둘째 쌍에만,
+    좋아요는 첫 쌍에 싫어요는 둘째 쌍에 두어 본다. 첫 쌍만 보면 둘째 쌍에만 있는 상태를 놓치고,
+    모든 쌍에 상태가 있어야 true로 보면(issuperset) 한쪽에만 있는 상태를 놓친다. 후보의 쌍이 아닌
+    쌍의 상태는 표시되지 않는다. 상태를 읽을 때에는 두 쌍을 모두 넘긴다.
+    """
+    add_fake_service(monkeypatch)
+    books = replace_scene(
+        normal_state_books(),
+        "t1",
+        mentioned_tracks=(MentionedTrack(title="Song D", artist="Artist D", refs=SONG_D_REFS),),
+    )
+    env = make_env(
+        ReactionStates(liked_refs=frozenset(liked_refs), disliked_refs=frozenset(disliked_refs)),
+        books=books,
+    )
+
+    result = await env.service.notify(BOOK_B, READER_ID, notice(1, 0, 10))
+
+    assert state_calls(env) == [("find_reaction_states", READER_ID, (), (), SONG_D_REFS)]
+    assert marks(result) == [(SONG_D, *expected)]
 
 
 # --- TC-7.4.2 상태를 읽지 않는 때 ----------------------------------------------------------------
