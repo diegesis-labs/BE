@@ -29,7 +29,10 @@
     {
       "step": 3,
       "name": "reaction-target-repository",
-      "status": "pending"
+      "status": "completed",
+      "started_at": "2026-12-14T00:43:11+0900",
+      "summary": "app/recommendation/repository.py의 RecommendationRepository에 find_reaction_target(recommendation_id, user_id) -> ReactionTarget | None을 구현했다: SELECT 한 문장(track_id, segment_id와 서비스 열, WHERE id = 선곡 ID AND user_id = 사용자, 잠금 없음, 커밋 없음)이며, 서비스 열은 streaming_fields()의 필드마다 RecommendationModel.__table__.c[필드]로 골라(열이 없는 필드는 걸러 내지 않아 KeyError로 실패) {필드: 값}을 read_refs에 넘기고 그 refs만 담는다(invalid_fields는 보지 않음). 형식에 맞지 않는 저장값의 지정 곡 기록은 None이 아니라 ReactionTarget(None, None, ())이고 예외가 없다. 곡과 구간은 저장된 열 그대로다. 없는 선곡 ID와 다른 사용자의 기록은 둘 다 None. import는 app.core.ports의 ReactionTarget, app.core.streaming의 read_refs, streaming_fields만 더했고 모듈·클래스 독스트링을 고쳤다(spotify 글자 없음, app/playback import 없음). tests/support/playback.py에 StoredReactions(books: StoredBooks, tracks: StoredTracks, recommendation_ids: Mapping[str, UUID]), save_normal_reactions(session_factory)(save_normal_books, save_normal_tracks, add_normal_users 뒤 RecommendationRepository.save_candidates로 목록마다 한 번씩 넣고 커밋: reader/s2/m4의 rd1, rd2, rb1, ra2, ra1, reader/t1의 rd1x, other/s1의 ro1, 키는 RECORD_NAMES 순서), store_normal_reactions(url)(새 엔진으로 부르고 닫음)을 더했다. tests/support/test_playback.py에 두 integration 테스트(save_candidates를 감싸 받은 인자를 기록하고 일곱 행·세 candidate_list_id·세 테이블이 빈 것을 SQL로 봄)를 더하고 머리말을 고쳤다. 새 tests/recommendation/test_repository_reaction_target.py(integration, 6개): TC-7.2.1(rb1/rd1/rd2/ro1·rb1 other·없는 UUID, 그리고 ro1 other; 호출마다 SELECT 한 문장, 잠금 없음, 세 테이블 이름 없음, 커밋 없음), 형식에 맞지 않는 저장값(streaming_fields()로 열 이름을 읽어 abc로 바꿈), 등록표를 따름(add_fake_service 아래 fake_track_id 예외, 되돌린 뒤 rd1의 대상), import·spotify 글자·공개 메서드 넷. tests/core/test_ports.py에 test_recommendation_repository_satisfies_reaction_target_reader_port를 더했다. 고친 기존 단언: tests/recommendation/test_repository.py의 test_repository_has_only_the_three_functions_of_the_port 마지막 단언을 public_methods(RecommendationStore)와 public_methods(ReactionTargetReader)를 합친 것과 견주게 바꿈(세 이름을 고정한 단언은 그대로).",
+      "completed_at": "2026-12-14T00:53:01+0900"
     },
     {
       "step": 4,
