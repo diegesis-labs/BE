@@ -58,8 +58,10 @@ class PositionSegment(BaseModel):
 class PositionTrack(BaseModel):
     """후보의 곡. 그 후보에 해당하지 않는 필드는 null이다(API.md 4.7절의 track 표).
 
-    지정 곡 후보는 title, artist, spotify_track_id, liked만 값이 있을 수 있고, 임베딩 후보는
-    spotify_track_id가 null이다. liked는 이 Epic에서 언제나 false다.
+    지정 곡 후보는 title, artist, spotify_track_id, liked, disliked만 값이 있을 수 있고, 임베딩
+    후보는 spotify_track_id가 null이다. liked와 disliked는 응답을 만든 순간의 그 사용자의 상태이며,
+    뽑힌 이유와 관계없이 언제나 true나 false다. 임베딩 후보는 그 곡의 좋아요와 그 구간의 싫어요이고,
+    지정 곡 후보는 그 Spotify 곡의 좋아요와 싫어요다(ADR-077).
     """
 
     id: str | None
@@ -73,6 +75,7 @@ class PositionTrack(BaseModel):
     license: str | None
     attribution: str | None
     liked: bool
+    disliked: bool
 
 
 class PositionCandidate(BaseModel):

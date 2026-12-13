@@ -21,23 +21,25 @@
   것이며 404다(ADR-054).
 - 사용자의 ID는 require_user로 받는다. 라우터의 dependencies에 건 관문과 같은 함수이므로 FastAPI가
   한 요청에서 한 번만 푼다. 본문이나 주소에서 받지 않는다.
-- service는 get_position_service가 요청마다 만든다. 세 포트의 구현체는 세 폴더의 저장소를 내주는
-  의존성 함수(get_books_repository, get_music_repository, get_recommendation_repository)로 받고
-  (ADR-033, ADR-070), 음원 저장소는 앱에 넣어 둔 것을 get_object_storage로 받는다(ADR-066). 세
-  저장소의 세션은 요청의 세션 하나다. 어댑터를 import하지 않는다. 테스트는
-  app.dependency_overrides로 저장소나 음원 저장소, 또는 get_position_service를 바꾼다.
+- service는 get_position_service가 요청마다 만든다. 저장소 포트 넷의 구현체는 네 폴더의 저장소를
+  내주는 의존성 함수(get_books_repository, get_music_repository, get_recommendation_repository,
+  후보의 좋아요와 싫어요 상태를 읽는 get_playback_repository)로 받고(ADR-033, ADR-070, ADR-078),
+  음원 저장소는 앱에 넣어 둔 것을 get_object_storage로 받는다(ADR-066). 네 저장소의 세션은 요청의
+  세션 하나다. 어댑터를 import하지 않는다. app/recommendation/에서 app.playback을 import하는 파일은
+  이 경로 파일 하나다. 테스트는 app.dependency_overrides로 저장소나 음원 저장소, 또는
+  get_position_service를 바꾼다.
 - 기본 임베딩 모델(DEFAULT_EMBEDDING_MODEL)과 임베딩 후보의 수(RECOMMENDATION_TOP_K)는 service를
   만들 때마다 설정에서 읽어 넘긴다. 모듈이나 앱에 담아 두지 않으며, 모듈의 import와 create_app()은
   설정을 읽지 않는다(tests/test_main.py).
 - keep의 본문은 action 하나뿐이고, play의 후보는 service가 돌려준 순서 그대로 담는다. track의
-  스트리밍 서비스 필드는 등록표의 fields_from_refs로 채운다(ADR-075). 서비스의 이름을 이 모듈에
-  적지 않으며, 쌍의 첫 값을 꺼내 담지 않는다. 값이 없는 필드는 빼지 않고 null로 담는다(API.md
-  4.7절, ADR-069).
+  liked와 disliked는 service가 채운 값을 그대로 담는다. track의 스트리밍 서비스 필드는 등록표의
+  fields_from_refs로 채운다(ADR-075). 서비스의 이름을 이 모듈에 적지 않으며, 쌍의 첫 값을 꺼내
+  담지 않는다. 값이 없는 필드는 빼지 않고 null로 담는다(API.md 4.7절, ADR-069).
 - 데이터베이스에 쓰는 테이블은 recommendations 하나다. play일 때 service가 새 후보 목록의 선곡
-  기록을 넣는다. 읽은 위치(reading_progress)는 저장하지 않는다. 읽은 위치는 PUT
-  /api/books/{book_id}/last-position이 따로 저장한다(app/books/router.py, ADR-072). 경로는
-  커밋하지 않고 세션을 열지 않는다. 요청의 세션(get_db_session)이 경로 함수가 끝난 뒤 커밋하고,
-  예외가 나면 되돌린다.
+  기록을 넣는다. likes와 dislikes는 후보의 표시를 채우려고 읽기만 한다(ADR-078). 읽은
+  위치(reading_progress)는 저장하지 않는다. 읽은 위치는 PUT /api/books/{book_id}/last-position이
+  따로 저장한다(app/books/router.py, ADR-072). 경로는 커밋하지 않고 세션을 열지 않는다. 요청의
+  세션(get_db_session)이 경로 함수가 끝난 뒤 커밋하고, 예외가 나면 되돌린다.
 - service가 올린 예외를 잡지 않는다. 음원 주소의 서명이나 선곡 기록의 저장이 실패하면 앱 전체의
   처리기가 500 INTERNAL_ERROR로 답하고, 저장한 것은 되돌려진다.
 - 로그는 service가 남긴다. 경로는 로그를 남기지 않는다. 서명된 음원 주소와 곡의 제목을 로그에 남기지
@@ -87,10 +89,10 @@ def get_position_service(
 ) -> PositionService:
     """위치 알림 service. FastAPI 의존성이다.
 
-    요청의 책 저장소, 음악 저장소, 선곡 기록 저장소와 앱의 음원 저장소, 이 요청에서 읽은
-    DEFAULT_EMBEDDING_MODEL과 RECOMMENDATION_TOP_K로 만든다. 세 저장소의 세션은 요청의 세션
-    하나이며, 첫 질의를 보낼 때 데이터베이스에 접속한다(get_db_session). 음원 저장소는 만들 때
-    네트워크에 닿지 않는다(app/core/storage.py).
+    요청의 책 저장소, 음악 저장소, 선곡 기록 저장소, 반응 기록 저장소(후보의 좋아요와 싫어요 상태를
+    읽는 곳)와 앱의 음원 저장소, 이 요청에서 읽은 DEFAULT_EMBEDDING_MODEL과 RECOMMENDATION_TOP_K로
+    만든다. 네 저장소의 세션은 요청의 세션 하나이며, 첫 질의를 보낼 때 데이터베이스에
+    접속한다(get_db_session). 음원 저장소는 만들 때 네트워크에 닿지 않는다(app/core/storage.py).
     """
     settings = get_settings()
     return PositionService(
@@ -150,6 +152,7 @@ def _candidate(candidate: Candidate) -> PositionCandidate:
             "license": candidate.license,
             "attribution": candidate.attribution,
             "liked": candidate.liked,
+            "disliked": candidate.disliked,
             **fields_from_refs(candidate.refs),
         }
     )
