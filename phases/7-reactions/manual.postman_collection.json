@@ -1,0 +1,1440 @@
+{
+  "info": {
+    "name": "Diegesis BE · Epic 7 MANUAL 점검",
+    "description": "phases/7-reactions/MANUAL.md의 요청(TC-7.4.10)을 표의 번호대로 담은 컬렉션이다. 준비(.env.local의 값, 서버, 예시 묶음, 로그인 상태)는 MANUAL.md의 준비 1~5번대로 먼저 한다. 요청마다 Tests 스크립트가 상태 코드와 본문의 기대값을 확인하므로, 사람은 Test Results가 모두 통과인지 본다. 폴더 하나를 돌린 뒤 폴더 이름에 D가 있으면 MANUAL.md의 SQL로 세 테이블을 본 뒤 다음 폴더로 간다. 그래서 컬렉션 전체를 한 번에 돌리지 않는다. P1은 받은 선곡 ID와 구간, 후보 목록의 모양을 컬렉션 변수에 담으므로 이 컬렉션을 다시 내보내 커밋하지 않는다. 요청의 이름 끝은 기대하는 상태 코드다.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "origin",
+      "value": "http://127.0.0.1:5173",
+      "type": "string"
+    },
+    {
+      "key": "admin",
+      "value": "manual-admin-token",
+      "type": "string"
+    },
+    {
+      "key": "reader",
+      "value": "manual-reader-token",
+      "type": "string"
+    },
+    {
+      "key": "rec_designated",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "rec_embedding",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "seg_start",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "seg_end",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "p1_shape",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. 적재 (U1~U2)",
+      "item": [
+        {
+          "name": "U1 · unsu-joeun-nal.zip 올리기 → 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/unsu-joeun-nal.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "예시 책 묶음. 파일은 Postman의 Working directory 기준의 상대 경로다. Working directory가 이 worktree의 최상위 폴더가 아니면 Body에서 파일을 직접 고른다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"상태 코드가 200이고 책 unsu-joeun-nal을 적재했다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.bundle_type).to.eql(\"book\");",
+                  "  pm.expect(body.book.id).to.eql(\"unsu-joeun-nal\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "U2 · sample-music.zip 올리기 → 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "samples/sample-music.zip"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/admin/bundles",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "bundles"
+              ]
+            },
+            "description": "예시 음악 묶음. 곡은 sample_moonlight_sonata 하나이고 구간은 10개다. 그래서 임베딩 후보는 모두 같은 곡의 서로 다른 구간이다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"상태 코드가 200이고 곡 sample_moonlight_sonata의 구간 10개를 적재했다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.bundle_type).to.eql(\"music\");",
+                  "  pm.expect(body.music.tracks.map((t) => t.id)).to.eql([\"sample_moonlight_sonata\"]);",
+                  "  pm.expect(body.music.segment_count).to.eql(10);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. 처음 받은 후보 (P1)",
+      "item": [
+        {
+          "name": "P1 · 지정 곡이 있는 장면 (1장, 문장 1~11) → 200 play, 표시가 모두 false",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 1,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "맨 앞이 지정 곡 후보(Gymnopédies: No. 1) 하나이고 그 뒤는 모두 sample_moonlight_sonata의 임베딩 후보다. 아직 반응이 없으므로 모든 후보의 liked와 disliked가 false다. 지정 곡 후보와 첫 임베딩 후보의 선곡 ID, 첫 임베딩 후보의 구간, 후보 목록의 모양을 컬렉션 변수에 담는다(R, X, P2, P3이 쓴다)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const candidates = body.candidates || [];",
+                  "const designated = candidates.filter((c) => c.selection_reason === \"designated\");",
+                  "const embedding = candidates.filter((c) => c.selection_reason === \"embedding\");",
+                  "// 후보의 순서, 뽑힌 이유, 곡, 지정 곡의 ID, 구간의 시작 위치. P1과 P2, P3을 견주는 데 쓴다.",
+                  "const shape = candidates.map((c) => [",
+                  "  c.selection_reason,",
+                  "  c.track.id,",
+                  "  c.track.spotify_track_id,",
+                  "  c.track.segment ? c.track.segment.start_ms : null,",
+                  "]);",
+                  "pm.test(\"상태 코드가 200이고 action이 play다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.action).to.eql(\"play\");",
+                  "});",
+                  "pm.test(\"모든 후보의 track이 liked와 disliked를 더한 열두 필드다\", function () {",
+                  "  candidates.forEach((c, i) => {",
+                  "    pm.expect(Object.keys(c.track).sort(), \"후보 \" + i).to.eql([\"artist\", \"attribution\", \"audio_url\", \"audio_url_expires_at\", \"disliked\", \"duration_ms\", \"id\", \"license\", \"liked\", \"segment\", \"spotify_track_id\", \"title\"]);",
+                  "    pm.expect(c.track.liked, \"후보 \" + i + \"의 liked\").to.be.a(\"boolean\");",
+                  "    pm.expect(c.track.disliked, \"후보 \" + i + \"의 disliked\").to.be.a(\"boolean\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"맨 앞이 지정 곡 후보 하나이고 그 뒤는 모두 예시 곡의 임베딩 후보다\", function () {",
+                  "  pm.expect(designated.length).to.eql(1);",
+                  "  pm.expect(candidates[0].selection_reason).to.eql(\"designated\");",
+                  "  pm.expect(candidates[0].track.spotify_track_id).to.eql(\"0hZBK2IS2uKdWVwEWXX1vB\");",
+                  "  pm.expect(embedding.length).to.be.at.least(2);",
+                  "  candidates.slice(1).forEach((c) => {",
+                  "    pm.expect(c.selection_reason).to.eql(\"embedding\");",
+                  "    pm.expect(c.track.id).to.eql(\"sample_moonlight_sonata\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"모든 후보의 liked와 disliked가 false다\", function () {",
+                  "  candidates.forEach((c, i) => {",
+                  "    pm.expect(c.track.liked, \"후보 \" + i + \"의 liked\").to.be.false;",
+                  "    pm.expect(c.track.disliked, \"후보 \" + i + \"의 disliked\").to.be.false;",
+                  "  });",
+                  "});",
+                  "// R, X, P2, P3이 쓸 값을 컬렉션 변수에 담는다.",
+                  "pm.collectionVariables.set(\"p1_shape\", JSON.stringify(shape));",
+                  "if (designated.length > 0) {",
+                  "  pm.collectionVariables.set(\"rec_designated\", designated[0].recommendation_id);",
+                  "}",
+                  "if (embedding.length > 0) {",
+                  "  pm.collectionVariables.set(\"rec_embedding\", embedding[0].recommendation_id);",
+                  "  pm.collectionVariables.set(\"seg_start\", String(embedding[0].track.segment.start_ms));",
+                  "  pm.collectionVariables.set(\"seg_end\", String(embedding[0].track.segment.end_ms));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. 반응 (R1~R6) → 그다음 D1",
+      "item": [
+        {
+          "name": "R1 · 지정 곡 후보에 started (0) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"started\",\n  \"position_ms\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "지정 곡 후보의 재생을 시작했다. 상태는 바뀌지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R2 · 지정 곡 후보에 liked (15000) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"liked\",\n  \"position_ms\": 15000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "지정 곡 후보에 좋아요. likes에 (spotify, 그 곡의 ID) 한 줄이 생긴다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R3 · 지정 곡 후보에 disliked (30000) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"disliked\",\n  \"position_ms\": 30000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "지정 곡 후보에 싫어요. dislikes에 (spotify, 그 곡의 ID) 한 줄이 생긴다. 좋아요는 지워지지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R4 · 첫 임베딩 후보에 started (seg_start) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"started\",\n  \"position_ms\": {{seg_start}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_embedding}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_embedding}}",
+                "events"
+              ]
+            },
+            "description": "첫 임베딩 후보의 재생을 구간의 처음부터 시작했다. 위치는 곡 전체에서의 위치다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R5 · 첫 임베딩 후보에 liked (seg_start) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"liked\",\n  \"position_ms\": {{seg_start}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_embedding}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_embedding}}",
+                "events"
+              ]
+            },
+            "description": "첫 임베딩 후보에 좋아요. likes에 곡 sample_moonlight_sonata의 한 줄이 생긴다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R6 · 첫 임베딩 후보에 disliked (seg_start) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"disliked\",\n  \"position_ms\": {{seg_start}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_embedding}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_embedding}}",
+                "events"
+              ]
+            },
+            "description": "첫 임베딩 후보에 싫어요. dislikes에 그 구간의 한 줄이 생긴다. 같은 곡의 다른 구간은 싫어요가 아니다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. 다시 받은 후보 (P2)",
+      "item": [
+        {
+          "name": "P2 · P1과 같은 위치 알림 → 200 play, 반응이 표시됨",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 1,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "D1을 본 뒤에 보낸다. 후보의 순서, 곡, 구간이 P1과 같다. 지정 곡 후보는 liked와 disliked가 모두 true다. 임베딩 후보는 모두 같은 곡이므로 모두 liked가 true이고, disliked는 R6의 구간인 후보 하나만 true다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const candidates = body.candidates || [];",
+                  "const designated = candidates.filter((c) => c.selection_reason === \"designated\");",
+                  "const embedding = candidates.filter((c) => c.selection_reason === \"embedding\");",
+                  "// 후보의 순서, 뽑힌 이유, 곡, 지정 곡의 ID, 구간의 시작 위치. P1과 P2, P3을 견주는 데 쓴다.",
+                  "const shape = candidates.map((c) => [",
+                  "  c.selection_reason,",
+                  "  c.track.id,",
+                  "  c.track.spotify_track_id,",
+                  "  c.track.segment ? c.track.segment.start_ms : null,",
+                  "]);",
+                  "pm.test(\"상태 코드가 200이고 action이 play다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.action).to.eql(\"play\");",
+                  "});",
+                  "pm.test(\"모든 후보의 track이 liked와 disliked를 더한 열두 필드다\", function () {",
+                  "  candidates.forEach((c, i) => {",
+                  "    pm.expect(Object.keys(c.track).sort(), \"후보 \" + i).to.eql([\"artist\", \"attribution\", \"audio_url\", \"audio_url_expires_at\", \"disliked\", \"duration_ms\", \"id\", \"license\", \"liked\", \"segment\", \"spotify_track_id\", \"title\"]);",
+                  "    pm.expect(c.track.liked, \"후보 \" + i + \"의 liked\").to.be.a(\"boolean\");",
+                  "    pm.expect(c.track.disliked, \"후보 \" + i + \"의 disliked\").to.be.a(\"boolean\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"후보의 순서, 곡, 구간이 P1과 같다(싫어요한 후보도 빠지거나 밀리지 않았다)\", function () {",
+                  "  pm.expect(JSON.stringify(shape)).to.eql(pm.collectionVariables.get(\"p1_shape\"));",
+                  "});",
+                  "const segStart = Number(pm.collectionVariables.get(\"seg_start\"));",
+                  "pm.test(\"지정 곡 후보의 liked와 disliked가 모두 true다\", function () {",
+                  "  pm.expect(designated.length).to.eql(1);",
+                  "  pm.expect(designated[0].track.liked).to.be.true;",
+                  "  pm.expect(designated[0].track.disliked).to.be.true;",
+                  "});",
+                  "pm.test(\"임베딩 후보는 모두 liked가 true다(좋아요는 곡에 단다)\", function () {",
+                  "  embedding.forEach((c, i) => {",
+                  "    pm.expect(c.track.liked, \"임베딩 후보 \" + i).to.be.true;",
+                  "  });",
+                  "});",
+                  "pm.test(\"임베딩 후보의 disliked는 R6의 구간인 후보 하나만 true다(싫어요는 구간에 단다)\", function () {",
+                  "  const disliked = embedding.filter((c) => c.track.disliked);",
+                  "  pm.expect(disliked.length).to.eql(1);",
+                  "  pm.expect(disliked[0].track.segment.start_ms).to.eql(segStart);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. 취소와 완료 (R7~R11)",
+      "item": [
+        {
+          "name": "R7 · 지정 곡 후보에 unliked (40000) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"unliked\",\n  \"position_ms\": 40000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "지정 곡 후보의 좋아요를 취소한다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R8 · 지정 곡 후보에 undisliked (45000) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"undisliked\",\n  \"position_ms\": 45000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "지정 곡 후보의 싫어요를 취소한다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R9 · 첫 임베딩 후보에 unliked (seg_start) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"unliked\",\n  \"position_ms\": {{seg_start}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_embedding}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_embedding}}",
+                "events"
+              ]
+            },
+            "description": "첫 임베딩 후보의 좋아요를 취소한다. 곡의 좋아요가 지워진다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R10 · 첫 임베딩 후보에 undisliked (seg_start) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"undisliked\",\n  \"position_ms\": {{seg_start}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_embedding}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_embedding}}",
+                "events"
+              ]
+            },
+            "description": "첫 임베딩 후보의 싫어요를 취소한다. 그 구간의 싫어요가 지워진다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "R11 · 첫 임베딩 후보에 completed (seg_end) → 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"completed\",\n  \"position_ms\": {{seg_end}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_embedding}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_embedding}}",
+                "events"
+              ]
+            },
+            "description": "첫 임베딩 후보를 구간의 끝까지 들었다. 상태는 바뀌지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 204이고 본문이 없다\", function () {",
+                  "  pm.response.to.have.status(204);",
+                  "  pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. 취소 뒤의 후보 (P3) → 그다음 D2",
+      "item": [
+        {
+          "name": "P3 · P1과 같은 위치 알림 → 200 play, 표시가 모두 false",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chapter_no\": 1,\n  \"first_sentence_idx\": 1,\n  \"last_sentence_idx\": 11,\n  \"current_recommendation_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/unsu-joeun-nal/position",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "books",
+                "unsu-joeun-nal",
+                "position"
+              ]
+            },
+            "description": "취소한 뒤의 후보. 후보의 순서, 곡, 구간이 P1과 같고 모든 후보의 liked와 disliked가 false다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const candidates = body.candidates || [];",
+                  "const designated = candidates.filter((c) => c.selection_reason === \"designated\");",
+                  "const embedding = candidates.filter((c) => c.selection_reason === \"embedding\");",
+                  "// 후보의 순서, 뽑힌 이유, 곡, 지정 곡의 ID, 구간의 시작 위치. P1과 P2, P3을 견주는 데 쓴다.",
+                  "const shape = candidates.map((c) => [",
+                  "  c.selection_reason,",
+                  "  c.track.id,",
+                  "  c.track.spotify_track_id,",
+                  "  c.track.segment ? c.track.segment.start_ms : null,",
+                  "]);",
+                  "pm.test(\"상태 코드가 200이고 action이 play다\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.action).to.eql(\"play\");",
+                  "});",
+                  "pm.test(\"모든 후보의 track이 liked와 disliked를 더한 열두 필드다\", function () {",
+                  "  candidates.forEach((c, i) => {",
+                  "    pm.expect(Object.keys(c.track).sort(), \"후보 \" + i).to.eql([\"artist\", \"attribution\", \"audio_url\", \"audio_url_expires_at\", \"disliked\", \"duration_ms\", \"id\", \"license\", \"liked\", \"segment\", \"spotify_track_id\", \"title\"]);",
+                  "    pm.expect(c.track.liked, \"후보 \" + i + \"의 liked\").to.be.a(\"boolean\");",
+                  "    pm.expect(c.track.disliked, \"후보 \" + i + \"의 disliked\").to.be.a(\"boolean\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"후보의 순서, 곡, 구간이 P1과 같다(싫어요한 후보도 빠지거나 밀리지 않았다)\", function () {",
+                  "  pm.expect(JSON.stringify(shape)).to.eql(pm.collectionVariables.get(\"p1_shape\"));",
+                  "});",
+                  "pm.test(\"모든 후보의 liked와 disliked가 false다\", function () {",
+                  "  candidates.forEach((c, i) => {",
+                  "    pm.expect(c.track.liked, \"후보 \" + i + \"의 liked\").to.be.false;",
+                  "    pm.expect(c.track.disliked, \"후보 \" + i + \"의 disliked\").to.be.false;",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. 예외 요청 (X1~X5) → 그다음 D3",
+      "item": [
+        {
+          "name": "X1 · 다른 사람(admin)의 쿠키로 reader의 선곡 기록에 liked → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"liked\",\n  \"position_ms\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "NOT_FOUND. 선곡 기록은 선곡 ID와 로그인한 사용자를 함께 조건으로 찾는다. 관문은 역할을 보지 않으므로 admin도 다른 사람의 기록에는 반응할 수 없다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 404이고 code가 NOT_FOUND다\", function () {",
+                  "  pm.response.to.have.status(404);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"NOT_FOUND\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "X2 · UUID가 아닌 id → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"liked\",\n  \"position_ms\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/not-a-uuid/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "not-a-uuid",
+                "events"
+              ]
+            },
+            "description": "VALIDATION_ERROR. detail의 field는 id다. 없는 기록으로 보아 404를 내지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 400이고 code가 VALIDATION_ERROR다\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"VALIDATION_ERROR\");",
+                  "});",
+                  "pm.test(\"detail이 가리키는 필드가 id뿐이다\", function () {",
+                  "  const detail = pm.response.json().detail || [];",
+                  "  pm.expect(detail.map((d) => d.field)).to.eql([\"id\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "X3 · 범위 밖의 position_ms (2147483648) → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"liked\",\n  \"position_ms\": 2147483648\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "VALIDATION_ERROR. position_ms는 0 이상 2147483647 이하다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 400이고 code가 VALIDATION_ERROR다\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"VALIDATION_ERROR\");",
+                  "});",
+                  "pm.test(\"detail이 가리키는 필드가 position_ms뿐이다\", function () {",
+                  "  const detail = pm.response.json().detail || [];",
+                  "  pm.expect(detail.map((d) => d.field)).to.eql([\"position_ms\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "X4 · 형식이 틀린 본문 (type이 \"LIKED\") → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "diegesis_session={{reader}}",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"LIKED\",\n  \"position_ms\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "VALIDATION_ERROR. type은 여섯 값 가운데 하나이고 대소문자를 구분한다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 400이고 code가 VALIDATION_ERROR다\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"VALIDATION_ERROR\");",
+                  "});",
+                  "pm.test(\"detail이 가리키는 필드가 type뿐이다\", function () {",
+                  "  const detail = pm.response.json().detail || [];",
+                  "  pm.expect(detail.map((d) => d.field)).to.eql([\"type\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "X5 · 쿠키 없음 → 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"liked\",\n  \"position_ms\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/recommendations/{{rec_designated}}/events",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "recommendations",
+                "{{rec_designated}}",
+                "events"
+              ]
+            },
+            "description": "NOT_AUTHENTICATED. Cookie 헤더를 붙이지 않는다."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드가 401이고 code가 NOT_AUTHENTICATED다\", function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().code).to.eql(\"NOT_AUTHENTICATED\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

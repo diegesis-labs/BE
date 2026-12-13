@@ -1,0 +1,14 @@
+{
+  "project": "Diegesis BE",
+  "phase": "7-reactions",
+  "steps": [
+    { "step": 0, "name": "playback-models", "status": "pending" },
+    { "step": 1, "name": "readme-reactions", "status": "pending" },
+    { "step": 2, "name": "reaction-ports", "status": "pending" },
+    { "step": 3, "name": "reaction-target-repository", "status": "pending" },
+    { "step": 4, "name": "playback-repository", "status": "pending" },
+    { "step": 5, "name": "reaction-service", "status": "pending" },
+    { "step": 6, "name": "reaction-router", "status": "pending" },
+    { "step": 7, "name": "position-reactions", "status": "pending" }
+  ]
+}
