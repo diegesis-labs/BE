@@ -48,7 +48,7 @@
       "status": "completed",
       "started_at": "2026-12-14T01:19:44+0900",
       "summary": "새 app/playback/service.py에 Reaction(frozen dataclass: type: ReactionType, position_ms: int)과 ReactionService(*, targets: ReactionTargetReader, store: ReactionStore), async record(recommendation_id: UUID, user_id: UUID, reaction: Reaction) -> None을 만들었다. 순서: targets.find_reaction_target(선곡 ID, 사용자) → None이면 NOT_FOUND.error()를 올리고 store는 부르지 않음 → store.add_event(선곡 ID, 종류, 위치)를 언제나 → _change_state가 match/assert_never로 종류마다 하나를 (사용자, 찾은 대상 객체 그대로) 부름(started·completed 없음, liked add_like, unliked remove_like, disliked add_dislike, undisliked remove_dislike; 좋아요와 싫어요는 서로 지우지 않음) → logger.info 한 줄 \"반응 기록: 사용자 %s, 선곡 %s, 반응 %s, 위치 %d\"(곡·구간·쌍·제목 없음). 예외를 잡지 않고, 커밋하지 않고, 상태를 담아 두지 않으며, 대상의 모양(빈 대상 포함)을 보지 않고, import는 app.core.errors의 NOT_FOUND와 app.core.ports뿐이며 spotify 글자가 없다. 새 tests/playback/test_service.py(unit, 32개): 표의 전제, Reaction의 모양, 생성자와 record의 시그니처, TC-7.3.1(여섯 종류마다 rb1 호출 목록 전체와 대상 is), TC-7.3.2(rd1의 네 종류에 쌍 (spotify, ID1)만인 대상 is, 등록표에 없는 fake_ref(\"f123\")의 대상을 add_like가 그대로 받음, spotify 글자 없음), TC-7.3.3(ro1과 없는 ID는 NOT_FOUND이고 호출은 find_reaction_target(…, READER_ID) 하나), TC-7.3.4(ra1에 일곱 반응, 호출 목록 전체와 add_event의 종류·위치 순서), 빈 대상(네 종류에 ReactionTarget(None, None, ()) 그대로), 예외(add_event·상태 넷이 던지면 같은 객체가 올라오고 그 뒤 호출 없음), 로그(rd1 liked 한 줄에 사용자·선곡·liked 낱말, ID1 없음; rb1 disliked에 track_b와 구간 ID 없음), import(표준 라이브러리와 app.core.만, NOT_FOUND 사용, AppError 없음). RED 커밋은 record가 NotImplementedError였다.",
-      "completed_at": "2026-12-14T01:29:46+0900"
+      "completed_at": "2026-12-14T01:33:18+0900"
     },
     {
       "step": 6,
