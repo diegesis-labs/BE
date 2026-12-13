@@ -60,6 +60,12 @@ from app.core.ports import (
     MusicStore,
     ObjectStorage,
     ObjectStorageError,
+    ReactionStateReader,
+    ReactionStates,
+    ReactionStore,
+    ReactionTarget,
+    ReactionTargetReader,
+    ReactionType,
     ReadingPosition,
     ReadingProgressStore,
     RecommendationStore,
@@ -94,6 +100,11 @@ from app.recommendation.repository import (
 from app.spotify.repository import SpotifyRepository, get_spotify_repository
 from tests.support.books import FakeBookInspector, FakeBookReader
 from tests.support.music import FakeMusicStore, FakeObjectStorage, FakeTrackInspector
+from tests.support.playback import (
+    FakeReactionStateReader,
+    FakeReactionStore,
+    FakeReactionTargetReader,
+)
 from tests.support.reading_progress import FakeReadingProgressStore
 from tests.support.recommendation import (
     FakeRecommendationStore,
@@ -161,6 +172,9 @@ def test_ports_module_declares_store_ports() -> None:
         "SceneReader",
         "VectorSearch",
         "RecommendationStore",
+        "ReactionTargetReader",
+        "ReactionStore",
+        "ReactionStateReader",
         "SpotifyProvider",
         "TokenCipher",
         "SpotifyConnectionStore",
@@ -1163,8 +1177,9 @@ def test_position_port_methods_take_and_return_the_declared_types() -> None:
 def test_vector_search_and_scene_reader_take_no_user_and_there_is_no_pgvector_adapter() -> None:
     """TC-6.3.14: 벡터 검색은 음악 저장소가 구현하고, 장면과 구간의 포트는 사용자를 받지 않는다.
 
-    싫어요한 구간을 빼는 조건은 반응 기록 Epic이 포트를 고치며 넣는다. 벡터 검색의 어댑터를
-    app/adapters/에 따로 두지 않는다(ADR-070).
+    좋아요와 싫어요는 후보를 고르는 데 쓰지 않으므로 검색은 사용자를 받지 않는다(D-75). 후보의
+    표시는 ReactionStateReader가 따로 읽는다. 벡터 검색의 어댑터를 app/adapters/에 따로 두지
+    않는다(ADR-070).
     """
     for port in (VectorSearch, SceneReader):
         for name, parameters in public_methods(port).items():
@@ -1378,6 +1393,264 @@ def test_recommendation_repository_satisfies_recommendation_store_port() -> None
     assert all(
         inspect.iscoroutinefunction(getattr(RecommendationRepository, name))
         for name in public_methods(RecommendationStore)
+    )
+
+
+# --- 반응 기록 (ADR-077, ADR-078) ------------------------------------------------------
+
+
+def test_reaction_type_is_exactly_the_six_reactions() -> None:
+    """TC-7.2.8: 반응의 종류는 API.md 4.8절의 여섯 값이며, 그 순서다.
+
+    요청 형식과 playback_events.type의 CHECK가 같은 값을 쓴다. 일시정지는 반응이 아니다(D-46).
+    """
+    assert get_origin(ReactionType) is Literal
+    assert get_args(ReactionType) == (
+        "started",
+        "completed",
+        "liked",
+        "unliked",
+        "disliked",
+        "undisliked",
+    )
+
+
+def test_reaction_target_reader_has_only_the_find_method() -> None:
+    """대상을 찾는 포트는 선곡 ID와 사용자로 찾는 기능 하나만 가지며 코루틴 함수다(T7.2.1)."""
+    assert public_methods(ReactionTargetReader) == {
+        "find_reaction_target": ["self", "recommendation_id", "user_id"],
+    }
+    assert inspect.iscoroutinefunction(ReactionTargetReader.find_reaction_target)
+
+
+def test_reaction_store_has_the_event_method_and_the_four_state_methods() -> None:
+    """반응과 상태를 쓰는 포트는 반응 더하기와 좋아요, 싫어요의 넣기와 지우기를 가진다(T7.2.1).
+
+    다섯 모두 코루틴 함수다. 상태의 기능은 사용자와 대상만 받는다. 장면이나 뽑힌 이유를 받지 않는다
+    (D-74).
+    """
+    assert public_methods(ReactionStore) == {
+        "add_event": ["self", "recommendation_id", "reaction_type", "position_ms"],
+        "add_like": ["self", "user_id", "target"],
+        "remove_like": ["self", "user_id", "target"],
+        "add_dislike": ["self", "user_id", "target"],
+        "remove_dislike": ["self", "user_id", "target"],
+    }
+    assert all(
+        inspect.iscoroutinefunction(getattr(ReactionStore, name))
+        for name in public_methods(ReactionStore)
+    )
+
+
+def test_reaction_state_reader_takes_the_values_by_name_and_no_scene() -> None:
+    """상태를 읽는 포트는 사용자와 곡, 구간, 쌍을 받는 기능 하나만 가진다(T7.2.1, D-74).
+
+    코루틴 함수다. 곡, 구간, 쌍은 이름으로만 받는다. 셋 다 목록이라 자리로 받으면 뒤바꿔 넘겨도
+    눈에 띄지 않는다. 상태는 장면과 관계없으므로 장면을 받지 않는다.
+    """
+    assert public_methods(ReactionStateReader) == {
+        "find_reaction_states": ["self", "user_id", "track_ids", "segment_ids", "refs"],
+    }
+    assert inspect.iscoroutinefunction(ReactionStateReader.find_reaction_states)
+    parameters = inspect.signature(ReactionStateReader.find_reaction_states).parameters
+    assert parameters["user_id"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    assert all(
+        parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in ("track_ids", "segment_ids", "refs")
+    )
+
+
+def test_reaction_port_methods_take_and_return_the_declared_types() -> None:
+    # 인자와 반환의 타입을 통째로 견준다. 없는 대상은 예외가 아니라 None으로 알리고(ADR-077),
+    # 쌍은 StreamingTrackRef로만 다룬다(ADR-075).
+    assert get_type_hints(ReactionTargetReader.find_reaction_target) == {
+        "recommendation_id": UUID,
+        "user_id": UUID,
+        "return": ReactionTarget | None,
+    }
+    assert get_type_hints(ReactionStore.add_event) == {
+        "recommendation_id": UUID,
+        "reaction_type": ReactionType,
+        "position_ms": int,
+        "return": type(None),
+    }
+    for name in ("add_like", "remove_like", "add_dislike", "remove_dislike"):
+        assert get_type_hints(getattr(ReactionStore, name)) == {
+            "user_id": UUID,
+            "target": ReactionTarget,
+            "return": type(None),
+        }, name
+    assert get_type_hints(ReactionStateReader.find_reaction_states) == {
+        "user_id": UUID,
+        "track_ids": Sequence[str],
+        "segment_ids": Sequence[UUID],
+        "refs": Sequence[StreamingTrackRef],
+        "return": ReactionStates,
+    }
+
+
+# 반응 기록의 레코드와 그 필드의 타입. 필드의 이름과 순서, 타입을 통째로 견준다. 대상과 상태는 쌍만
+# 알고 서비스의 이름이 붙은 필드를 갖지 않으며(ADR-075), 장면과 뽑힌 이유를 갖지 않는다(D-74).
+_REACTION_RECORDS: list[tuple[Any, dict[str, object]]] = [
+    (
+        ReactionTarget(track_id="track_a", segment_id=_SEGMENT_ID, refs=()),
+        {
+            "track_id": str | None,
+            "segment_id": UUID | None,
+            "refs": tuple[StreamingTrackRef, ...],
+        },
+    ),
+    (
+        ReactionStates(),
+        {
+            "liked_track_ids": frozenset[str],
+            "liked_refs": frozenset[StreamingTrackRef],
+            "disliked_segment_ids": frozenset[UUID],
+            "disliked_refs": frozenset[StreamingTrackRef],
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "field_types"),
+    _REACTION_RECORDS,
+    ids=[type(record).__name__ for record, _ in _REACTION_RECORDS],
+)
+def test_reaction_records_are_frozen_and_carry_the_declared_fields(
+    record: Any, field_types: dict[str, object]
+) -> None:
+    assert [field.name for field in dataclasses.fields(record)] == list(field_types)
+    assert get_type_hints(type(record)) == field_types
+    for name in field_types:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(record, name, "changed")
+
+
+def test_reaction_states_default_to_empty_frozensets() -> None:
+    states = ReactionStates()
+
+    for field in dataclasses.fields(states):
+        value = getattr(states, field.name)
+        assert isinstance(value, frozenset), field.name
+        assert value == frozenset(), field.name
+
+
+def test_reaction_target_reader_method_names_differ_from_recommendation_store() -> None:
+    # 선곡 기록의 저장소 하나가 RecommendationStore와 함께 이 포트를 만족하므로 이름이 겹치면 안
+    # 된다(ADR-078).
+    assert set(public_methods(ReactionTargetReader)).isdisjoint(public_methods(RecommendationStore))
+
+
+def test_reaction_store_method_names_differ_from_reaction_state_reader() -> None:
+    # 반응 기록의 저장소 하나가 두 포트를 함께 만족하므로 이름이 겹치면 안 된다(ADR-078).
+    assert set(public_methods(ReactionStore)).isdisjoint(public_methods(ReactionStateReader))
+
+
+_REACTION_WORDS = ("reaction", "like", "dislike")
+
+
+def names_about_reactions(protocol: type) -> list[str]:
+    """Protocol의 공개 메서드와 그 매개변수의 이름 가운데 반응, 좋아요, 싫어요를 가리키는 것."""
+    return [
+        name
+        for method, parameters in public_methods(protocol).items()
+        for name in (method, *parameters)
+        if any(word in name.lower() for word in _REACTION_WORDS)
+    ]
+
+
+def test_names_about_reactions_detector() -> None:
+    # 아래 검사가 이름을 놓치면 앞 Epic의 포트에 반응의 기능이나 인자를 더해도 초록이 된다.
+    class Sample:
+        async def search(self, vector: list[float], disliked_segment_ids: list[str]) -> None: ...
+
+        async def save_reaction(self, user_id: str) -> None: ...
+
+        async def find(self, liked: bool, name: str) -> None: ...
+
+        async def plain(self, scene_id: str) -> None: ...
+
+    assert names_about_reactions(Sample) == ["disliked_segment_ids", "save_reaction", "liked"]
+
+
+def test_position_ports_take_no_reactions() -> None:
+    """TC-7.2.8: 앞 Epic의 위치 알림 포트에는 반응, 좋아요, 싫어요의 기능도 인자도 없다.
+
+    좋아요와 싫어요는 후보를 고르는 데 쓰지 않는다(D-75). 그래서 장면 읽기, 벡터 검색, 선곡 기록의
+    포트는 상태를 받지도 쓰지도 않는다. 후보의 표시는 ReactionStateReader가, 반응의 대상은
+    ReactionTargetReader가 따로 맡는다(ADR-078). RecommendationStore의 기능이 앞 Epic의 셋
+    그대로인지와 VectorSearch가 사용자를 받지 않는지는 위의 테스트가 본다.
+    """
+    for port in (SceneReader, VectorSearch, RecommendationStore):
+        assert names_about_reactions(port) == [], port.__name__
+
+
+def parameter_kinds(function: Any) -> list[tuple[str, object]]:
+    """함수의 매개변수마다 (이름, 받는 방식). 받는 방식은 자리로, 이름으로만 같은 구별이다."""
+    return [(p.name, p.kind) for p in inspect.signature(function).parameters.values()]
+
+
+def test_parameter_kinds_detector() -> None:
+    # 아래 검사가 받는 방식을 놓치면, 이름으로만 받아야 할 인자를 자리로도 받는 가짜가 초록이 된다.
+    # 포트보다 넓게 받는 가짜는 pyright가 구조적으로 맞다고 보기 때문이다.
+    class Sample:
+        def strict(self, user_id: str, *, track_ids: list[str]) -> None: ...
+
+        def loose(self, user_id: str, track_ids: list[str]) -> None: ...
+
+    assert parameter_kinds(Sample.strict) == [
+        ("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ("user_id", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ("track_ids", inspect.Parameter.KEYWORD_ONLY),
+    ]
+    assert parameter_kinds(Sample.strict) != parameter_kinds(Sample.loose)
+
+
+def test_fake_reaction_target_reader_satisfies_reaction_target_reader_port() -> None:
+    """TC-7.2.8: FakeReactionTargetReader(tests/support/playback.py)는 포트를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 기능이 코루틴 함수인지와, 매개변수의 이름과 받는 방식이 포트와 같은지 본다.
+    """
+    reader: ReactionTargetReader = FakeReactionTargetReader()
+
+    assert isinstance(reader, FakeReactionTargetReader)
+    assert inspect.iscoroutinefunction(FakeReactionTargetReader.find_reaction_target)
+    assert parameter_kinds(FakeReactionTargetReader.find_reaction_target) == parameter_kinds(
+        ReactionTargetReader.find_reaction_target
+    )
+
+
+def test_fake_reaction_store_satisfies_reaction_store_port() -> None:
+    """TC-7.2.8: FakeReactionStore(tests/support/playback.py)는 ReactionStore를 만족한다.
+
+    대입은 pyright가 확인한다. 실행에서는 다섯 기능이 코루틴 함수인지와, 매개변수의 이름과 받는
+    방식이 포트와 같은지 본다.
+    """
+    store: ReactionStore = FakeReactionStore()
+
+    assert isinstance(store, FakeReactionStore)
+    for name in public_methods(ReactionStore):
+        assert inspect.iscoroutinefunction(getattr(FakeReactionStore, name)), name
+        assert parameter_kinds(getattr(FakeReactionStore, name)) == parameter_kinds(
+            getattr(ReactionStore, name)
+        ), name
+
+
+def test_fake_reaction_state_reader_satisfies_reaction_state_reader_port() -> None:
+    """TC-7.2.8: FakeReactionStateReader(tests/support/playback.py)는 포트를 구조적으로 만족한다.
+
+    대입은 pyright가 확인한다. 메서드의 이름, 인자, 반환 타입이 포트와 어긋나면 검사가 실패한다.
+    실행에서는 기능이 코루틴 함수인지와, 매개변수의 이름과 받는 방식이 포트와 같은지 본다.
+    이름으로만 받는 인자를 자리로도 받는 가짜는 pyright가 통과시키므로 실행에서 본다.
+    """
+    reader: ReactionStateReader = FakeReactionStateReader()
+
+    assert isinstance(reader, FakeReactionStateReader)
+    assert inspect.iscoroutinefunction(FakeReactionStateReader.find_reaction_states)
+    assert parameter_kinds(FakeReactionStateReader.find_reaction_states) == parameter_kinds(
+        ReactionStateReader.find_reaction_states
     )
 
 

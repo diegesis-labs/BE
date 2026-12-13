@@ -8,9 +8,9 @@ SpotifyProvider와 TokenCipher)는 app/adapters/의 어댑터가 구현한다.
 app/core/는 기능 폴더를 import하지 않는다. 핵심 로직이 저장소에 기대하는 약속(관문의 LoginLookup,
 로그인 service의 AuthStore, 묶음 적재 service의 BookStore와 MusicStore, 독자용 조회 service의
 BookReader와 ReadingProgressStore, 관리자용 조회 service의 BookInspector와 TrackInspector, 위치
-알림 service의 SceneReader, VectorSearch, RecommendationStore, Spotify 연결 service의
-SpotifyConnectionStore)과 그 약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이
-파일에만 선언한다(ADR-029).
+알림 service의 SceneReader, VectorSearch, RecommendationStore, ReactionStateReader, 반응 기록
+service의 ReactionTargetReader와 ReactionStore, Spotify 연결 service의 SpotifyConnectionStore)과 그
+약속이 주고받는 레코드도 포트이므로 여기에 둔다. Protocol은 이 파일에만 선언한다(ADR-029).
 """
 
 from collections.abc import Mapping, Sequence
@@ -1122,8 +1122,8 @@ class VectorSearch(Protocol):
       만큼, 하나도 없으면 빈 목록이다. 벡터 인덱스 없이 모든 구간과 정확하게 비교한다(ADR-019).
     - 한 곡에서 나온 여러 구간이 함께 나올 수 있으며 걸러 내지 않는다(ARCHITECTURE.md 4절).
     - 곡의 정보는 검색과 같은 문장으로 읽는다. 검색은 k와 구간의 수에 상관없이 SQL 한 문장이다.
-    - 사용자 ID를 받지 않는다. 싫어요한 구간을 빼는 조건은 반응 기록 Epic이 이 포트를 고치며
-      넣는다.
+    - 사용자 ID를 받지 않는다. 좋아요와 싫어요는 후보를 고르는 데 쓰지 않으므로 검색은 두 상태를
+      읽지 않는다(D-75). 후보의 표시는 ReactionStateReader가 따로 읽는다.
     - 읽기만 한다. 데이터베이스에 쓰지 않는다.
     """
 
@@ -1206,6 +1206,159 @@ class RecommendationStore(Protocol):
 
         없는 선곡 ID와 다른 사용자의 선곡 ID는 구별되지 않으며 둘 다 None이다(ADR-072). 그 기록의
         장면이 옛 버전의 장면이어도 그 장면 ID를 그대로 돌려준다.
+        """
+        ...
+
+
+# --- 반응 기록 (ADR-077, ADR-078) ------------------------------------------------------
+
+# 반응의 종류. API.md 4.8절의 여섯 값이며, 요청 형식과 playback_events.type의 CHECK가 같은 값을
+# 쓴다. 일시정지와 다시 재생은 반응이 아니다(D-46).
+ReactionType = Literal["started", "completed", "liked", "unliked", "disliked", "undisliked"]
+
+
+@dataclass(frozen=True)
+class ReactionTarget:
+    """선곡 기록 하나가 가리키는 반응의 대상. 뽑힌 이유로 정해진다(API.md 4.8절의 "대상" 표).
+
+    - 임베딩 후보의 기록이면 track_id와 segment_id가 있고 refs가 빈 튜플이다. 좋아요는 곡
+      (track_id)에, 싫어요는 구간(segment_id)에 단다.
+    - 지정 곡 후보의 기록이면 refs가 그 곡의 쌍들(등록표의 순서)이고 track_id와 segment_id가
+      None이다. 좋아요와 싫어요를 모두 쌍에 단다(D-74).
+    - 선곡 기록의 서비스 열이 등록표의 형식에 맞지 않으면 그 열은 쌍이 없는 것으로 읽으므로, 셋이
+      모두 없는 대상도 있다(ADR-078). 상태를 바꾸는 기능은 이 대상을 받아도 오류를 올리지 않는다.
+    - 장면과 뽑힌 이유를 담지 않는다. 상태는 장면과 관계없다(D-74). 서비스의 이름이 붙은 필드를
+      알지 못한다(ADR-075).
+    """
+
+    track_id: str | None  # 우리 곡의 ID(tracks.id). 좋아요의 대상
+    segment_id: UUID | None  # 우리 구간의 ID(track_segments.id). 싫어요의 대상
+    refs: tuple[StreamingTrackRef, ...]  # 지정 곡의 쌍들. 좋아요와 싫어요의 대상
+
+
+class ReactionTargetReader(Protocol):
+    """반응 기록 service(app/playback/service.py)가 반응의 대상을 찾는 곳(ADR-077, ADR-078).
+
+    app/recommendation/repository.py의 RecommendationRepository가 RecommendationStore와 함께
+    구조적으로 만족하고, app/playback/router.py가 그 의존성 함수로 넣는다(ADR-078). 그래서 메서드의
+    이름이 RecommendationStore의 것과 겹치지 않는다.
+
+    - 선곡 기록의 서비스 열은 등록표(app/core/streaming.py)로 쌍으로 바꾼다. recommendations를 읽는
+      저장소는 이 저장소 하나다(ADR-078).
+    - SQL 한 문장으로 읽고, 행을 잠그지 않는다. 읽기만 한다. 데이터베이스에 쓰지 않는다.
+    """
+
+    async def find_reaction_target(
+        self, recommendation_id: UUID, user_id: UUID
+    ) -> ReactionTarget | None:
+        """선곡 ID와 사용자가 모두 맞는 선곡 기록의 대상. 그런 기록이 없으면 None이다.
+
+        없는 선곡 ID와 다른 사용자의 선곡 ID는 구별되지 않으며 둘 다 None이다(ADR-077). 서비스 열이
+        등록표의 형식에 맞지 않는 기록은 None이 아니라 그 열의 쌍이 없는 대상이며, 예외를 올리지
+        않는다(ADR-078).
+        """
+        ...
+
+
+class ReactionStore(Protocol):
+    """반응 기록 service(app/playback/service.py)가 반응과 상태를 쓰는 곳(ADR-077, ADR-078).
+
+    app/playback/repository.py의 PlaybackRepository가 ReactionStateReader와 함께 구조적으로
+    만족하고, app/playback/router.py가 그 의존성 함수로 넣는다(ADR-078). 그래서 메서드의 이름이
+    ReactionStateReader의 것과 겹치지 않는다.
+
+    - 커밋하지 않는다. 트랜잭션의 경계는 요청의 데이터베이스 세션이 정하므로, 같은 요청에서 부른
+      기능들은 함께 저장되거나 함께 저장되지 않는다(ADR-072, ADR-078).
+    - 상태의 네 기능은 각각 SQL 한 문장이다. 넣을 때는 INSERT … ON CONFLICT DO NOTHING, 지울 때는
+      DELETE이며, 행이 있는지 먼저 읽지 않는다(ADR-077). 쌍이 여럿이면 쌍마다 한 행이지만 그래도 한
+      문장이다. 넣거나 지울 행이 없는 대상(곡이나 구간도 쌍도 없음)을 받으면 문장을 보내지 않고
+      아무것도 바꾸지 않는다(ADR-078).
+    - 상태의 네 기능은 그 사용자의 그 대상의 행만 다룬다. 다른 사용자의 행과 다른 대상의 행을
+      건드리지 않는다.
+    - recommendations를 읽지 않는다(ADR-078).
+    """
+
+    async def add_event(
+        self, recommendation_id: UUID, reaction_type: ReactionType, position_ms: int
+    ) -> None:
+        """playback_events에 행 하나를 더한다.
+
+        INSERT 한 문장이며, 선곡 기록이 있는지 먼저 읽지 않는다(대상을 찾은 뒤에 부른다). 같은
+        반응을 두 번 받으면 두 행이다. 이 테이블의 행을 고치거나 지우는 기능은 없다(ADR-077).
+        """
+        ...
+
+    async def add_like(self, user_id: UUID, target: ReactionTarget) -> None:
+        """대상의 곡(track_id)과 쌍마다 그 사용자의 likes 행을 넣는다.
+
+        이미 있으면 그대로 둔다. segment_id는 보지 않는다.
+        """
+        ...
+
+    async def remove_like(self, user_id: UUID, target: ReactionTarget) -> None:
+        """대상의 곡과 쌍의 그 사용자의 likes 행을 지운다.
+
+        없으면 아무것도 하지 않는다. segment_id는 보지 않는다.
+        """
+        ...
+
+    async def add_dislike(self, user_id: UUID, target: ReactionTarget) -> None:
+        """대상의 구간(segment_id)과 쌍마다 그 사용자의 dislikes 행을 넣는다.
+
+        이미 있으면 그대로 둔다. track_id는 보지 않는다(ADR-022).
+        """
+        ...
+
+    async def remove_dislike(self, user_id: UUID, target: ReactionTarget) -> None:
+        """대상의 구간과 쌍의 그 사용자의 dislikes 행을 지운다.
+
+        없으면 아무것도 하지 않는다. track_id는 보지 않는다.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class ReactionStates:
+    """상태를 읽은 결과(ADR-077, ADR-078).
+
+    받은 곡, 구간, 쌍 가운데 그 사용자가 좋아요한 곡과 쌍, 싫어요한 구간과 쌍이다. 좋아요한 쌍과
+    싫어요한 쌍은 따로 담는다. 기본값은 모두 빈 집합이다.
+    """
+
+    liked_track_ids: frozenset[str] = frozenset()
+    liked_refs: frozenset[StreamingTrackRef] = frozenset()
+    disliked_segment_ids: frozenset[UUID] = frozenset()
+    disliked_refs: frozenset[StreamingTrackRef] = frozenset()
+
+
+class ReactionStateReader(Protocol):
+    """위치 알림 service(app/recommendation/service.py)가 후보의 liked와 disliked를 채울 때 상태를
+    읽는 곳(ADR-077, ADR-078).
+
+    app/playback/repository.py의 PlaybackRepository가 ReactionStore와 함께 구조적으로 만족하고,
+    app/recommendation/router.py가 그 의존성 함수로 넣는다(ADR-078). 그래서 메서드의 이름이
+    ReactionStore의 것과 겹치지 않는다.
+
+    - 받은 곡, 구간, 쌍 가운데 그 사용자의 상태가 있는 것만 돌려준다. 받지 않은 것과 다른 사용자의
+      상태는 돌려주지 않는다. 좋아요한 쌍과 싫어요한 쌍을 섞지 않는다.
+    - 네 가지를 SQL 한 문장으로 함께 읽는다. 문장의 수는 받은 값의 수와 상관없다. 받은 셋이 모두
+      비어 있으면 문장을 보내지 않고 빈 ReactionStates()를 돌려준다.
+    - 장면을 받지 않는다. 상태는 장면과 관계없다(D-74).
+    - 읽기만 한다. 데이터베이스에 쓰지 않는다.
+    """
+
+    async def find_reaction_states(
+        self,
+        user_id: UUID,
+        *,
+        track_ids: Sequence[str],
+        segment_ids: Sequence[UUID],
+        refs: Sequence[StreamingTrackRef],
+    ) -> ReactionStates:
+        """그 사용자가 받은 곡 가운데 좋아요한 것, 받은 구간 가운데 싫어요한 것, 받은 쌍 가운데
+        좋아요한 것과 싫어요한 것.
+
+        같은 값을 여러 번 받아도 된다. 상태가 하나도 없으면 빈 ReactionStates()다.
         """
         ...
 
