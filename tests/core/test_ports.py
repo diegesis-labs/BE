@@ -93,6 +93,7 @@ from app.core.ports import (
     VectorSearch,
 )
 from app.music.repository import MusicRepository, get_music_repository
+from app.playback.repository import PlaybackRepository, get_playback_repository
 from app.recommendation.repository import (
     RecommendationRepository,
     get_recommendation_repository,
@@ -1640,6 +1641,30 @@ def test_recommendation_repository_satisfies_reaction_target_reader_port() -> No
     assert parameter_kinds(RecommendationRepository.find_reaction_target) == parameter_kinds(
         ReactionTargetReader.find_reaction_target
     )
+
+
+def test_playback_repository_satisfies_reaction_store_and_reaction_state_reader_ports() -> None:
+    """TC-7.2.8: PlaybackRepository는 반응 기록 service의 ReactionStore와 위치 알림 service의
+    ReactionStateReader를 함께 만족하고, 의존성 함수가 그것을 만든다(ADR-033, ADR-078).
+
+    대입은 pyright가 구조적으로 확인한다. 메서드의 이름, 인자(이름으로만 받는 것 포함), 반환 타입이
+    포트와 어긋나면 검사가 실패한다. 실행에서는 여섯 기능이 코루틴 함수인지와, 매개변수의 이름과
+    받는 방식이 포트와 같은지 본다.
+    """
+    session = cast(AsyncSession, object())
+    repository = PlaybackRepository(session)
+    store: ReactionStore = repository
+    reader: ReactionStateReader = repository
+    from_dependency: ReactionStore = get_playback_repository(session)
+
+    assert store is reader
+    assert isinstance(from_dependency, PlaybackRepository)
+    for port in (ReactionStore, ReactionStateReader):
+        for name in public_methods(port):
+            assert inspect.iscoroutinefunction(getattr(PlaybackRepository, name)), name
+            assert parameter_kinds(getattr(PlaybackRepository, name)) == parameter_kinds(
+                getattr(port, name)
+            ), name
 
 
 def test_fake_reaction_store_satisfies_reaction_store_port() -> None:
