@@ -14,7 +14,10 @@
   깨진 JSON에 401이 아니라 400이 나가기 때문이다(ADR-076). 요청 본문과 그 400은 json_body_openapi가
   문서에 싣는다.
 - 경로의 매개변수 이름은 id다(API.md 4.8절). FastAPI가 UUID로 검증하므로 UUID가 아닌 id는 400
-  VALIDATION_ERROR이고 detail의 field가 id다. 그런 선곡 기록이 없는 것으로 보아 404를 내지 않는다.
+  VALIDATION_ERROR이고 detail의 field가 id다. 본문도 함께 틀리면 detail에는 본문의 항목만 담기고
+  id의 항목은 담기지 않는다(API.md 4.8절). json_body가 의존성 안에서 본문의 오류를 바로 올리고,
+  FastAPI는 의존성을 경로 매개변수보다 먼저 풀기 때문이다. 그런 선곡 기록이 없는 것으로 보아 404를
+  내지 않는다.
 - 검증은 형식(400, 경로의 id와 본문), 선곡 기록(404)의 순서다(API.md 4.8절의 그림). 형식은
   FastAPI와 json_body가 가리고, 형식이 틀린 요청은 선곡 기록을 찾지 않는다. 경로는 선곡 기록을
   찾거나 상태를 판단하지 않는다. 본문의 두 값을 Reaction에 받은 그대로 담아 선곡 ID, 쿠키의 사용자의
