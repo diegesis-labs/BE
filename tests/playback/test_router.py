@@ -362,14 +362,24 @@ def test_id_that_is_not_a_uuid_is_a_validation_error_not_a_missing_record(
     assert service.calls == []
 
 
-def test_wrong_id_and_wrong_body_together_are_a_validation_error(
-    fake_client: TestClient, service: RecordingService
+@pytest.mark.parametrize(
+    ("content", "fields"),
+    [
+        pytest.param(b"{not json", [""], id="not-json"),
+        pytest.param(body("liked", -1), ["position_ms"], id="negative-position"),
+    ],
+)
+def test_wrong_id_and_wrong_body_together_are_a_validation_error_of_the_body(
+    fake_client: TestClient, service: RecordingService, content: bytes, fields: list[str]
 ) -> None:
-    """TC-7.3.6. id도 본문도 틀린 요청은 400이다."""
-    response = post(fake_client, b"{not json", url=events_url("abc"))
+    """TC-7.3.6. id도 본문도 틀린 요청은 400이고, detail에는 본문의 항목만 있고 id는 없다.
 
-    assert response.status_code == 400, response.text
-    assert response.json()["code"] == "VALIDATION_ERROR"
+    API.md 4.8절이 이 동작을 적고 있다. 본문을 읽는 의존성(json_body)이 경로의 매개변수보다 먼저
+    풀리기 때문이다(ADR-076).
+    """
+    response = post(fake_client, content, url=events_url("abc"))
+
+    assert_validation_error(response, fields)
     assert service.calls == []
 
 
