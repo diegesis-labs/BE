@@ -944,6 +944,7 @@ Cookie: diegesis_session=EViRNy6gNGLqNHYCTW4x_31HEbe5gZOm1Uf02Q0SiQM
   - **Response Body** (`400 Bad Request`): 아래의 경우에 2.3절의 `VALIDATION_ERROR`를 응답합니다.
     - 경로의 `id`가 UUID의 형식이 아닌 경우입니다. `detail`의 `field`는 `id`입니다.
     - 본문이 JSON이 아니거나, 필드가 빠졌거나, `type`이 위의 여섯 가지가 아니거나, `position_ms`가 0 이상 2147483647 이하의 정수가 아닌 경우입니다.
+    - 경로의 `id`와 본문이 함께 틀리면 `detail`에는 본문의 항목만 담기고 `id`의 항목은 담기지 않습니다.
   - **설명**
     - 일시정지와 다시 재생은 반응으로 보지 않으므로 보내지 않습니다([DECISIONS.md](DECISIONS.md)의 D-46).
     - 검증을 통과한 요청은 모두 `playback_events`에 행 하나로 남으며, 이 행은 지우거나 고치지 않습니다. 같은 반응을 두 번 보내면 행도 둘이고, `liked` 뒤에 `unliked`를 보내면 `liked` 행과 `unliked` 행이 모두 남습니다. 반응이 어느 장면, 어느 구간에서 났는지는 이 행의 `recommendation_id`로 압니다.
