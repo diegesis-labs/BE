@@ -14,6 +14,7 @@ import asyncio
 import json
 import re
 import uuid
+from pathlib import Path
 from typing import NamedTuple, cast
 
 import asyncpg
@@ -29,6 +30,7 @@ from app.admin.music_validation import ALLOWED_LICENSES
 from app.core.database import create_engine
 from app.music.models import TrackModel
 from tests.support.embedding_models import SEEDED_EMBEDDING_MODELS
+from tests.support.imports import imported_modules
 from tests.support.postgres import alembic_config
 
 pytestmark = pytest.mark.integration
@@ -751,3 +753,34 @@ async def test_model_with_segment_vectors_cannot_be_deleted_until_the_track_is_g
     await execute(db_engine, delete_muq)
 
     assert [name for _, name, _ in await embedding_model_rows(db_engine)] == ["test-random"]
+
+
+# --- TC-7.3.14 의존 방향 ------------------------------------------------------------------
+
+
+def test_music_folder_does_not_import_playback() -> None:
+    """TC-7.3.14. app/music/의 모든 파일은 app/playback/을 import하지 않는다.
+
+    의존 방향은 docs/ARCHITECTURE.md 8절과 ADR-078이 정한다.
+
+    폴더 전체를 훑으므로 나중에 더해지는 파일도 잡는다. 대상 파일을 하나로 정할 수 없어 이 폴더의
+    models.py의 테스트에 붙인다.
+    """
+    music_dir = Path(__file__).resolve().parents[2] / "app" / "music"
+    paths = sorted(music_dir.rglob("*.py"))
+
+    # 전제: 볼 파일이 있고, 도우미가 import를 찾는다.
+    assert music_dir / "repository.py" in paths
+    assert "app.music.models" in imported_modules(music_dir / "repository.py")
+    found = {
+        path.relative_to(music_dir).as_posix(): names
+        for path in paths
+        if (
+            names := sorted(
+                name
+                for name in imported_modules(path)
+                if name.split(".")[:2] == ["app", "playback"]
+            )
+        )
+    }
+    assert found == {}
