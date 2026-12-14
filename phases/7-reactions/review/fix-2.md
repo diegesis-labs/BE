@@ -1,13 +1,15 @@
 # 7-reactions 리뷰 처분 — 2차
 
 > `review-2.md`의 결함 2건(critical 0 · major 0 · minor 2)에 대한 처분. 2026-12-14.
-> 고친 것 1건, 기각 0건, 사람 판단 필요 1건.
+> 고친 것 2건, 기각 0건, 사람 판단 필요 0건.
+> 무인 처분은 ARC-1을 고치고 BEH-1을 사람 판단으로 넘겼다. 사람이 정한 뒤(2026-12-14) 대화형 세션에서 BEH-1을 고쳐 "고쳤다"로 옮겼다.
 
 ## 고쳤다
 
 | ID | 심각도 | 처분 | 커밋 |
 |---|---|---|---|
 | ARC-1 | minor | E6-position.md:144의 `play` 상한을 "일곱 개 이하"로, epic-6/testcase.md의 TC-6.4.29를 `disliked`까지 열두 필드와 "`liked`, `disliked`를 뺀 필드가 `null`"로, TC-6.4.33을 "일곱 문장 이하"로 그 자리에서 고쳐 썼다. "E7이 더해 ~가 됩니다"라는 경위는 지우고 이유는 ADR-077, ADR-078 링크로만 남겼다 | `7c95035` |
+| BEH-1 | minor | 사람이 정함(A). API.md 4.8절의 `400`에 "경로의 `id`와 본문이 함께 틀리면 `detail`에는 본문의 항목만 담기고 `id`의 항목은 담기지 않습니다"를 더했다. 코드는 그대로다. TC-7.3.6의 겹친 경우에 `detail`의 `field`를 단언했다(`tests/playback/test_router.py`의 `test_wrong_id_and_wrong_body_together_are_a_validation_error_of_the_body`, 깨진 JSON과 `position_ms` `-1`) | `917b259` · `8affc88` |
 
 ### ARC-1 상세
 
@@ -21,11 +23,11 @@
 
 ## 사람 판단 필요
 
-| ID | 심각도 | 무엇을 정해야 하는가 | 선택지 |
-|---|---|---|---|
-| BEH-1 | minor | `id`가 UUID가 아니고 본문도 틀리면 `400`의 `detail`에 본문의 항목만 있고 `id`가 없다. API §4.8과 E7 S7.3은 이 겹친 경우를 정하지 않았고, 고치는 길이 계약 문서를 바꾸거나 ADR-076의 공통 층을 바꾸는 것뿐이다 | A: API §4.8에 지금의 동작을 한 문장으로 적는다 / B: `json_body`가 경로의 오류도 함께 담도록 공통 층을 고치고 ADR-076에 보충한다 |
+없음. 처음 처분에서 넘긴 BEH-1은 사람이 정한 뒤 고쳐 "고쳤다"로 옮겼다. 아래 상세는 처음 처분 때 사람에게 낸 선택지다.
 
 ### BEH-1 상세
+
+**사람이 정한 것(2026-12-14)**: A. 한쪽만 틀린 요청은 틀린 쪽이 `detail`에 정확히 담기고(TC-7.3.5, TC-7.3.6이 이미 단언한다), 겹친 경우는 프론트엔드가 서버에서 받은 선곡 ID를 잘못 다룰 때만 생기므로, 공통 층을 바꾸지 않고 계약에 지금의 동작을 적었다(`8affc88`). 새 단언은 지금의 동작을 고정하는 것이라 처음부터 초록이다(`917b259`). 아래는 처음 처분 때의 기록이다.
 
 **재현.** 리포트의 실측을 사본이 아닌 이 worktree에서 다시 했다. `tests/playback/test_router.py`의 `fake_client`로 `POST /api/recommendations/abc/events`를 보낸 결과다. 확인용 테스트 파일은 돌린 뒤 지웠고 커밋하지 않았다.
 
@@ -49,7 +51,7 @@
 
 ## 커밋
 
-`7c95035` 문서(ARC-1)
+`7c95035` 문서(ARC-1) · 사람이 정한 뒤 `917b259` 테스트(BEH-1) · `8affc88` 문서(BEH-1)
 
 RED 커밋은 없다. 이번에 고친 결함은 문서뿐이다.
 
@@ -61,6 +63,7 @@ RED 커밋은 없다. 이번에 고친 결함은 문서뿐이다.
 | `ruff format --check` | exit 0 — 289파일 서식 일치 |
 | `pyright` | exit 0 — 오류 0, 경고 0 |
 | `pytest` | 5326개 통과 (처분 전 5326개), 189.72s. testcontainers의 PostgreSQL로 통합 테스트까지 돌았다. 경고 1건은 `.venv`의 `fastapi/testclient.py`가 내는 `StarletteDeprecationWarning`이다 |
+| 사람이 정한 BEH-1을 고친 뒤 `scripts/check.sh --all` | 네 검사 모두 exit 0. `pytest`는 5328개 통과(1차의 사람 판단 3건을 고친 뒤 5327개에 TC-7.3.6의 매개변수 하나가 늘었다), 186.92s |
 
 - 돌연변이 반증: 없음
 - 실행으로 확인한 것: BEH-1의 재현(위 표). 확인용 테스트 파일은 돌린 뒤 지웠다.
@@ -69,4 +72,4 @@ RED 커밋은 없다. 이번에 고친 결함은 문서뿐이다.
 
 - 없음
 
-<!-- disposition: fixed=1 rejected=0 needs-human=1 -->
+<!-- disposition: fixed=2 rejected=0 needs-human=0 -->
