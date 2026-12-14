@@ -1,10 +1,11 @@
-"""선곡 기록을 저장하고, 선곡 ID와 사용자로 그 기록의 장면을 찾고, 이름으로 임베딩 모델을 찾는
-repository.
+"""선곡 기록을 저장하고, 선곡 ID와 사용자로 그 기록의 장면과 반응의 대상을 찾고, 이름으로 임베딩
+모델을 찾는 repository.
 
 스키마는 docs/ARCHITECTURE.md 6절의 기록 영역에, 포트의 약속은 app/core/ports.py의
-RecommendationStore에 있다. 제약을 그렇게 정한 이유는 docs/ADR.md의 ADR-071에, 이 저장소를
-app/recommendation/에 두는 이유는 ADR-070에, 판단의 세부는 ADR-072에 있다. 이 모듈이 지키는 것은
-다음과 같다.
+RecommendationStore와 ReactionTargetReader에 있다. 제약을 그렇게 정한 이유는 docs/ADR.md의
+ADR-071에, 이 저장소를 app/recommendation/에 두는 이유는 ADR-070에, 판단의 세부는 ADR-072에, 반응의
+대상을 이 저장소가 찾는 이유는 ADR-078에 있다. recommendations를 읽는 저장소는 이 저장소 하나다. 이
+모듈이 지키는 것은 다음과 같다.
 
 - 커밋하지 않는다. commit, rollback, begin을 부르지 않는다. 트랜잭션의 경계는
   get_db_session(app/core/database.py)이 정한다. 음원 주소의 서명이나 저장이 실패한 요청에서 선곡
@@ -30,6 +31,22 @@ app/recommendation/에 두는 이유는 ADR-070에, 판단의 세부는 ADR-072�
 - 선곡 ID로 장면을 찾을 때(find_scene_id)는 선곡 ID와 사용자를 함께 조건으로 둔다. 없는 선곡 ID와
   다른 사용자의 선곡 ID는 구별되지 않고 둘 다 None이다(ADR-072). 장면이 책의 최신 버전의 것인지는
   보지 않으며, 행을 잠그지 않는다.
+- 반응의 대상을 찾을 때(find_reaction_target)도 선곡 ID와 사용자를 함께 조건으로 두며, 그 밖의 것은
+  다음과 같다(ADR-077, ADR-078).
+  - SQL 한 문장이다. 곡, 구간, 서비스의 열을 함께 읽고, 기록이 있는지 먼저 따로 읽지 않는다. 행을
+    잠그지 않는다. 없는 선곡 ID와 다른 사용자의 선곡 ID는 둘 다 None이다.
+  - 서비스의 열은 등록표의 streaming_fields가 돌려준 필드마다 테이블의 열을 이름으로 골라 읽는다.
+    표의 필드 가운데 이 테이블에 열이 없는 것을 걸러 내지 않으므로, 표에 줄을 더하면서 열을 더하지
+    않으면 저장과 같이 읽기도 예외로 실패한다(ADR-075).
+  - 읽은 서비스의 열은 등록표의 read_refs로 쌍으로 바꾸고, invalid_fields는 보지 않는다. 형식에 맞지
+    않는 저장값은 쌍이 없는 것으로 읽고 예외를 올리지 않는다. 그런 지정 곡의 기록은 None이 아니라
+    곡, 구간, 쌍이 모두 없는 대상이다. 그 기록에 온 반응도 평가 자료로 남기기 위해서다(ADR-078).
+    책 저장소가 저장된 언급된 곡을 읽는 방식과 같다.
+  - 대상의 곡과 구간은 저장된 열 그대로다. 뽑힌 이유(selection_reason)를 보고 값을 지우거나 채우지
+    않는다. 임베딩의 행에는 곡과 구간만, 지정 곡의 행에는 서비스의 열만 있다는 것은 테이블의 CHECK가
+    지킨다.
+- 반응과 상태의 테이블(playback_events, likes, dislikes)은 읽거나 쓰지 않는다. 그 테이블은
+  app/playback/의 저장소만 다루며, 이 모듈은 app/playback/을 import하지 않는다(ADR-078).
 - 임베딩 모델은 부를 때마다 embedding_models를 읽는다. 모델의 목록이나 찾은 결과를 담아 두지 않는다.
   SQL로 넣거나 뺀 모델이 다음 호출부터 반영되어야 한다(ADR-043). 이름은 글자 그대로 견준다.
 - 데이터베이스가 담을 수 없는 이름(U+0000이나 짝이 없는 서로게이트가 든 문자열)은 문장을 보내기
@@ -49,8 +66,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import DbSession
 from app.core.models import EmbeddingModelModel
-from app.core.ports import CandidateToStore, DesignatedCandidate
-from app.core.streaming import fields_from_refs
+from app.core.ports import CandidateToStore, DesignatedCandidate, ReactionTarget
+from app.core.streaming import fields_from_refs, read_refs, streaming_fields
 from app.recommendation.models import RecommendationModel
 
 # PostgreSQL의 text가 담을 수 없는 글자. U+0000과 짝이 없는 서로게이트(UTF-8로 나타낼 수 없다)다.
@@ -58,9 +75,11 @@ _UNSTORABLE_CHARACTER = re.compile(r"[\x00\ud800-\udfff]")
 
 
 class RecommendationRepository:
-    """RecommendationStore(app/core/ports.py)를 구조적으로 만족한다.
+    """RecommendationStore와 ReactionTargetReader(app/core/ports.py)를 구조적으로 만족한다.
 
-    선곡 기록을 나열하거나 지우는 기능, 사용자 없이 선곡 ID만으로 찾는 기능은 두지 않는다.
+    공개 기능은 두 포트의 넷(find_embedding_model_id, save_candidates, find_scene_id,
+    find_reaction_target)뿐이다. 선곡 기록을 나열하거나 지우는 기능, 사용자 없이 선곡 ID만으로 찾는
+    기능은 두지 않는다.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -116,6 +135,35 @@ class RecommendationRepository:
                 RecommendationModel.user_id == user_id,
             )
         )
+
+    async def find_reaction_target(
+        self, recommendation_id: UUID, user_id: UUID
+    ) -> ReactionTarget | None:
+        """선곡 ID와 사용자가 모두 맞는 선곡 기록의 반응의 대상. 그런 기록이 없으면 None이다.
+
+        곡, 구간, 서비스의 열을 SQL 한 문장으로 읽는다. 서비스의 열은 등록표의 필드마다 이름으로
+        고르므로, 이 테이블에 없는 필드가 표에 있으면 문장을 보내기 전에 예외로 실패한다. 형식에
+        맞지 않는 서비스의 값은 쌍이 없는 것으로 읽는다(ADR-078).
+        """
+        fields = streaming_fields()
+        service_columns = [RecommendationModel.__table__.c[field] for field in fields]
+        row = (
+            await self._session.execute(
+                select(
+                    RecommendationModel.track_id,
+                    RecommendationModel.segment_id,
+                    *service_columns,
+                ).where(
+                    RecommendationModel.id == recommendation_id,
+                    RecommendationModel.user_id == user_id,
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        values = tuple(row)
+        stored = dict(zip(fields, values[2:], strict=True))
+        return ReactionTarget(track_id=values[0], segment_id=values[1], refs=read_refs(stored).refs)
 
 
 def _columns_of(candidate: CandidateToStore) -> dict[str, Any]:

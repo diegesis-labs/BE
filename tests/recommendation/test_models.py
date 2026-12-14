@@ -17,6 +17,7 @@ tests/recommendation/test_repository.py에 있다.
 import asyncio
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 import asyncpg
@@ -44,6 +45,7 @@ from tests.books.test_models import (
 )
 from tests.books.test_models_reading_progress import READING_PROGRESS_REVISION
 from tests.support.embedding_models import SEEDED_EMBEDDING_MODELS
+from tests.support.imports import imported_modules
 from tests.support.postgres import alembic_config
 from tests.support.recommendation import (
     BOOK_A,
@@ -773,3 +775,19 @@ async def test_records_keep_what_they_point_at_until_they_are_deleted(
         assert violation.constraint in constraints, (statement, violation)
     assert after_rejections == before
     assert left == dict.fromkeys(left, 0)
+
+
+# --- TC-7.3.14 의존 방향 ------------------------------------------------------------------
+
+
+def test_models_file_does_not_import_playback() -> None:
+    """TC-7.3.14. app/recommendation/models.py는 app/playback/을 import하지 않는다.
+
+    선곡 기록과 반응 기록은 포트로만 서로를 쓴다(docs/ARCHITECTURE.md 8절, ADR-078).
+    """
+    path = Path(__file__).resolve().parents[2] / "app" / "recommendation" / "models.py"
+    imported = imported_modules(path)
+
+    # 전제: 도우미가 이 파일의 import를 찾는다.
+    assert "app.core.models" in imported
+    assert sorted(name for name in imported if name.split(".")[:2] == ["app", "playback"]) == []

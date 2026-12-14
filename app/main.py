@@ -27,6 +27,7 @@ from app.core.origin import ORIGIN_MISMATCH, OriginCheckMiddleware, checks_origi
 from app.core.spotify import set_spotify_provider_factory, set_token_cipher_factory
 from app.core.storage import set_object_storage_factory
 from app.health.router import router as health_router
+from app.playback.router import router as playback_router
 from app.recommendation.router import router as recommendation_router
 from app.spotify.router import router as spotify_router
 
@@ -73,6 +74,9 @@ def create_app() -> FastAPI:
     # 의존성 함수로 받고(ADR-033, ADR-070), 음원 저장소는 아래에서 앱에 넣는 함수로 공통 층의
     # 의존성이 만든다(ADR-066). 그 함수는 요청을 받았을 때 쓰이므로 등록 순서와 관계없다.
     app.include_router(recommendation_router)
+    # 반응 기록 경로(로그인한 사용자). 대상 찾기와 반응과 상태, 두 포트의 구현체는 이 파일이 아니라
+    # 경로가 두 폴더(app/recommendation/, app/playback/)의 의존성 함수로 받는다(ADR-033, ADR-078).
+    app.include_router(playback_router)
     # 묶음 적재 경로(관리자만). 묶음을 읽는 것은 zip 어댑터이며, 신원 제공자와 같이 설정으로
     # 어댑터를 만드는 함수를 넣어 두고 요청을 받았을 때 만든다. 책을 저장하는 repository는 이 파일이
     # 아니라 적재 경로가 app/books/의 의존성 함수로 받는다(ADR-033, ADR-048).

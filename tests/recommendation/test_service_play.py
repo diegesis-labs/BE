@@ -53,6 +53,7 @@ from app.recommendation.service import (
 )
 from tests.support.imports import imported_modules
 from tests.support.music import FakeObjectStorage
+from tests.support.playback import FakeReactionStateReader
 from tests.support.recommendation import (
     BOOK_A,
     BOOK_B,
@@ -169,6 +170,7 @@ def embedding(recommendation_id: UUID, segment: str, url: SignedUrl) -> Candidat
         license=track.license,
         attribution=track.attribution,
         liked=False,
+        disliked=False,
     )
 
 
@@ -190,6 +192,7 @@ def designated(
         license=None,
         attribution=None,
         liked=False,
+        disliked=False,
     )
 
 
@@ -257,6 +260,8 @@ def make_env(
         search=fakes.search,
         store=fakes.store,
         storage=storage,
+        # 상태 읽기의 가짜는 calls와 따로 기록한다. 이 파일이 견주는 호출의 목록은 E6의 것 그대로다.
+        reactions=FakeReactionStateReader(),
         default_embedding_model=model,
         top_k=top_k,
     )

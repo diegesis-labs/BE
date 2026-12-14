@@ -49,6 +49,7 @@ from app.core.spotify import get_spotify_provider, get_token_cipher
 from app.core.storage import get_object_storage
 from app.main import create_app
 from app.music.repository import get_music_repository
+from app.playback.repository import get_playback_repository
 from app.recommendation.repository import get_recommendation_repository
 from app.spotify import router as spotify_router
 from app.spotify.repository import get_spotify_repository
@@ -70,6 +71,7 @@ from tests.support.openapi import (
     resolve,
     response_schema,
 )
+from tests.support.playback import FakeReactionStateReader
 from tests.support.reading_progress import FakeReadingProgressStore, book_with_chapters
 from tests.support.recommendation import BOOK_A, M4, normal_fakes
 from tests.support.settings import (
@@ -1149,6 +1151,7 @@ def test_broken_spotify_settings_fail_the_four_routes_after_the_gate_only(
     app.dependency_overrides[get_music_repository] = lambda: position.search
     app.dependency_overrides[get_recommendation_repository] = lambda: position.store
     app.dependency_overrides[get_object_storage] = lambda: storage
+    app.dependency_overrides[get_playback_repository] = lambda: FakeReactionStateReader()
 
     def call(client: TestClient, route: str, token: str | None, user: UUID) -> httpx.Response:
         if route == CALLBACK_PATH:
